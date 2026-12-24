@@ -15,6 +15,7 @@ mod sdk;
 mod selftest;
 mod theme;
 mod tray;
+mod wizard;
 
 use std::path::PathBuf;
 

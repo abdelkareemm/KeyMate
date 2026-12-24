@@ -156,6 +156,7 @@ pub struct App {
     logo: Option<egui::TextureHandle>,
     pub(crate) shortcut_draft: HashMap<String, (String, String)>,
     pub(crate) safe: bool,
+    pub(crate) setup: Option<crate::wizard::Setup>,
 }
 
 pub fn user_color(p: &UserProfile) -> Color32 {
@@ -370,9 +371,13 @@ impl App {
             logo: None,
             shortcut_draft: HashMap::new(),
             safe: opts.safe,
+            setup: None,
         };
         app.devices = app.host.devices();
         app.sync_host();
+        if !app.config.setup_verified && app.capture.is_none() && !app.safe {
+            app.open_setup();
+        }
         app
     }
 
@@ -1210,6 +1215,7 @@ impl eframe::App for App {
                 },
             ));
         }
+        self.setup_window(ctx);
         self.run_capture(ctx);
     }
 

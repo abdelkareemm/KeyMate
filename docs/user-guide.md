@@ -10,6 +10,18 @@ KeyMate lets several people use one Windows desktop at the same time. Each perso
 - Games and remote-desktop sessions read input their own way and are not supported while sharing.
 - KeyMate needs no administrator rights, drivers, account or internet connection.
 
+### First-run setup
+
+The first time KeyMate opens, a short setup walks through everything (run it again any time with **Run setup** on Overview):
+
+1. Name the people sharing the PC (up to four here; add more later on People).
+2. Each person in turn moves their mouse or touchpad, then presses a key on their keyboard. The first device that moves or is pressed is assigned to them. Only the device is recorded, never the key.
+3. Assign touchpads. Touchscreens are listed as *Shared*: Windows cannot tell whose finger touched the screen.
+4. Pick colours (KeyMate warns when two are hard to tell apart).
+5. Try it together: **Start test** turns sharing on and shows, per person, whether their pointer moved, whether they clicked into a window and whether their keyboard reached KeyMate. **Ctrl+Alt+F11** stops at any time.
+
+Closing or skipping the setup leaves your devices as they are; it is not shown again automatically.
+
 ## 2. The window
 
 KeyMate opens a dashboard with a navigation rail on the left (**Ctrl+1** … **Ctrl+8** switch pages, **F5** refreshes devices). The pill at the top right shows the state: *Stopped*, *Sharing · N active*, *Identifying device* or *Input unavailable*. The status bar at the bottom shows the last thing that happened.

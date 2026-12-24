@@ -253,6 +253,12 @@ impl App {
                     if theme::button(ui, &p, Kind::Secondary, "Edit people", true).clicked() {
                         self.page = Page::Users;
                     }
+                    if theme::button(ui, &p, Kind::Link, "Run setup", !sharing)
+                        .on_disabled_hover_text("Stop sharing first")
+                        .clicked()
+                    {
+                        self.open_setup();
+                    }
                 });
             },
         );
