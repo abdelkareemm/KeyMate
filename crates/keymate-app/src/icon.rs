@@ -54,11 +54,7 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     for p in &c.px {
         let a = (p >> 24) & 0xFF;
         let un = |v: u32| {
-            if a == 0 {
-                0
-            } else {
-                ((v * 255 + a / 2) / a).min(255) as u8
-            }
+            (v * 255 + a / 2).checked_div(a).map_or(0, |x| x.min(255) as u8)
         };
         out.extend_from_slice(&[
             un((p >> 16) & 0xFF),
