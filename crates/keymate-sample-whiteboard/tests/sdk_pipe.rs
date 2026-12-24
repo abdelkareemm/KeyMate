@@ -5,6 +5,10 @@ use keymate_sample_whiteboard::{client_options, APP_NAME, PIPE_ENV};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
@@ -19,7 +23,30 @@ impl Server {
             .encode_utf16()
             .chain(Some(0))
             .collect();
-        // SAFETY: NUL-terminated name; default security (owner = this user).
+        // Explicit owner = this user: an elevated administrator's default owner is BUILTIN\\Administrators, which
+        // the client rejects as "not owned by the current user".
+        let me = keymate_ipc::pipe::current_user_sid().expect("current user SID");
+        let sddl: Vec<u16> = format!("O:{me}D:P(A;;GA;;;{me})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: valid NUL-terminated SDDL; `sd` receives a LocalAlloc'ed descriptor (leaked: test process only).
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(ok, 0, "SDDL");
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        // SAFETY: NUL-terminated name; `sa` outlives the call.
         let h = unsafe {
             CreateNamedPipeW(
                 path.as_ptr(),
@@ -29,7 +56,7 @@ impl Server {
                 65_540,
                 65_540,
                 0,
-                std::ptr::null(),
+                &sa,
             )
         };
         assert_ne!(h, INVALID_HANDLE_VALUE);

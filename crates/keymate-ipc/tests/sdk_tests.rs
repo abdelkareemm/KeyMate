@@ -1052,8 +1052,17 @@ fn security_pipe_acl_grants_only_the_current_user_and_denies_network_logons() {
         .collect();
     let me = keymate_ipc::pipe::current_user_sid().unwrap();
     let allows: Vec<&&str> = aces.iter().filter(|a| a.starts_with("A;")).collect();
+    // Windows renders some well-known account SIDs as aliases (built-in Administrator -> LA, Guest -> LG).
+    let alias = match me.rsplit('-').next() {
+        Some("500") => Some("LA"),
+        Some("501") => Some("LG"),
+        _ => None,
+    };
+    let mine = |a: &str| {
+        a.ends_with(&format!(";{me}")) || alias.is_some_and(|x| a.ends_with(&format!(";{x}")))
+    };
     assert!(
-        !allows.is_empty() && allows.iter().all(|a| a.ends_with(&format!(";{me}"))),
+        !allows.is_empty() && allows.iter().all(|a| mine(a)),
         "allow rule for someone else: {sddl}"
     );
     assert!(
