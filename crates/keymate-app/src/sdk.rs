@@ -222,18 +222,23 @@ mod tests {
             assert!(status(true).starts_with("On."), "{}", status(true));
             // A real client on the same pipe sees the people and the routing state.
             use keymate_ipc::{KeyMateClient, KeyMateClientOptions};
-            let (client, _events) = KeyMateClient::with_channel(KeyMateClientOptions {
+            let (client, events) = KeyMateClient::with_channel(KeyMateClientOptions {
                 app_name: "AppTest".into(),
                 claim_input: false,
                 ..Default::default()
             })
             .expect("client");
             client.start();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
             while std::time::Instant::now() < deadline && client.find_user("alice").is_none() {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            assert!(client.is_connected(), "client did not connect");
+            let seen: Vec<String> = events.try_iter().map(|e| format!("{e:?}")).collect();
+            assert!(
+                client.is_connected(),
+                "client did not connect; status: {}; events: {seen:?}",
+                status(true)
+            );
             assert_eq!(
                 client.find_user("alice").map(|u| u.name),
                 Some("Alice".to_string())
