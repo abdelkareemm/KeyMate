@@ -41,4 +41,4 @@ Raw data: `artifacts/baseline-csharp-*.json`, `artifacts/rust-*.json`, `artifact
 - Router CPU with 2 users is 10.4% of a core vs the 8% target (posted messages + cursor moves dominate).
 - Private memory of the app varies 111–152 MB between runs (GL driver allocations; not yet explained).
 - All numbers use injected virtual devices; physical hardware (incl. the MacBook trackpad) is still unverified — see `docs/hardware-verification.md`.
-- The WPF compatibility target in `keymate-e2e --compat` still used the legacy C# test exe (now removed from the tree); that one compat case needs a Rust WPF-equivalent target or is skipped.
+- The WPF compatibility row now uses a real WPF TextBox hosted by Windows PowerShell 5.1 (no .NET build needed): CoordinatedSharedControl, as with C#.

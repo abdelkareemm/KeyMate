@@ -228,7 +228,6 @@ fn apps() -> Vec<App> {
         input_point: Box::new(|h| uia::input_point(h, None)),
     };
     let a = |s: &str| s.to_string();
-    let legacy_wpf = legacy_e2e_exe();
     let mut v = vec![
         own(
             "Win32 EDIT (x64, KeyMate test target)",
@@ -244,15 +243,36 @@ fn apps() -> Vec<App> {
             vec![a("target"), a("KM-Probe-Win32"), a("1250"), a("80")],
             "KM-Probe-Win32",
         ),
-        own(
-            "WPF TextBox",
-            "WPF",
-            legacy_wpf,
-            vec![a("wpftarget"), a("KM-Probe-WPF"), a("1250"), a("80")],
-            "KM-Probe-WPF",
-        ),
+        App {
+            name: "WPF TextBox",
+            kind: "WPF",
+            digits: false,
+            skip: wpf_host()
+                .is_none()
+                .then(|| "Windows PowerShell (WPF host) not found".into()),
+            launch: Box::new(|| {
+                let Some((ps, script)) = wpf_host() else {
+                    return 0;
+                };
+                if Command::new(ps)
+                    .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"])
+                    .arg(script)
+                    .args(["KM-Probe-WPF", "1250", "80"])
+                    .spawn()
+                    .is_err()
+                {
+                    return 0;
+                }
+                let h = wait_top(|w| window_title(w) == "KM-Probe-WPF", 30000);
+                ms(500);
+                h
+            }),
+            read: Box::new(|h| uia::text(h, false)),
+            clear: Box::new(|_h| {}),
+            close: Box::new(kill_tree),
+            input_point: Box::new(|h| uia::input_point(h, None)),
+        },
     ];
-    v[2].clear = Box::new(|_h| {});
 
     let notepad_file = scratch().join("kmprobe-notepad.txt");
     let nf = notepad_file.clone();
@@ -509,13 +529,29 @@ fn apps() -> Vec<App> {
     v
 }
 
-fn legacy_e2e_exe() -> PathBuf {
-    if let Ok(p) = std::env::var("KEYMATE_LEGACY_E2E") {
-        return PathBuf::from(p);
+/// A real WPF TextBox window hosted by Windows PowerShell 5.1 (.NET Framework WPF ships with Windows), so the WPF
+/// compatibility row needs no .NET build. Returns (powershell.exe, script path).
+fn wpf_host() -> Option<(PathBuf, PathBuf)> {
+    let root = std::env::var_os("SystemRoot")?;
+    let ps = Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    if !ps.exists() {
+        return None;
     }
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/KeyMate.RouterE2E/bin/Debug/net8.0-windows/KeyMate.RouterE2E.exe")
+    let script = scratch().join("kmprobe-wpf.ps1");
+    std::fs::write(&script, WPF_SCRIPT).ok()?;
+    Some((ps, script))
 }
+
+const WPF_SCRIPT: &str = r#"param([string]$Title, [int]$X, [int]$Y)
+Add-Type -AssemblyName PresentationFramework
+$w = New-Object System.Windows.Window
+$w.Title = $Title; $w.Left = $X; $w.Top = $Y; $w.Width = 420; $w.Height = 300; $w.Topmost = $true
+$t = New-Object System.Windows.Controls.TextBox
+$t.AcceptsReturn = $true; $t.FontSize = 16
+$w.Content = $t
+$w.Add_ContentRendered({ $t.Focus() | Out-Null })
+[void]$w.ShowDialog()
+"#;
 
 pub fn run(json_path: Option<&str>) -> i32 {
     let _ = std::fs::create_dir_all(scratch());
