@@ -60,6 +60,27 @@ pub fn thread_cpu_ms(tid: u32) -> f64 {
     }
 }
 
+/// CPU cycles (TSC-based, exact rather than tick-sampled) charged to thread `tid`; 0 if unavailable.
+pub fn thread_cycles(tid: u32) -> u64 {
+    // SAFETY: limited query access; the handle is closed below; the cycle count is a plain out value.
+    unsafe {
+        let h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid);
+        if h.is_null() {
+            return 0;
+        }
+        let mut cycles = 0u64;
+        let ok =
+            windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime(h, &mut cycles)
+                != 0;
+        CloseHandle(h);
+        if ok {
+            cycles
+        } else {
+            0
+        }
+    }
+}
+
 pub fn current_thread_id() -> u32 {
     // SAFETY: no arguments.
     unsafe { GetCurrentThreadId() }

@@ -205,6 +205,8 @@ pub struct RouterStats {
     pub decide_p99_us: f64,
     /// CPU time of the input/router thread since it started.
     pub router_thread_cpu_ms: f64,
+    /// CPU cycles of the input/router thread since it started (exact; `router_thread_cpu_ms` is tick-sampled).
+    pub router_thread_cycles: u64,
 }
 
 #[derive(Default)]
@@ -494,6 +496,7 @@ impl RouterHandle {
             decide_avg_us,
             decide_p99_us,
             router_thread_cpu_ms: win::thread_cpu_ms(s.thread_id.load(Relaxed)),
+            router_thread_cycles: win::thread_cycles(s.thread_id.load(Relaxed)),
             ..Default::default()
         };
         if let Some(dll) = s.dll.get() {

@@ -157,6 +157,11 @@ the unassigned shared pointer, watchdog fail-open, hook reinstall, system cursor
 post-failure counting.
 
 Performance changes compared with C#:
+- **Wakeups are coalesced (1 ms).** After a wakeup that handled mouse packets, the input thread waits 1 ms on a high-resolution
+  waitable timer while dispatching only *sent* messages (`QS_SENDMESSAGE`), so keyboard hook queries are still answered at once, then
+  drains all queued raw input in one batch. A 1000 Hz mouse per user otherwise costs one ~40 µs kernel round trip per packet; with
+  coalescing 2-user router CPU fell from ~10% to ~5% of a core. `KEYMATE_MOUSE_COALESCE_US` (0–8000, default 1000; 0 disables).
+  Without high-resolution timers coalescing is disabled (a 1 ms wait would round up to a 15.6 ms tick).
 - **Relative moves are coalesced** per user within one `WM_INPUT` drain. Each user's pointer is computed once per drain, and the system
   pointer moves at most once per drain, rate-limited by `system_pointer_interval_ms` / `drag_pointer_interval_ms` with a timer flush.
 - **System-pointer moves leave the router thread.** `SetCursorPos` and absolute `SendInput` wait on win32k's raw input thread and on every LL hook

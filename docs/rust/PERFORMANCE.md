@@ -22,7 +22,7 @@ Raw data: `artifacts/baseline-csharp-*.json`, `artifacts/rust-*.json`, `artifact
 | Hook round trip avg / max | 158 / 8538 µs | 153 / 1081 µs |
 | Mouse avg, 1 / 2 / 4 users | 36.2 / 17.1 / 14.7 µs | 4.7 / 3.0 / 2.8 µs |
 | Mouse p99, 2 users | 240 µs | 11 µs |
-| Router CPU (% of one core), 1 / 2 / 4 users | 4.7 / 12.5 / 17.2 | 2.1 / 10.4 / 15.6 |
+| Router CPU (% of one core), 1 / 2 / 4 users | 4.7 / 12.5 / 17.2 | 2.4–3.3 / 4.0–5.6 / 5.5–7.2 (cycle-exact; was 2.1 / 10.4 / 15.6 before mouse coalescing) |
 | Router process memory (peak working set / private) | 57 / 21 MB | 10 / 1.7 MB |
 | Core engine per event (1/2/4 users) | 0.15–0.18 µs | 0.03 µs, 0 allocations |
 
@@ -38,7 +38,7 @@ Raw data: `artifacts/baseline-csharp-*.json`, `artifacts/rust-*.json`, `artifact
 | Watchdog: crash → input restored | 589 ms | 235 ms |
 
 ## Not met / caveats
-- Router CPU with 2 users is 10.4% of a core vs the 8% target (posted messages + cursor moves dominate).
+- Router CPU met the 8% target after 1 ms mouse coalescing (2 users 4.0–5.6%, 4 users 5.5–7.2%). Profiling showed ~40 µs of kernel time per WM_INPUT wakeup dominated, not routing logic (~3 µs). Measured with QueryThreadCycleTime; tick-sampled GetThreadTimes numbers varied ±50% between runs.
 - Private memory of the app varies 111–152 MB between runs (GL driver allocations; not yet explained).
 - All numbers use injected virtual devices; physical hardware (incl. the MacBook trackpad) is still unverified — see `docs/hardware-verification.md`.
 - The WPF compatibility row now uses a real WPF TextBox hosted by Windows PowerShell 5.1 (no .NET build needed): CoordinatedSharedControl, as with C#.

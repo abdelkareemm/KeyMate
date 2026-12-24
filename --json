@@ -1,0 +1,540 @@
+{
+  "Extra": {
+    "Apps": [
+      {
+        "App": "Win32 EDIT (x64, KeyMate test target)",
+        "AutoWorks": true,
+        "Classification": "FullyIndependent",
+        "FocusClass": "Edit",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "Win32",
+        "Modes": [
+          {
+            "AppText": "qjza|",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "qjzp|",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "qjzbc|",
+            "BackspaceDelivered": false,
+            "Coordinated": 16,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bo",
+            "ForegroundUserUnaffected": false,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 0,
+            "TextDelivered": false
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "keymate-e2e",
+        "TopClass": "KeyMateTestTarget"
+      },
+      {
+        "App": "Classic Win32 EDIT (x86 process)",
+        "AutoWorks": true,
+        "Classification": "FullyIndependent",
+        "FocusClass": "Edit",
+        "KeyboardHookLoadedInApp": "no",
+        "Kind": "Win32 x86",
+        "Modes": [
+          {
+            "AppText": "qjza|",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "qjzp|",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "qjzc|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "KeyMate.TestTarget32",
+        "TopClass": "KeyMateTestTarget32"
+      },
+      {
+        "App": "WPF TextBox",
+        "AutoWorks": true,
+        "Classification": "CoordinatedSharedControl",
+        "FocusClass": "HwndWrapper[DefaultDomain;Pipeline Execution Thread;44abf119-97fc-423b-973b-6f3137d24355]",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "WPF",
+        "Modes": [
+          {
+            "AppText": "qjza|qjza|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "qjza|qjza|",
+            "BackspaceDelivered": false,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": false
+          },
+          {
+            "AppText": "qjzaqjzc|qjzaqjzc|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "powershell",
+        "TopClass": "HwndWrapper[DefaultDomain;Pipeline Execution Thread;44abf119-97fc-423b-973b-6f3137d24355]"
+      },
+      {
+        "App": "Notepad (Windows 11)",
+        "Classification": "NotProbed",
+        "Kind": "Win32 + RichEditD2DPT (WinUI title bar)",
+        "Note": "Notepad is already running with the user's own documents; not touched"
+      },
+      {
+        "App": "Microsoft Edge",
+        "AutoWorks": true,
+        "Classification": "CoordinatedSharedControl",
+        "FocusClass": "Chrome_WidgetWin_1",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "Chromium (Chrome_RenderWidgetHostHWND)",
+        "Modes": [
+          {
+            "AppText": "…0px' autofocus></textarea>|qjza|qjza|qjza|||Microsoft Edge closed unexpectedly.|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "…0px' autofocus></textarea>|qjza|qjza|qjza|||Microsoft Edge closed unexpectedly.|",
+            "BackspaceDelivered": false,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": false
+          },
+          {
+            "AppText": "…us></textarea>|qjzaqjzc|qjzaqjzc|qjzaqjzc|||Microsoft Edge closed unexpectedly.|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "msedge",
+        "TopClass": "Chrome_WidgetWin_1"
+      },
+      {
+        "App": "Google Chrome",
+        "AutoWorks": true,
+        "Classification": "CoordinatedSharedControl",
+        "FocusClass": "Chrome_WidgetWin_1",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "Chromium (Chrome_RenderWidgetHostHWND)",
+        "Modes": [
+          {
+            "AppText": "…e:20px' autofocus></textarea>|qjza|qjza|qjza|Chrome didn't shut down correctly.|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "…e:20px' autofocus></textarea>|qjza|qjza|qjza|Chrome didn't shut down correctly.|",
+            "BackspaceDelivered": false,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": false
+          },
+          {
+            "AppText": "…focus></textarea>|qjzaqjzc|qjzaqjzc|qjzaqjzc|Chrome didn't shut down correctly.|",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "chrome",
+        "TopClass": "Chrome_WidgetWin_1"
+      },
+      {
+        "App": "Visual Studio Code (Electron)",
+        "AutoWorks": true,
+        "Classification": "CoordinatedSharedControl",
+        "FocusClass": "Chrome_WidgetWin_1",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "Electron/Chromium",
+        "Modes": [
+          {
+            "AppText": "qjza",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "qjza",
+            "BackspaceDelivered": false,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": false
+          },
+          {
+            "AppText": "qjzaqjzc",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "Code",
+        "TopClass": "Chrome_WidgetWin_1"
+      },
+      {
+        "App": "Windows Terminal",
+        "AutoWorks": true,
+        "Classification": "FullyIndependent",
+        "FocusClass": "Windows.UI.Input.InputSite.WindowClass",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "WinUI/XAML island (CASCADIA_HOSTING_WINDOW_CLASS)",
+        "Modes": [
+          {
+            "AppText": "…                              C:\\Users\\abdel>qjza                              |",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "…                              C:\\Users\\abdel>qjzaqjzp                          |",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "…                              C:\\Users\\abdel>qjzaqjzpqjzc                      |",
+            "BackspaceDelivered": true,
+            "Coordinated": 12,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "WindowsTerminal",
+        "TopClass": "CASCADIA_HOSTING_WINDOW_CLASS"
+      },
+      {
+        "App": "File Explorer (search box)",
+        "AutoWorks": true,
+        "Classification": "FullyIndependent",
+        "FocusClass": "InputSiteWindowClass",
+        "KeyboardHookLoadedInApp": "yes",
+        "Kind": "Win32 shell + XAML island",
+        "Modes": [
+          {
+            "AppText": "… Results in KeyMateCompatProbe|||Search Results in KeyMateCompatProbe|qjza|qjza|",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjza",
+            "Mode": "Auto",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "… in KeyMateCompatProbe|||Search Results in KeyMateCompatProbe|qjzaqjzp|qjzaqjzp|",
+            "BackspaceDelivered": true,
+            "Coordinated": 0,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzp",
+            "Mode": "Posted",
+            "Native": 6,
+            "Posted": 12,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "… in KeyMateCompatProbe|||Search Results in KeyMateCompatProbe|qjzaqjzp|qjzaqjzp|",
+            "BackspaceDelivered": false,
+            "Coordinated": 6,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "bob",
+            "ForegroundUserUnaffected": true,
+            "Marker": "qjzc",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 6,
+            "TextDelivered": false
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "explorer",
+        "TopClass": "CabinetWClass"
+      },
+      {
+        "App": "Calculator",
+        "AutoWorks": false,
+        "Classification": "MonitorOnly",
+        "FocusClass": "Windows.UI.Core.CoreWindow",
+        "KeyboardHookLoadedInApp": "no",
+        "Kind": "UWP (ApplicationFrameWindow/CoreWindow)",
+        "Modes": [
+          {
+            "AppText": "…imal separator|Positive negative|Standard|Standard Calculator mode|Keep on top||",
+            "BackspaceDelivered": true,
+            "Coordinated": 1,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "",
+            "ForegroundUserUnaffected": false,
+            "Marker": "41",
+            "Mode": "Auto",
+            "Native": 0,
+            "Posted": 0,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "…imal separator|Positive negative|Standard|Standard Calculator mode|Keep on top||",
+            "BackspaceDelivered": true,
+            "Coordinated": 1,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "",
+            "ForegroundUserUnaffected": false,
+            "Marker": "52",
+            "Mode": "Posted",
+            "Native": 0,
+            "Posted": 0,
+            "TextDelivered": true
+          },
+          {
+            "AppText": "…imal separator|Positive negative|Standard|Standard Calculator mode|Keep on top||",
+            "BackspaceDelivered": true,
+            "Coordinated": 1,
+            "ForegroundRestored": true,
+            "ForegroundUserText": "",
+            "ForegroundUserUnaffected": false,
+            "Marker": "63",
+            "Mode": "Coordinated",
+            "Native": 0,
+            "Posted": 0,
+            "TextDelivered": true
+          }
+        ],
+        "NativeForegroundTyping": true,
+        "Process": "ApplicationFrameHost",
+        "TopClass": "ApplicationFrameWindow"
+      }
+    ],
+    "Note": "Virtual test devices (injected, tagged input) on one live Windows 11 session; not physical hardware."
+  },
+  "Failed": 0,
+  "Implementation": "rust (keymate-win32 + keymate-hook)",
+  "Machine": "local",
+  "Note": "Verified with virtual test devices (injected input tagged 0x4B4D00nn), not physical hardware.",
+  "Os": "Microsoft Windows [Version 10.0.26200.10251]",
+  "Passed": 10,
+  "Results": [
+    {
+      "Detail": "auto=true posted=true coordinated=false native=true hookLoaded=yes",
+      "Name": "compat Win32 EDIT (x64, KeyMate test target): FullyIndependent",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=true coordinated=true native=true hookLoaded=no",
+      "Name": "compat Classic Win32 EDIT (x86 process): FullyIndependent",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=false coordinated=true native=true hookLoaded=yes",
+      "Name": "compat WPF TextBox: CoordinatedSharedControl",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=false coordinated=true native=true hookLoaded=yes",
+      "Name": "compat Microsoft Edge: CoordinatedSharedControl",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=false coordinated=true native=true hookLoaded=yes",
+      "Name": "compat Google Chrome: CoordinatedSharedControl",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=false coordinated=true native=true hookLoaded=yes",
+      "Name": "compat Visual Studio Code (Electron): CoordinatedSharedControl",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=true coordinated=true native=true hookLoaded=yes",
+      "Name": "compat Windows Terminal: FullyIndependent",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=true posted=true coordinated=false native=true hookLoaded=yes",
+      "Name": "compat File Explorer (search box): FullyIndependent",
+      "Ok": true
+    },
+    {
+      "Detail": "auto=false posted=false coordinated=false native=true hookLoaded=no",
+      "Name": "compat Calculator: MonitorOnly",
+      "Ok": true
+    },
+    {
+      "Detail": "",
+      "Name": "cursor restored after stop",
+      "Ok": true
+    }
+  ],
+  "TimestampUtc": "2026-12-24T22:55:42Z"
+}

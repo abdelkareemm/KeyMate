@@ -30,8 +30,9 @@ use windows_sys::Win32::UI::Input::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
     MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
-    TranslateMessage, HWND_MESSAGE, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_APP,
-    WM_HOTKEY, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_QUIT, WNDCLASSW,
+    TranslateMessage, HWND_MESSAGE, MSG, MWMO_INPUTAVAILABLE, PM_NOREMOVE, PM_QS_SENDMESSAGE,
+    PM_REMOVE, QS_ALLINPUT, QS_SENDMESSAGE, WM_APP, WM_HOTKEY, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
+    WM_QUIT, WNDCLASSW,
 };
 
 use crate::device::{self, DeviceKind, InputDevice, ListedDevice, UNATTRIBUTED_POINTER_ID};
@@ -164,6 +165,21 @@ pub(crate) struct Service {
     packets: Vec<RawPacket>,
     timer: HANDLE,
     armed: Option<i64>,
+    /// The last wakeup delivered mouse packets: coalesce the next ones (see [`MOUSE_COALESCE_US`]).
+    mouse_burst: bool,
+}
+
+/// After a wakeup that handled mouse input, the input thread waits this long (answering hook queries and other sent
+/// messages immediately) before draining raw input again, so a burst of high-rate mouse packets is handled in one
+/// batch instead of one wakeup each. Each wakeup costs ~40 µs of kernel time; 1 ms is far below the system pointer's
+/// own 8 ms move interval and a display frame. Override with `KEYMATE_MOUSE_COALESCE_US` (0 disables).
+pub const MOUSE_COALESCE_US: u32 = 1000;
+
+fn mouse_coalesce_us() -> u32 {
+    std::env::var("KEYMATE_MOUSE_COALESCE_US")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .map_or(MOUSE_COALESCE_US, |v| v.min(8000))
 }
 
 thread_local! {
@@ -372,6 +388,22 @@ fn thread_main(
             t
         }
     };
+    let coalesce_us = mouse_coalesce_us();
+    // Second high-resolution timer for mouse coalescing, closed at the end of this function. Null (no
+    // high-resolution timers) disables coalescing: a low-resolution 1 ms wait would round up to ~15.6 ms.
+    let coalesce_timer = if coalesce_us == 0 {
+        std::ptr::null_mut()
+    } else {
+        // SAFETY: plain creation call; the handle is closed at the end of this function.
+        unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        }
+    };
     shared.hwnd.store(hwnd as isize, Relaxed);
     let mut service = Box::new(Service {
         core: ServiceCore {
@@ -394,6 +426,7 @@ fn thread_main(
         packets: Vec::with_capacity(256),
         timer,
         armed: None,
+        mouse_burst: false,
     });
     llmouse::acquire();
     service.core.injected_seen = llmouse::unmarked_injected().0;
@@ -441,6 +474,9 @@ fn thread_main(
             }
         }
         service.run_timer_if_due();
+        if std::mem::take(&mut service.mouse_burst) && !coalesce_timer.is_null() {
+            coalesce_wait(coalesce_timer, coalesce_us, &shared.running);
+        }
     }
 
     SERVICE.with(|s| s.set(std::ptr::null_mut()));
@@ -472,6 +508,9 @@ fn thread_main(
         if !timer.is_null() {
             windows_sys::Win32::Foundation::CloseHandle(timer);
         }
+        if !coalesce_timer.is_null() {
+            windows_sys::Win32::Foundation::CloseHandle(coalesce_timer);
+        }
     }
     shared.hwnd.store(0, Relaxed);
     // Commands queued after the end are dropped (their reply channels close, so callers see None).
@@ -485,7 +524,9 @@ impl Service {
         let Some(deadline) = self.handler.as_ref().and_then(|h| h.next_deadline()) else {
             return;
         };
-        if self.timer.is_null() || self.armed == Some(deadline) {
+        // Re-arm only when the deadline moves earlier: a timer that fires before a later deadline is harmless
+        // (run_timer_if_due checks, then re-arms), and skipping re-arms saves a syscall per input packet.
+        if self.timer.is_null() || self.armed.is_some_and(|a| a <= deadline) {
             return;
         }
         let now = qpc();
@@ -582,6 +623,13 @@ impl Service {
     fn deliver(&mut self) {
         if self.packets.is_empty() {
             return;
+        }
+        if self
+            .packets
+            .iter()
+            .any(|p| matches!(p.payload, RawPayload::Mouse { .. }))
+        {
+            self.mouse_burst = true;
         }
         if let Some(mut h) = self.handler.take() {
             h.on_packets(&mut self.core, &self.packets);
@@ -1023,5 +1071,34 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
         }
+    }
+}
+
+/// Waits `us` microseconds on `timer` while dispatching only sent messages: hook queries are answered without delay;
+/// posted messages and raw input wait for the main loop.
+fn coalesce_wait(timer: HANDLE, us: u32, running: &AtomicBool) {
+    let due = -(us as i64 * 10);
+    // SAFETY: our own high-resolution timer; relative due time; no completion routine.
+    if unsafe { SetWaitableTimer(timer, &due, 0, None, std::ptr::null(), 0) } == 0 {
+        return;
+    }
+    // SAFETY: MSG is plain data.
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    while running.load(Relaxed) {
+        // SAFETY: waits on our own timer handle; wakes for sent messages only.
+        let r = unsafe { MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_SENDMESSAGE, 0) };
+        if r != WAIT_OBJECT_0 + 1 {
+            break; // timer elapsed (or the wait failed)
+        }
+        // SAFETY: PM_QS_SENDMESSAGE dispatches pending sent messages; PM_NOREMOVE leaves posted messages queued.
+        unsafe {
+            PeekMessageW(
+                &mut msg,
+                std::ptr::null_mut(),
+                0,
+                0,
+                PM_NOREMOVE | PM_QS_SENDMESSAGE,
+            )
+        };
     }
 }

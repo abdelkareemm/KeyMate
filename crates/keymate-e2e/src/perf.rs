@@ -31,6 +31,25 @@ pub fn process_cpu_ms() -> f64 {
     ft(k) + ft(u)
 }
 
+/// Thread-cycle counter ticks per second, calibrated by spinning this thread for 200 ms (QueryThreadCycleTime counts
+/// at the invariant TSC rate, so cycles / this = exact CPU seconds).
+pub fn cycles_per_second() -> f64 {
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+    let read = || {
+        let mut c = 0u64;
+        // SAFETY: pseudo handle of this thread; plain out value.
+        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut c) };
+        c
+    };
+    let (c0, t0) = (read(), Instant::now());
+    while t0.elapsed().as_millis() < 200 {
+        std::hint::spin_loop();
+    }
+    let (c1, wall) = (read(), t0.elapsed().as_secs_f64());
+    (c1 - c0) as f64 / wall
+}
+
 /// (peak working set MB, private bytes MB) of this process.
 pub fn memory_mb() -> (f64, f64) {
     // SAFETY: zeroed POD struct with its size set; pseudo handle.
@@ -197,6 +216,7 @@ fn body(
         );
     }
 
+    let cps = cycles_per_second();
     for (users, pointer_only) in [(1usize, false), (2, false), (4, false), (1, true)] {
         let mut o = r.options();
         o.pointer_only_users = if pointer_only {
@@ -213,6 +233,7 @@ fn body(
         let s0 = r.stats();
         let raw0 = host.raw_mouse.load(Relaxed);
         let (cpu0, pcpu0) = (s0.router_thread_cpu_ms, process_cpu_ms());
+        let cyc0 = s0.router_thread_cycles;
         let mut inputs: Vec<INPUT> = (0..users)
             .map(|u| mouse_input(0, 0, u as u32 + 1))
             .collect();
@@ -241,7 +262,13 @@ fn body(
         let wall = clock.elapsed().as_secs_f64();
         ms(300);
         let s1 = r.stats();
-        let router_cpu = (s1.router_thread_cpu_ms - cpu0) / 1000.0 / wall * 100.0;
+        let router_cpu_ticks = (s1.router_thread_cpu_ms - cpu0) / 1000.0 / wall * 100.0;
+        // Exact (cycle-based) router CPU; falls back to the tick-sampled figure if cycles are unavailable.
+        let router_cpu = if s1.router_thread_cycles > cyc0 && cps > 0.0 {
+            (s1.router_thread_cycles - cyc0) as f64 / cps / wall * 100.0
+        } else {
+            router_cpu_ticks
+        };
         let proc_cpu = (process_cpu_ms() - pcpu0) / 1000.0 / wall * 100.0;
         let processed = s1.mouse_events - s0.mouse_events;
         let raw_seen = host.raw_mouse.load(Relaxed) - raw0;
@@ -250,6 +277,7 @@ fn body(
             "Sent": sent, "RawInputReceived": raw_seen, "Processed": processed,
             "MouseAverageMicroseconds": s1.mouse_avg_us, "MouseP99Microseconds": s1.mouse_p99_us,
             "RouterThreadCpuPercentOfOneCore": (router_cpu * 100.0).round() / 100.0,
+            "RouterThreadCpuPercentTickSampled": (router_cpu_ticks * 100.0).round() / 100.0,
             "ProcessCpuPercentOfOneCoreInclSyntheticSender": (proc_cpu * 100.0).round() / 100.0,
             "CoalescedPointerMoves": s1.coalesced_pointer_moves - s0.coalesced_pointer_moves,
             "SystemPointerMoves": s1.system_pointer_moves - s0.system_pointer_moves,
