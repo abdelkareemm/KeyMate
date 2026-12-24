@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+.tools/
+dist/
+artifacts/
+*.user
+graphify-out/

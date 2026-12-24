@@ -1,0 +1,14 @@
+# Core validation
+
+Run `dotnet run --project tests/KeyMate.Tests -c Release` from the repository root. The test executable returns nonzero on failure and writes `artifacts/core-test-report.json` containing the actual run date, environment, test count, and measured benchmarks. It requires no test framework packages or external service.
+
+Coverage includes default unrestricted profiles, stable and composite identity, keyboard and modifier isolation, button combinations and independent drag state, repeat handling, two keyboards assigned to one user, disconnection and reassignment release, negative desktop coordinates, opt-in workspace bounds, sensitivity and scroll direction, double-click state, attributable touch contact lifecycle, synthesized-input loop rejection, malformed and overflow event rejection, per-object conflict leases, explicit clipboard approval, optional ownership and transfer, stale HWND reuse prevention, pixel-exact workspace layouts, configuration atomic writes and backups, corruption recovery, validation, schema migration, import/export, 10,000 reconnect cycles, and 600,000 mixed input events.
+
+Benchmarks process one million movement events for one, two, and four logical users. Each latency sample measures 50 synchronous operations and reports the per-operation average; its percentiles are percentiles of batch averages, not individual-event or end-to-end hardware latency. Allocated bytes are current-thread allocations during the measurement, and working set describes the test process. CPU time may include runtime background work and simultaneous workspace activity. Native provider routing errors are null because this suite does not execute a native provider. No event queue is exercised.
+
+Targets for core processing: average below 10 µs/event, p99 batch average below 100 µs/event, zero rejected valid events, and zero steady-state movement allocations. Actual results remain in the JSON rather than being copied into source documentation as permanent claims.
+
+These tests do not establish physical USB/Bluetooth/Boot Camp compatibility, OS input suppression, native third-party simultaneous focus, touch gesture decoding, native clipboard isolation, rendering quality, installer behavior, or physical end-to-end latency. Native input remains outside the core. Touch tests validate normalized device-attributed contacts, not touchpad HID report parsing. Logical profiles, workspaces, and ownership are not security boundaries.
+
+Configuration schema 2 accepts schema 1 by adding explicit schema and default ownership settings. Atomic replacement preserves a validated previous configuration as `.bak`. Malformed existing originals are preserved under a timestamped `.corrupt-…` name on explicit save. Load itself never overwrites unreadable data. User input state and logical clipboard are never serialized. Local application-data storage inherits the current Windows user's directory permissions.
+

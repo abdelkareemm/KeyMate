@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/KeyMate.Sdk/KeyMate.Sdk.csproj" />
+    <ProjectReference Include="../../src/KeyMate.Windows/KeyMate.Windows.csproj" />
+    <!-- The real app-side server, compiled in-process for loopback tests (it depends only on KeyMate.Windows types). -->
+    <Compile Include="../../src/KeyMate.App/SdkServer.cs" Link="SdkServer.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,2066 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="KeyMate" Manufacturer="KeyMate" Version="0.2.0" UpgradeCode="DC7BF24D-F3EE-42EF-B529-750B9C985B5B" Scope="perUser" InstallerVersion="500" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of KeyMate is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="DESKTOPSHORTCUT" Value="0" Secure="yes" />
+    <Property Id="STARTUP" Value="0" Secure="yes" />
+    <!-- Close a running KeyMate before files are replaced/removed (WM_CLOSE, then terminate after 5 s). Its watchdog restores input. -->
+    <util:CloseApplication Id="CloseKeyMate" Target="KeyMate.App.exe" CloseMessage="yes" TerminateProcess="1" Timeout="5" RebootPrompt="no" />
+    <!-- Uninstall: stop KeyMate + Hook32Host + watchdogs, restore system cursors, release stuck keys (best effort, never fails the uninstall). -->
+    <CustomAction Id="RestoreInputOnUninstall" FileRef="RecoveryExe" ExeCommand="--recover" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <!-- Upgrade: after new files are in place, restore cursors/stuck keys in case the old version was terminated mid-routing. -->
+    <CustomAction Id="RestoreInputAfterUpgrade" FileRef="RecoveryExe" ExeCommand="--restore-input" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RestoreInputOnUninstall" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RestoreInputAfterUpgrade" After="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="KeyMateRoot" Name="KeyMate">
+        <Directory Id="INSTALLFOLDER" Name="Application">
+          <Component Id="FileComponent0" Guid="*">
+            <File Id="File0" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Accessibility.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent1" Guid="*">
+            <File Id="File1" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\clretwrc.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent2" Guid="*">
+            <File Id="File2" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\clrgc.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent3" Guid="*">
+            <File Id="File3" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\clrjit.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent4" Guid="*">
+            <File Id="File4" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\coreclr.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent5" Guid="*">
+            <File Id="File5" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\createdump.exe" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir1" Name="cs">
+            <Component Id="FileComponent6" Guid="*">
+              <File Id="File6" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent7" Guid="*">
+              <File Id="File7" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent8" Guid="*">
+              <File Id="File8" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent9" Guid="*">
+              <File Id="File9" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent10" Guid="*">
+              <File Id="File10" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent11" Guid="*">
+              <File Id="File11" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent12" Guid="*">
+              <File Id="File12" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent13" Guid="*">
+              <File Id="File13" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent14" Guid="*">
+              <File Id="File14" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent15" Guid="*">
+              <File Id="File15" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent16" Guid="*">
+              <File Id="File16" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent17" Guid="*">
+              <File Id="File17" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent18" Guid="*">
+              <File Id="File18" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent19" Guid="*">
+              <File Id="File19" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent20" Guid="*">
+              <File Id="File20" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent21" Guid="*">
+              <File Id="File21" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent22" Guid="*">
+              <File Id="File22" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\cs\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent23" Guid="*">
+            <File Id="File23" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\D3DCompiler_47_cor3.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir2" Name="de">
+            <Component Id="FileComponent24" Guid="*">
+              <File Id="File24" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent25" Guid="*">
+              <File Id="File25" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent26" Guid="*">
+              <File Id="File26" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent27" Guid="*">
+              <File Id="File27" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent28" Guid="*">
+              <File Id="File28" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent29" Guid="*">
+              <File Id="File29" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent30" Guid="*">
+              <File Id="File30" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent31" Guid="*">
+              <File Id="File31" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent32" Guid="*">
+              <File Id="File32" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent33" Guid="*">
+              <File Id="File33" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent34" Guid="*">
+              <File Id="File34" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent35" Guid="*">
+              <File Id="File35" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent36" Guid="*">
+              <File Id="File36" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent37" Guid="*">
+              <File Id="File37" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent38" Guid="*">
+              <File Id="File38" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent39" Guid="*">
+              <File Id="File39" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent40" Guid="*">
+              <File Id="File40" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\de\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent41" Guid="*">
+            <File Id="File41" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\DirectWriteForwarder.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir3" Name="docs">
+            <Component Id="FileComponent42" Guid="*">
+              <File Id="File42" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\architecture-feasibility.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent43" Guid="*">
+              <File Id="File43" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\compatibility.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent44" Guid="*">
+              <File Id="File44" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\CORE-API.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent45" Guid="*">
+              <File Id="File45" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\CORE-VALIDATION.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent46" Guid="*">
+              <File Id="File46" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\design.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent47" Guid="*">
+              <File Id="File47" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\hardware-verification.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent48" Guid="*">
+              <File Id="File48" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\IMPLEMENTATION-CHECKLIST.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent49" Guid="*">
+              <File Id="File49" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\isolation.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent50" Guid="*">
+              <File Id="File50" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\recovery-and-release.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent51" Guid="*">
+              <File Id="File51" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\release-notes.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent52" Guid="*">
+              <File Id="File52" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\SDK.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent53" Guid="*">
+              <File Id="File53" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\security-audit.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent54" Guid="*">
+              <File Id="File54" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\user-guide.md" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent55" Guid="*">
+              <File Id="File55" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\docs\WINDOWS-API.md" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="Dir4" Name="es">
+            <Component Id="FileComponent56" Guid="*">
+              <File Id="File56" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent57" Guid="*">
+              <File Id="File57" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent58" Guid="*">
+              <File Id="File58" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent59" Guid="*">
+              <File Id="File59" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent60" Guid="*">
+              <File Id="File60" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent61" Guid="*">
+              <File Id="File61" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent62" Guid="*">
+              <File Id="File62" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent63" Guid="*">
+              <File Id="File63" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent64" Guid="*">
+              <File Id="File64" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent65" Guid="*">
+              <File Id="File65" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent66" Guid="*">
+              <File Id="File66" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent67" Guid="*">
+              <File Id="File67" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent68" Guid="*">
+              <File Id="File68" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent69" Guid="*">
+              <File Id="File69" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent70" Guid="*">
+              <File Id="File70" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent71" Guid="*">
+              <File Id="File71" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent72" Guid="*">
+              <File Id="File72" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\es\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="Dir5" Name="fr">
+            <Component Id="FileComponent73" Guid="*">
+              <File Id="File73" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent74" Guid="*">
+              <File Id="File74" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent75" Guid="*">
+              <File Id="File75" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent76" Guid="*">
+              <File Id="File76" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent77" Guid="*">
+              <File Id="File77" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent78" Guid="*">
+              <File Id="File78" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent79" Guid="*">
+              <File Id="File79" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent80" Guid="*">
+              <File Id="File80" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent81" Guid="*">
+              <File Id="File81" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent82" Guid="*">
+              <File Id="File82" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent83" Guid="*">
+              <File Id="File83" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent84" Guid="*">
+              <File Id="File84" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent85" Guid="*">
+              <File Id="File85" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent86" Guid="*">
+              <File Id="File86" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent87" Guid="*">
+              <File Id="File87" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent88" Guid="*">
+              <File Id="File88" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent89" Guid="*">
+              <File Id="File89" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\fr\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent90" Guid="*">
+            <File Id="File90" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\hostfxr.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent91" Guid="*">
+            <File Id="File91" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\hostpolicy.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir6" Name="it">
+            <Component Id="FileComponent92" Guid="*">
+              <File Id="File92" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent93" Guid="*">
+              <File Id="File93" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent94" Guid="*">
+              <File Id="File94" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent95" Guid="*">
+              <File Id="File95" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent96" Guid="*">
+              <File Id="File96" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent97" Guid="*">
+              <File Id="File97" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent98" Guid="*">
+              <File Id="File98" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent99" Guid="*">
+              <File Id="File99" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent100" Guid="*">
+              <File Id="File100" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent101" Guid="*">
+              <File Id="File101" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent102" Guid="*">
+              <File Id="File102" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent103" Guid="*">
+              <File Id="File103" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent104" Guid="*">
+              <File Id="File104" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent105" Guid="*">
+              <File Id="File105" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent106" Guid="*">
+              <File Id="File106" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent107" Guid="*">
+              <File Id="File107" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent108" Guid="*">
+              <File Id="File108" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\it\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="Dir7" Name="ja">
+            <Component Id="FileComponent109" Guid="*">
+              <File Id="File109" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent110" Guid="*">
+              <File Id="File110" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent111" Guid="*">
+              <File Id="File111" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent112" Guid="*">
+              <File Id="File112" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent113" Guid="*">
+              <File Id="File113" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent114" Guid="*">
+              <File Id="File114" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent115" Guid="*">
+              <File Id="File115" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent116" Guid="*">
+              <File Id="File116" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent117" Guid="*">
+              <File Id="File117" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent118" Guid="*">
+              <File Id="File118" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent119" Guid="*">
+              <File Id="File119" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent120" Guid="*">
+              <File Id="File120" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent121" Guid="*">
+              <File Id="File121" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent122" Guid="*">
+              <File Id="File122" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent123" Guid="*">
+              <File Id="File123" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent124" Guid="*">
+              <File Id="File124" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent125" Guid="*">
+              <File Id="File125" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ja\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent126" Guid="*">
+            <File Id="File126" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.App.deps.json" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent127" Guid="*">
+            <File Id="File127" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.App.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent128" Guid="*">
+            <File Id="File128" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.App.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent129" Guid="*">
+            <File Id="File129" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.App.pdb" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent130" Guid="*">
+            <File Id="File130" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.App.runtimeconfig.json" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent131" Guid="*">
+            <File Id="File131" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.AutomationHost.deps.json" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent132" Guid="*">
+            <File Id="File132" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.AutomationHost.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent133" Guid="*">
+            <File Id="File133" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.AutomationHost.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent134" Guid="*">
+            <File Id="File134" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.AutomationHost.pdb" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent135" Guid="*">
+            <File Id="File135" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.AutomationHost.runtimeconfig.json" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent136" Guid="*">
+            <File Id="File136" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Core.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent137" Guid="*">
+            <File Id="File137" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Core.pdb" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent138" Guid="*">
+            <File Id="File138" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Hook32.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent139" Guid="*">
+            <File Id="File139" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Hook32Host.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent140" Guid="*">
+            <File Id="File140" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Hook64.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent141" Guid="*">
+            <File Id="File141" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Recovery.deps.json" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent142" Guid="*">
+            <File Id="File142" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Recovery.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent143" Guid="*">
+            <File Id="RecoveryExe" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Recovery.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent144" Guid="*">
+            <File Id="File144" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Recovery.pdb" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent145" Guid="*">
+            <File Id="File145" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Recovery.runtimeconfig.json" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent146" Guid="*">
+            <File Id="File146" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Windows.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent147" Guid="*">
+            <File Id="File147" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\KeyMate.Windows.pdb" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir8" Name="ko">
+            <Component Id="FileComponent148" Guid="*">
+              <File Id="File148" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent149" Guid="*">
+              <File Id="File149" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent150" Guid="*">
+              <File Id="File150" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent151" Guid="*">
+              <File Id="File151" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent152" Guid="*">
+              <File Id="File152" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent153" Guid="*">
+              <File Id="File153" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent154" Guid="*">
+              <File Id="File154" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent155" Guid="*">
+              <File Id="File155" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent156" Guid="*">
+              <File Id="File156" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent157" Guid="*">
+              <File Id="File157" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent158" Guid="*">
+              <File Id="File158" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent159" Guid="*">
+              <File Id="File159" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent160" Guid="*">
+              <File Id="File160" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent161" Guid="*">
+              <File Id="File161" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent162" Guid="*">
+              <File Id="File162" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent163" Guid="*">
+              <File Id="File163" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent164" Guid="*">
+              <File Id="File164" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ko\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent165" Guid="*">
+            <File Id="File165" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.CSharp.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent166" Guid="*">
+            <File Id="File166" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.DiaSymReader.Native.amd64.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent167" Guid="*">
+            <File Id="File167" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.VisualBasic.Core.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent168" Guid="*">
+            <File Id="File168" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.VisualBasic.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent169" Guid="*">
+            <File Id="File169" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.VisualBasic.Forms.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent170" Guid="*">
+            <File Id="File170" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.Win32.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent171" Guid="*">
+            <File Id="File171" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.Win32.Registry.AccessControl.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent172" Guid="*">
+            <File Id="File172" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.Win32.Registry.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent173" Guid="*">
+            <File Id="File173" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\Microsoft.Win32.SystemEvents.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent174" Guid="*">
+            <File Id="File174" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\mscordaccore_amd64_amd64_8.0.2426.7010.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent175" Guid="*">
+            <File Id="File175" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\mscordaccore.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent176" Guid="*">
+            <File Id="File176" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\mscordbi.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent177" Guid="*">
+            <File Id="File177" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\mscorlib.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent178" Guid="*">
+            <File Id="File178" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\mscorrc.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent179" Guid="*">
+            <File Id="File179" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\msquic.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent180" Guid="*">
+            <File Id="File180" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\netstandard.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent181" Guid="*">
+            <File Id="File181" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PenImc_cor3.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir9" Name="pl">
+            <Component Id="FileComponent182" Guid="*">
+              <File Id="File182" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent183" Guid="*">
+              <File Id="File183" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent184" Guid="*">
+              <File Id="File184" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent185" Guid="*">
+              <File Id="File185" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent186" Guid="*">
+              <File Id="File186" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent187" Guid="*">
+              <File Id="File187" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent188" Guid="*">
+              <File Id="File188" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent189" Guid="*">
+              <File Id="File189" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent190" Guid="*">
+              <File Id="File190" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent191" Guid="*">
+              <File Id="File191" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent192" Guid="*">
+              <File Id="File192" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent193" Guid="*">
+              <File Id="File193" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent194" Guid="*">
+              <File Id="File194" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent195" Guid="*">
+              <File Id="File195" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent196" Guid="*">
+              <File Id="File196" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent197" Guid="*">
+              <File Id="File197" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent198" Guid="*">
+              <File Id="File198" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pl\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent199" Guid="*">
+            <File Id="File199" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationCore.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent200" Guid="*">
+            <File Id="File200" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework-SystemCore.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent201" Guid="*">
+            <File Id="File201" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework-SystemData.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent202" Guid="*">
+            <File Id="File202" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework-SystemDrawing.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent203" Guid="*">
+            <File Id="File203" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework-SystemXml.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent204" Guid="*">
+            <File Id="File204" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework-SystemXmlLinq.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent205" Guid="*">
+            <File Id="File205" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.Aero.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent206" Guid="*">
+            <File Id="File206" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.Aero2.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent207" Guid="*">
+            <File Id="File207" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.AeroLite.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent208" Guid="*">
+            <File Id="File208" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.Classic.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent209" Guid="*">
+            <File Id="File209" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent210" Guid="*">
+            <File Id="File210" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.Luna.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent211" Guid="*">
+            <File Id="File211" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationFramework.Royale.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent212" Guid="*">
+            <File Id="File212" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationNative_cor3.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent213" Guid="*">
+            <File Id="File213" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\PresentationUI.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir10" Name="pt-BR">
+            <Component Id="FileComponent214" Guid="*">
+              <File Id="File214" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent215" Guid="*">
+              <File Id="File215" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent216" Guid="*">
+              <File Id="File216" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent217" Guid="*">
+              <File Id="File217" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent218" Guid="*">
+              <File Id="File218" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent219" Guid="*">
+              <File Id="File219" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent220" Guid="*">
+              <File Id="File220" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent221" Guid="*">
+              <File Id="File221" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent222" Guid="*">
+              <File Id="File222" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent223" Guid="*">
+              <File Id="File223" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent224" Guid="*">
+              <File Id="File224" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent225" Guid="*">
+              <File Id="File225" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent226" Guid="*">
+              <File Id="File226" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent227" Guid="*">
+              <File Id="File227" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent228" Guid="*">
+              <File Id="File228" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent229" Guid="*">
+              <File Id="File229" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent230" Guid="*">
+              <File Id="File230" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\pt-BR\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent231" Guid="*">
+            <File Id="File231" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ReachFramework.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent232" Guid="*">
+            <File Id="File232" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\README.md" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir11" Name="ru">
+            <Component Id="FileComponent233" Guid="*">
+              <File Id="File233" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent234" Guid="*">
+              <File Id="File234" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent235" Guid="*">
+              <File Id="File235" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent236" Guid="*">
+              <File Id="File236" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent237" Guid="*">
+              <File Id="File237" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent238" Guid="*">
+              <File Id="File238" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent239" Guid="*">
+              <File Id="File239" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent240" Guid="*">
+              <File Id="File240" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent241" Guid="*">
+              <File Id="File241" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent242" Guid="*">
+              <File Id="File242" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent243" Guid="*">
+              <File Id="File243" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent244" Guid="*">
+              <File Id="File244" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent245" Guid="*">
+              <File Id="File245" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent246" Guid="*">
+              <File Id="File246" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent247" Guid="*">
+              <File Id="File247" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent248" Guid="*">
+              <File Id="File248" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent249" Guid="*">
+              <File Id="File249" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\ru\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent250" Guid="*">
+            <File Id="File250" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.AppContext.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent251" Guid="*">
+            <File Id="File251" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Buffers.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent252" Guid="*">
+            <File Id="File252" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.CodeDom.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent253" Guid="*">
+            <File Id="File253" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Collections.Concurrent.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent254" Guid="*">
+            <File Id="File254" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Collections.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent255" Guid="*">
+            <File Id="File255" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Collections.Immutable.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent256" Guid="*">
+            <File Id="File256" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Collections.NonGeneric.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent257" Guid="*">
+            <File Id="File257" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Collections.Specialized.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent258" Guid="*">
+            <File Id="File258" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ComponentModel.Annotations.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent259" Guid="*">
+            <File Id="File259" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ComponentModel.DataAnnotations.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent260" Guid="*">
+            <File Id="File260" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ComponentModel.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent261" Guid="*">
+            <File Id="File261" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ComponentModel.EventBasedAsync.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent262" Guid="*">
+            <File Id="File262" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ComponentModel.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent263" Guid="*">
+            <File Id="File263" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ComponentModel.TypeConverter.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent264" Guid="*">
+            <File Id="File264" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Configuration.ConfigurationManager.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent265" Guid="*">
+            <File Id="File265" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Configuration.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent266" Guid="*">
+            <File Id="File266" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Console.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent267" Guid="*">
+            <File Id="File267" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Core.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent268" Guid="*">
+            <File Id="File268" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Data.Common.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent269" Guid="*">
+            <File Id="File269" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Data.DataSetExtensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent270" Guid="*">
+            <File Id="File270" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Data.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent271" Guid="*">
+            <File Id="File271" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Design.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent272" Guid="*">
+            <File Id="File272" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.Contracts.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent273" Guid="*">
+            <File Id="File273" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.Debug.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent274" Guid="*">
+            <File Id="File274" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.DiagnosticSource.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent275" Guid="*">
+            <File Id="File275" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.EventLog.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent276" Guid="*">
+            <File Id="File276" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.EventLog.Messages.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent277" Guid="*">
+            <File Id="File277" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.FileVersionInfo.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent278" Guid="*">
+            <File Id="File278" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.PerformanceCounter.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent279" Guid="*">
+            <File Id="File279" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.Process.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent280" Guid="*">
+            <File Id="File280" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.StackTrace.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent281" Guid="*">
+            <File Id="File281" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.TextWriterTraceListener.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent282" Guid="*">
+            <File Id="File282" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.Tools.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent283" Guid="*">
+            <File Id="File283" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.TraceSource.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent284" Guid="*">
+            <File Id="File284" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Diagnostics.Tracing.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent285" Guid="*">
+            <File Id="File285" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.DirectoryServices.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent286" Guid="*">
+            <File Id="File286" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent287" Guid="*">
+            <File Id="File287" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Drawing.Common.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent288" Guid="*">
+            <File Id="File288" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Drawing.Design.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent289" Guid="*">
+            <File Id="File289" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Drawing.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent290" Guid="*">
+            <File Id="File290" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Drawing.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent291" Guid="*">
+            <File Id="File291" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Dynamic.Runtime.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent292" Guid="*">
+            <File Id="File292" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Formats.Asn1.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent293" Guid="*">
+            <File Id="File293" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Formats.Tar.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent294" Guid="*">
+            <File Id="File294" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Globalization.Calendars.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent295" Guid="*">
+            <File Id="File295" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Globalization.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent296" Guid="*">
+            <File Id="File296" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Globalization.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent297" Guid="*">
+            <File Id="File297" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Compression.Brotli.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent298" Guid="*">
+            <File Id="File298" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Compression.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent299" Guid="*">
+            <File Id="File299" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Compression.FileSystem.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent300" Guid="*">
+            <File Id="File300" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Compression.Native.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent301" Guid="*">
+            <File Id="File301" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Compression.ZipFile.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent302" Guid="*">
+            <File Id="File302" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent303" Guid="*">
+            <File Id="File303" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.FileSystem.AccessControl.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent304" Guid="*">
+            <File Id="File304" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.FileSystem.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent305" Guid="*">
+            <File Id="File305" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.FileSystem.DriveInfo.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent306" Guid="*">
+            <File Id="File306" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.FileSystem.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent307" Guid="*">
+            <File Id="File307" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.FileSystem.Watcher.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent308" Guid="*">
+            <File Id="File308" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.IsolatedStorage.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent309" Guid="*">
+            <File Id="File309" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.MemoryMappedFiles.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent310" Guid="*">
+            <File Id="File310" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Packaging.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent311" Guid="*">
+            <File Id="File311" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Pipes.AccessControl.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent312" Guid="*">
+            <File Id="File312" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.Pipes.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent313" Guid="*">
+            <File Id="File313" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.IO.UnmanagedMemoryStream.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent314" Guid="*">
+            <File Id="File314" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Linq.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent315" Guid="*">
+            <File Id="File315" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Linq.Expressions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent316" Guid="*">
+            <File Id="File316" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Linq.Parallel.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent317" Guid="*">
+            <File Id="File317" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Linq.Queryable.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent318" Guid="*">
+            <File Id="File318" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Memory.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent319" Guid="*">
+            <File Id="File319" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent320" Guid="*">
+            <File Id="File320" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Http.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent321" Guid="*">
+            <File Id="File321" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Http.Json.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent322" Guid="*">
+            <File Id="File322" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.HttpListener.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent323" Guid="*">
+            <File Id="File323" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Mail.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent324" Guid="*">
+            <File Id="File324" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.NameResolution.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent325" Guid="*">
+            <File Id="File325" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.NetworkInformation.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent326" Guid="*">
+            <File Id="File326" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Ping.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent327" Guid="*">
+            <File Id="File327" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent328" Guid="*">
+            <File Id="File328" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Quic.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent329" Guid="*">
+            <File Id="File329" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Requests.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent330" Guid="*">
+            <File Id="File330" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Security.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent331" Guid="*">
+            <File Id="File331" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.ServicePoint.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent332" Guid="*">
+            <File Id="File332" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.Sockets.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent333" Guid="*">
+            <File Id="File333" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.WebClient.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent334" Guid="*">
+            <File Id="File334" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.WebHeaderCollection.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent335" Guid="*">
+            <File Id="File335" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.WebProxy.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent336" Guid="*">
+            <File Id="File336" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.WebSockets.Client.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent337" Guid="*">
+            <File Id="File337" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Net.WebSockets.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent338" Guid="*">
+            <File Id="File338" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Numerics.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent339" Guid="*">
+            <File Id="File339" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Numerics.Vectors.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent340" Guid="*">
+            <File Id="File340" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ObjectModel.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent341" Guid="*">
+            <File Id="File341" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Printing.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent342" Guid="*">
+            <File Id="File342" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Private.CoreLib.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent343" Guid="*">
+            <File Id="File343" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Private.DataContractSerialization.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent344" Guid="*">
+            <File Id="File344" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Private.Uri.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent345" Guid="*">
+            <File Id="File345" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Private.Xml.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent346" Guid="*">
+            <File Id="File346" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Private.Xml.Linq.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent347" Guid="*">
+            <File Id="File347" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.DispatchProxy.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent348" Guid="*">
+            <File Id="File348" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent349" Guid="*">
+            <File Id="File349" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.Emit.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent350" Guid="*">
+            <File Id="File350" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.Emit.ILGeneration.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent351" Guid="*">
+            <File Id="File351" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.Emit.Lightweight.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent352" Guid="*">
+            <File Id="File352" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent353" Guid="*">
+            <File Id="File353" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.Metadata.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent354" Guid="*">
+            <File Id="File354" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent355" Guid="*">
+            <File Id="File355" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Reflection.TypeExtensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent356" Guid="*">
+            <File Id="File356" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Resources.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent357" Guid="*">
+            <File Id="File357" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Resources.Reader.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent358" Guid="*">
+            <File Id="File358" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Resources.ResourceManager.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent359" Guid="*">
+            <File Id="File359" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Resources.Writer.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent360" Guid="*">
+            <File Id="File360" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.CompilerServices.Unsafe.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent361" Guid="*">
+            <File Id="File361" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.CompilerServices.VisualC.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent362" Guid="*">
+            <File Id="File362" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent363" Guid="*">
+            <File Id="File363" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent364" Guid="*">
+            <File Id="File364" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Handles.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent365" Guid="*">
+            <File Id="File365" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.InteropServices.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent366" Guid="*">
+            <File Id="File366" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.InteropServices.JavaScript.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent367" Guid="*">
+            <File Id="File367" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.InteropServices.RuntimeInformation.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent368" Guid="*">
+            <File Id="File368" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Intrinsics.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent369" Guid="*">
+            <File Id="File369" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Loader.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent370" Guid="*">
+            <File Id="File370" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Numerics.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent371" Guid="*">
+            <File Id="File371" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Serialization.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent372" Guid="*">
+            <File Id="File372" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Serialization.Formatters.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent373" Guid="*">
+            <File Id="File373" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Serialization.Json.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent374" Guid="*">
+            <File Id="File374" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Serialization.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent375" Guid="*">
+            <File Id="File375" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Runtime.Serialization.Xml.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent376" Guid="*">
+            <File Id="File376" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.AccessControl.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent377" Guid="*">
+            <File Id="File377" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Claims.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent378" Guid="*">
+            <File Id="File378" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Algorithms.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent379" Guid="*">
+            <File Id="File379" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Cng.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent380" Guid="*">
+            <File Id="File380" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Csp.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent381" Guid="*">
+            <File Id="File381" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent382" Guid="*">
+            <File Id="File382" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Encoding.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent383" Guid="*">
+            <File Id="File383" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.OpenSsl.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent384" Guid="*">
+            <File Id="File384" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Pkcs.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent385" Guid="*">
+            <File Id="File385" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent386" Guid="*">
+            <File Id="File386" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.ProtectedData.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent387" Guid="*">
+            <File Id="File387" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.X509Certificates.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent388" Guid="*">
+            <File Id="File388" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Cryptography.Xml.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent389" Guid="*">
+            <File Id="File389" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent390" Guid="*">
+            <File Id="File390" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Permissions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent391" Guid="*">
+            <File Id="File391" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Principal.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent392" Guid="*">
+            <File Id="File392" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.Principal.Windows.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent393" Guid="*">
+            <File Id="File393" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Security.SecureString.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent394" Guid="*">
+            <File Id="File394" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ServiceModel.Web.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent395" Guid="*">
+            <File Id="File395" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ServiceProcess.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent396" Guid="*">
+            <File Id="File396" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Text.Encoding.CodePages.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent397" Guid="*">
+            <File Id="File397" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Text.Encoding.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent398" Guid="*">
+            <File Id="File398" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Text.Encoding.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent399" Guid="*">
+            <File Id="File399" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Text.Encodings.Web.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent400" Guid="*">
+            <File Id="File400" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Text.Json.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent401" Guid="*">
+            <File Id="File401" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Text.RegularExpressions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent402" Guid="*">
+            <File Id="File402" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.AccessControl.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent403" Guid="*">
+            <File Id="File403" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Channels.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent404" Guid="*">
+            <File Id="File404" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent405" Guid="*">
+            <File Id="File405" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Overlapped.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent406" Guid="*">
+            <File Id="File406" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Tasks.Dataflow.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent407" Guid="*">
+            <File Id="File407" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Tasks.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent408" Guid="*">
+            <File Id="File408" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Tasks.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent409" Guid="*">
+            <File Id="File409" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Tasks.Parallel.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent410" Guid="*">
+            <File Id="File410" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Thread.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent411" Guid="*">
+            <File Id="File411" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.ThreadPool.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent412" Guid="*">
+            <File Id="File412" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Threading.Timer.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent413" Guid="*">
+            <File Id="File413" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Transactions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent414" Guid="*">
+            <File Id="File414" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Transactions.Local.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent415" Guid="*">
+            <File Id="File415" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.ValueTuple.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent416" Guid="*">
+            <File Id="File416" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Web.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent417" Guid="*">
+            <File Id="File417" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Web.HttpUtility.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent418" Guid="*">
+            <File Id="File418" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Controls.Ribbon.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent419" Guid="*">
+            <File Id="File419" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent420" Guid="*">
+            <File Id="File420" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Extensions.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent421" Guid="*">
+            <File Id="File421" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Forms.Design.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent422" Guid="*">
+            <File Id="File422" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Forms.Design.Editors.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent423" Guid="*">
+            <File Id="File423" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Forms.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent424" Guid="*">
+            <File Id="File424" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Forms.Primitives.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent425" Guid="*">
+            <File Id="File425" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Input.Manipulations.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent426" Guid="*">
+            <File Id="File426" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Windows.Presentation.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent427" Guid="*">
+            <File Id="File427" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xaml.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent428" Guid="*">
+            <File Id="File428" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent429" Guid="*">
+            <File Id="File429" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.Linq.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent430" Guid="*">
+            <File Id="File430" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.ReaderWriter.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent431" Guid="*">
+            <File Id="File431" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.Serialization.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent432" Guid="*">
+            <File Id="File432" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.XDocument.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent433" Guid="*">
+            <File Id="File433" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.XmlDocument.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent434" Guid="*">
+            <File Id="File434" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.XmlSerializer.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent435" Guid="*">
+            <File Id="File435" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.XPath.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent436" Guid="*">
+            <File Id="File436" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\System.Xml.XPath.XDocument.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir12" Name="tr">
+            <Component Id="FileComponent437" Guid="*">
+              <File Id="File437" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent438" Guid="*">
+              <File Id="File438" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent439" Guid="*">
+              <File Id="File439" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent440" Guid="*">
+              <File Id="File440" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent441" Guid="*">
+              <File Id="File441" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent442" Guid="*">
+              <File Id="File442" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent443" Guid="*">
+              <File Id="File443" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent444" Guid="*">
+              <File Id="File444" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent445" Guid="*">
+              <File Id="File445" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent446" Guid="*">
+              <File Id="File446" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent447" Guid="*">
+              <File Id="File447" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent448" Guid="*">
+              <File Id="File448" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent449" Guid="*">
+              <File Id="File449" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent450" Guid="*">
+              <File Id="File450" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent451" Guid="*">
+              <File Id="File451" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent452" Guid="*">
+              <File Id="File452" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent453" Guid="*">
+              <File Id="File453" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\tr\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Component Id="FileComponent454" Guid="*">
+            <File Id="File454" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\UIAutomationClient.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent455" Guid="*">
+            <File Id="File455" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\UIAutomationClientSideProviders.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent456" Guid="*">
+            <File Id="File456" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\UIAutomationProvider.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent457" Guid="*">
+            <File Id="File457" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\UIAutomationTypes.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent458" Guid="*">
+            <File Id="File458" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\vcruntime140_cor3.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent459" Guid="*">
+            <File Id="File459" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\WindowsBase.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent460" Guid="*">
+            <File Id="File460" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\WindowsFormsIntegration.dll" KeyPath="yes" />
+          </Component>
+          <Component Id="FileComponent461" Guid="*">
+            <File Id="File461" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\wpfgfx_cor3.dll" KeyPath="yes" />
+          </Component>
+          <Directory Id="Dir13" Name="zh-Hans">
+            <Component Id="FileComponent462" Guid="*">
+              <File Id="File462" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent463" Guid="*">
+              <File Id="File463" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent464" Guid="*">
+              <File Id="File464" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent465" Guid="*">
+              <File Id="File465" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent466" Guid="*">
+              <File Id="File466" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent467" Guid="*">
+              <File Id="File467" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent468" Guid="*">
+              <File Id="File468" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent469" Guid="*">
+              <File Id="File469" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent470" Guid="*">
+              <File Id="File470" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent471" Guid="*">
+              <File Id="File471" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent472" Guid="*">
+              <File Id="File472" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent473" Guid="*">
+              <File Id="File473" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent474" Guid="*">
+              <File Id="File474" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent475" Guid="*">
+              <File Id="File475" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent476" Guid="*">
+              <File Id="File476" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent477" Guid="*">
+              <File Id="File477" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent478" Guid="*">
+              <File Id="File478" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hans\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="Dir14" Name="zh-Hant">
+            <Component Id="FileComponent479" Guid="*">
+              <File Id="File479" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\Microsoft.VisualBasic.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent480" Guid="*">
+              <File Id="File480" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\PresentationCore.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent481" Guid="*">
+              <File Id="File481" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\PresentationFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent482" Guid="*">
+              <File Id="File482" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\PresentationUI.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent483" Guid="*">
+              <File Id="File483" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\ReachFramework.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent484" Guid="*">
+              <File Id="File484" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\System.Windows.Controls.Ribbon.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent485" Guid="*">
+              <File Id="File485" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\System.Windows.Forms.Design.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent486" Guid="*">
+              <File Id="File486" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\System.Windows.Forms.Primitives.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent487" Guid="*">
+              <File Id="File487" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\System.Windows.Forms.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent488" Guid="*">
+              <File Id="File488" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\System.Windows.Input.Manipulations.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent489" Guid="*">
+              <File Id="File489" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\System.Xaml.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent490" Guid="*">
+              <File Id="File490" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\UIAutomationClient.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent491" Guid="*">
+              <File Id="File491" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\UIAutomationClientSideProviders.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent492" Guid="*">
+              <File Id="File492" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\UIAutomationProvider.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent493" Guid="*">
+              <File Id="File493" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\UIAutomationTypes.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent494" Guid="*">
+              <File Id="File494" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\WindowsBase.resources.dll" KeyPath="yes" />
+            </Component>
+            <Component Id="FileComponent495" Guid="*">
+              <File Id="File495" Source="C:\Users\abdel\Downloads\Keymate\dist\portable\zh-Hant\WindowsFormsIntegration.resources.dll" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="KeyMateMenu" Name="KeyMate" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+    <DirectoryRef Id="KeyMateMenu">
+      <Component Id="Menu" Guid="*">
+        <Shortcut Id="Launch" Name="KeyMate" Target="[INSTALLFOLDER]KeyMate.App.exe" WorkingDirectory="INSTALLFOLDER" />
+        <Shortcut Id="Recover" Name="Restore normal input" Target="[INSTALLFOLDER]KeyMate.Recovery.exe" Arguments="--recover" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveMenu" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopLink" Guid="*" Condition="DESKTOPSHORTCUT = 1">
+        <Shortcut Id="DesktopLaunch" Name="KeyMate" Target="[INSTALLFOLDER]KeyMate.App.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="StartupRegistration" Guid="*" Condition="STARTUP = 1">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="KeyMate" Type="string" Value="&quot;[INSTALLFOLDER]KeyMate.App.exe&quot; --safe" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Main" Title="KeyMate" Level="1">
+      <ComponentRef Id="Menu" />
+      <ComponentRef Id="DesktopLink" />
+      <ComponentRef Id="StartupRegistration" />
+      <ComponentRef Id="FileComponent0" />
+      <ComponentRef Id="FileComponent1" />
+      <ComponentRef Id="FileComponent2" />
+      <ComponentRef Id="FileComponent3" />
+      <ComponentRef Id="FileComponent4" />
+      <ComponentRef Id="FileComponent5" />
+      <ComponentRef Id="FileComponent6" />
+      <ComponentRef Id="FileComponent7" />
+      <ComponentRef Id="FileComponent8" />
+      <ComponentRef Id="FileComponent9" />
+      <ComponentRef Id="FileComponent10" />
+      <ComponentRef Id="FileComponent11" />
+      <ComponentRef Id="FileComponent12" />
+      <ComponentRef Id="FileComponent13" />
+      <ComponentRef Id="FileComponent14" />
+      <ComponentRef Id="FileComponent15" />
+      <ComponentRef Id="FileComponent16" />
+      <ComponentRef Id="FileComponent17" />
+      <ComponentRef Id="FileComponent18" />
+      <ComponentRef Id="FileComponent19" />
+      <ComponentRef Id="FileComponent20" />
+      <ComponentRef Id="FileComponent21" />
+      <ComponentRef Id="FileComponent22" />
+      <ComponentRef Id="FileComponent23" />
+      <ComponentRef Id="FileComponent24" />
+      <ComponentRef Id="FileComponent25" />
+      <ComponentRef Id="FileComponent26" />
+      <ComponentRef Id="FileComponent27" />
+      <ComponentRef Id="FileComponent28" />
+      <ComponentRef Id="FileComponent29" />
+      <ComponentRef Id="FileComponent30" />
+      <ComponentRef Id="FileComponent31" />
+      <ComponentRef Id="FileComponent32" />
+      <ComponentRef Id="FileComponent33" />
+      <ComponentRef Id="FileComponent34" />
+      <ComponentRef Id="FileComponent35" />
+      <ComponentRef Id="FileComponent36" />
+      <ComponentRef Id="FileComponent37" />
+      <ComponentRef Id="FileComponent38" />
+      <ComponentRef Id="FileComponent39" />
+      <ComponentRef Id="FileComponent40" />
+      <ComponentRef Id="FileComponent41" />
+      <ComponentRef Id="FileComponent42" />
+      <ComponentRef Id="FileComponent43" />
+      <ComponentRef Id="FileComponent44" />
+      <ComponentRef Id="FileComponent45" />
+      <ComponentRef Id="FileComponent46" />
+      <ComponentRef Id="FileComponent47" />
+      <ComponentRef Id="FileComponent48" />
+      <ComponentRef Id="FileComponent49" />
+      <ComponentRef Id="FileComponent50" />
+      <ComponentRef Id="FileComponent51" />
+      <ComponentRef Id="FileComponent52" />
+      <ComponentRef Id="FileComponent53" />
+      <ComponentRef Id="FileComponent54" />
+      <ComponentRef Id="FileComponent55" />
+      <ComponentRef Id="FileComponent56" />
+      <ComponentRef Id="FileComponent57" />
+      <ComponentRef Id="FileComponent58" />
+      <ComponentRef Id="FileComponent59" />
+      <ComponentRef Id="FileComponent60" />
+      <ComponentRef Id="FileComponent61" />
+      <ComponentRef Id="FileComponent62" />
+      <ComponentRef Id="FileComponent63" />
+      <ComponentRef Id="FileComponent64" />
+      <ComponentRef Id="FileComponent65" />
+      <ComponentRef Id="FileComponent66" />
+      <ComponentRef Id="FileComponent67" />
+      <ComponentRef Id="FileComponent68" />
+      <ComponentRef Id="FileComponent69" />
+      <ComponentRef Id="FileComponent70" />
+      <ComponentRef Id="FileComponent71" />
+      <ComponentRef Id="FileComponent72" />
+      <ComponentRef Id="FileComponent73" />
+      <ComponentRef Id="FileComponent74" />
+      <ComponentRef Id="FileComponent75" />
+      <ComponentRef Id="FileComponent76" />
+      <ComponentRef Id="FileComponent77" />
+      <ComponentRef Id="FileComponent78" />
+      <ComponentRef Id="FileComponent79" />
+      <ComponentRef Id="FileComponent80" />
+      <ComponentRef Id="FileComponent81" />
+      <ComponentRef Id="FileComponent82" />
+      <ComponentRef Id="FileComponent83" />
+      <ComponentRef Id="FileComponent84" />
+      <ComponentRef Id="FileComponent85" />
+      <ComponentRef Id="FileComponent86" />
+      <ComponentRef Id="FileComponent87" />
+      <ComponentRef Id="FileComponent88" />
+      <ComponentRef Id="FileComponent89" />
+      <ComponentRef Id="FileComponent90" />
+      <ComponentRef Id="FileComponent91" />
+      <ComponentRef Id="FileComponent92" />
+      <ComponentRef Id="FileComponent93" />
+      <ComponentRef Id="FileComponent94" />
+      <ComponentRef Id="FileComponent95" />
+      <ComponentRef Id="FileComponent96" />
+      <ComponentRef Id="FileComponent97" />
+      <ComponentRef Id="FileComponent98" />
+      <ComponentRef Id="FileComponent99" />
+      <ComponentRef Id="FileComponent100" />
+      <ComponentRef Id="FileComponent101" />
+      <ComponentRef Id="FileComponent102" />
+      <ComponentRef Id="FileComponent103" />
+      <ComponentRef Id="FileComponent104" />
+      <ComponentRef Id="FileComponent105" />
+      <ComponentRef Id="FileComponent106" />
+      <ComponentRef Id="FileComponent107" />
+      <ComponentRef Id="FileComponent108" />
+      <ComponentRef Id="FileComponent109" />
+      <ComponentRef Id="FileComponent110" />
+      <ComponentRef Id="FileComponent111" />
+      <ComponentRef Id="FileComponent112" />
+      <ComponentRef Id="FileComponent113" />
+      <ComponentRef Id="FileComponent114" />
+      <ComponentRef Id="FileComponent115" />
+      <ComponentRef Id="FileComponent116" />
+      <ComponentRef Id="FileComponent117" />
+      <ComponentRef Id="FileComponent118" />
+      <ComponentRef Id="FileComponent119" />
+      <ComponentRef Id="FileComponent120" />
+      <ComponentRef Id="FileComponent121" />
+      <ComponentRef Id="FileComponent122" />
+      <ComponentRef Id="FileComponent123" />
+      <ComponentRef Id="FileComponent124" />
+      <ComponentRef Id="FileComponent125" />
+      <ComponentRef Id="FileComponent126" />
+      <ComponentRef Id="FileComponent127" />
+      <ComponentRef Id="FileComponent128" />
+      <ComponentRef Id="FileComponent129" />
+      <ComponentRef Id="FileComponent130" />
+      <ComponentRef Id="FileComponent131" />
+      <ComponentRef Id="FileComponent132" />
+      <ComponentRef Id="FileComponent133" />
+      <ComponentRef Id="FileComponent134" />
+      <ComponentRef Id="FileComponent135" />
+      <ComponentRef Id="FileComponent136" />
+      <ComponentRef Id="FileComponent137" />
+      <ComponentRef Id="FileComponent138" />
+      <ComponentRef Id="FileComponent139" />
+      <ComponentRef Id="FileComponent140" />
+      <ComponentRef Id="FileComponent141" />
+      <ComponentRef Id="FileComponent142" />
+      <ComponentRef Id="FileComponent143" />
+      <ComponentRef Id="FileComponent144" />
+      <ComponentRef Id="FileComponent145" />
+      <ComponentRef Id="FileComponent146" />
+      <ComponentRef Id="FileComponent147" />
+      <ComponentRef Id="FileComponent148" />
+      <ComponentRef Id="FileComponent149" />
+      <ComponentRef Id="FileComponent150" />
+      <ComponentRef Id="FileComponent151" />
+      <ComponentRef Id="FileComponent152" />
+      <ComponentRef Id="FileComponent153" />
+      <ComponentRef Id="FileComponent154" />
+      <ComponentRef Id="FileComponent155" />
+      <ComponentRef Id="FileComponent156" />
+      <ComponentRef Id="FileComponent157" />
+      <ComponentRef Id="FileComponent158" />
+      <ComponentRef Id="FileComponent159" />
+      <ComponentRef Id="FileComponent160" />
+      <ComponentRef Id="FileComponent161" />
+      <ComponentRef Id="FileComponent162" />
+      <ComponentRef Id="FileComponent163" />
+      <ComponentRef Id="FileComponent164" />
+      <ComponentRef Id="FileComponent165" />
+      <ComponentRef Id="FileComponent166" />
+      <ComponentRef Id="FileComponent167" />
+      <ComponentRef Id="FileComponent168" />
+      <ComponentRef Id="FileComponent169" />
+      <ComponentRef Id="FileComponent170" />
+      <ComponentRef Id="FileComponent171" />
+      <ComponentRef Id="FileComponent172" />
+      <ComponentRef Id="FileComponent173" />
+      <ComponentRef Id="FileComponent174" />
+      <ComponentRef Id="FileComponent175" />
+      <ComponentRef Id="FileComponent176" />
+      <ComponentRef Id="FileComponent177" />
+      <ComponentRef Id="FileComponent178" />
+      <ComponentRef Id="FileComponent179" />
+      <ComponentRef Id="FileComponent180" />
+      <ComponentRef Id="FileComponent181" />
+      <ComponentRef Id="FileComponent182" />
+      <ComponentRef Id="FileComponent183" />
+      <ComponentRef Id="FileComponent184" />
+      <ComponentRef Id="FileComponent185" />
+      <ComponentRef Id="FileComponent186" />
+      <ComponentRef Id="FileComponent187" />
+      <ComponentRef Id="FileComponent188" />
+      <ComponentRef Id="FileComponent189" />
+      <ComponentRef Id="FileComponent190" />
+      <ComponentRef Id="FileComponent191" />
+      <ComponentRef Id="FileComponent192" />
+      <ComponentRef Id="FileComponent193" />
+      <ComponentRef Id="FileComponent194" />
+      <ComponentRef Id="FileComponent195" />
+      <ComponentRef Id="FileComponent196" />
+      <ComponentRef Id="FileComponent197" />
+      <ComponentRef Id="FileComponent198" />
+      <ComponentRef Id="FileComponent199" />
+      <ComponentRef Id="FileComponent200" />
+      <ComponentRef Id="FileComponent201" />
+      <ComponentRef Id="FileComponent202" />
+      <ComponentRef Id="FileComponent203" />
+      <ComponentRef Id="FileComponent204" />
+      <ComponentRef Id="FileComponent205" />
+      <ComponentRef Id="FileComponent206" />
+      <ComponentRef Id="FileComponent207" />
+      <ComponentRef Id="FileComponent208" />
+      <ComponentRef Id="FileComponent209" />
+      <ComponentRef Id="FileComponent210" />
+      <ComponentRef Id="FileComponent211" />
+      <ComponentRef Id="FileComponent212" />
+      <ComponentRef Id="FileComponent213" />
+      <ComponentRef Id="FileComponent214" />
+      <ComponentRef Id="FileComponent215" />
+      <ComponentRef Id="FileComponent216" />
+      <ComponentRef Id="FileComponent217" />
+      <ComponentRef Id="FileComponent218" />
+      <ComponentRef Id="FileComponent219" />
+      <ComponentRef Id="FileComponent220" />
+      <ComponentRef Id="FileComponent221" />
+      <ComponentRef Id="FileComponent222" />
+      <ComponentRef Id="FileComponent223" />
+      <ComponentRef Id="FileComponent224" />
+      <ComponentRef Id="FileComponent225" />
+      <ComponentRef Id="FileComponent226" />
+      <ComponentRef Id="FileComponent227" />
+      <ComponentRef Id="FileComponent228" />
+      <ComponentRef Id="FileComponent229" />
+      <ComponentRef Id="FileComponent230" />
+      <ComponentRef Id="FileComponent231" />
+      <ComponentRef Id="FileComponent232" />
+      <ComponentRef Id="FileComponent233" />
+      <ComponentRef Id="FileComponent234" />
+      <ComponentRef Id="FileComponent235" />
+      <ComponentRef Id="FileComponent236" />
+      <ComponentRef Id="FileComponent237" />
+      <ComponentRef Id="FileComponent238" />
+      <ComponentRef Id="FileComponent239" />
+      <ComponentRef Id="FileComponent240" />
+      <ComponentRef Id="FileComponent241" />
+      <ComponentRef Id="FileComponent242" />
+      <ComponentRef Id="FileComponent243" />
+      <ComponentRef Id="FileComponent244" />
+      <ComponentRef Id="FileComponent245" />
+      <ComponentRef Id="FileComponent246" />
+      <ComponentRef Id="FileComponent247" />
+      <ComponentRef Id="FileComponent248" />
+      <ComponentRef Id="FileComponent249" />
+      <ComponentRef Id="FileComponent250" />
+      <ComponentRef Id="FileComponent251" />
+      <ComponentRef Id="FileComponent252" />
+      <ComponentRef Id="FileComponent253" />
+      <ComponentRef Id="FileComponent254" />
+      <ComponentRef Id="FileComponent255" />
+      <ComponentRef Id="FileComponent256" />
+      <ComponentRef Id="FileComponent257" />
+      <ComponentRef Id="FileComponent258" />
+      <ComponentRef Id="FileComponent259" />
+      <ComponentRef Id="FileComponent260" />
+      <ComponentRef Id="FileComponent261" />
+      <ComponentRef Id="FileComponent262" />
+      <ComponentRef Id="FileComponent263" />
+      <ComponentRef Id="FileComponent264" />
+      <ComponentRef Id="FileComponent265" />
+      <ComponentRef Id="FileComponent266" />
+      <ComponentRef Id="FileComponent267" />
+      <ComponentRef Id="FileComponent268" />
+      <ComponentRef Id="FileComponent269" />
+      <ComponentRef Id="FileComponent270" />
+      <ComponentRef Id="FileComponent271" />
+      <ComponentRef Id="FileComponent272" />
+      <ComponentRef Id="FileComponent273" />
+      <ComponentRef Id="FileComponent274" />
+      <ComponentRef Id="FileComponent275" />
+      <ComponentRef Id="FileComponent276" />
+      <ComponentRef Id="FileComponent277" />
+      <ComponentRef Id="FileComponent278" />
+      <ComponentRef Id="FileComponent279" />
+      <ComponentRef Id="FileComponent280" />
+      <ComponentRef Id="FileComponent281" />
+      <ComponentRef Id="FileComponent282" />
+      <ComponentRef Id="FileComponent283" />
+      <ComponentRef Id="FileComponent284" />
+      <ComponentRef Id="FileComponent285" />
+      <ComponentRef Id="FileComponent286" />
+      <ComponentRef Id="FileComponent287" />
+      <ComponentRef Id="FileComponent288" />
+      <ComponentRef Id="FileComponent289" />
+      <ComponentRef Id="FileComponent290" />
+      <ComponentRef Id="FileComponent291" />
+      <ComponentRef Id="FileComponent292" />
+      <ComponentRef Id="FileComponent293" />
+      <ComponentRef Id="FileComponent294" />
+      <ComponentRef Id="FileComponent295" />
+      <ComponentRef Id="FileComponent296" />
+      <ComponentRef Id="FileComponent297" />
+      <ComponentRef Id="FileComponent298" />
+      <ComponentRef Id="FileComponent299" />
+      <ComponentRef Id="FileComponent300" />
+      <ComponentRef Id="FileComponent301" />
+      <ComponentRef Id="FileComponent302" />
+      <ComponentRef Id="FileComponent303" />
+      <ComponentRef Id="FileComponent304" />
+      <ComponentRef Id="FileComponent305" />
+      <ComponentRef Id="FileComponent306" />
+      <ComponentRef Id="FileComponent307" />
+      <ComponentRef Id="FileComponent308" />
+      <ComponentRef Id="FileComponent309" />
+      <ComponentRef Id="FileComponent310" />
+      <ComponentRef Id="FileComponent311" />
+      <ComponentRef Id="FileComponent312" />
+      <ComponentRef Id="FileComponent313" />
+      <ComponentRef Id="FileComponent314" />
+      <ComponentRef Id="FileComponent315" />
+      <ComponentRef Id="FileComponent316" />
+      <ComponentRef Id="FileComponent317" />
+      <ComponentRef Id="FileComponent318" />
+      <ComponentRef Id="FileComponent319" />
+      <ComponentRef Id="FileComponent320" />
+      <ComponentRef Id="FileComponent321" />
+      <ComponentRef Id="FileComponent322" />
+      <ComponentRef Id="FileComponent323" />
+      <ComponentRef Id="FileComponent324" />
+      <ComponentRef Id="FileComponent325" />
+      <ComponentRef Id="FileComponent326" />
+      <ComponentRef Id="FileComponent327" />
+      <ComponentRef Id="FileComponent328" />
+      <ComponentRef Id="FileComponent329" />
+      <ComponentRef Id="FileComponent330" />
+      <ComponentRef Id="FileComponent331" />
+      <ComponentRef Id="FileComponent332" />
+      <ComponentRef Id="FileComponent333" />
+      <ComponentRef Id="FileComponent334" />
+      <ComponentRef Id="FileComponent335" />
+      <ComponentRef Id="FileComponent336" />
+      <ComponentRef Id="FileComponent337" />
+      <ComponentRef Id="FileComponent338" />
+      <ComponentRef Id="FileComponent339" />
+      <ComponentRef Id="FileComponent340" />
+      <ComponentRef Id="FileComponent341" />
+      <ComponentRef Id="FileComponent342" />
+      <ComponentRef Id="FileComponent343" />
+      <ComponentRef Id="FileComponent344" />
+      <ComponentRef Id="FileComponent345" />
+      <ComponentRef Id="FileComponent346" />
+      <ComponentRef Id="FileComponent347" />
+      <ComponentRef Id="FileComponent348" />
+      <ComponentRef Id="FileComponent349" />
+      <ComponentRef Id="FileComponent350" />
+      <ComponentRef Id="FileComponent351" />
+      <ComponentRef Id="FileComponent352" />
+      <ComponentRef Id="FileComponent353" />
+      <ComponentRef Id="FileComponent354" />
+      <ComponentRef Id="FileComponent355" />
+      <ComponentRef Id="FileComponent356" />
+      <ComponentRef Id="FileComponent357" />
+      <ComponentRef Id="FileComponent358" />
+      <ComponentRef Id="FileComponent359" />
+      <ComponentRef Id="FileComponent360" />
+      <ComponentRef Id="FileComponent361" />
+      <ComponentRef Id="FileComponent362" />
+      <ComponentRef Id="FileComponent363" />
+      <ComponentRef Id="FileComponent364" />
+      <ComponentRef Id="FileComponent365" />
+      <ComponentRef Id="FileComponent366" />
+      <ComponentRef Id="FileComponent367" />
+      <ComponentRef Id="FileComponent368" />
+      <ComponentRef Id="FileComponent369" />
+      <ComponentRef Id="FileComponent370" />
+      <ComponentRef Id="FileComponent371" />
+      <ComponentRef Id="FileComponent372" />
+      <ComponentRef Id="FileComponent373" />
+      <ComponentRef Id="FileComponent374" />
+      <ComponentRef Id="FileComponent375" />
+      <ComponentRef Id="FileComponent376" />
+      <ComponentRef Id="FileComponent377" />
+      <ComponentRef Id="FileComponent378" />
+      <ComponentRef Id="FileComponent379" />
+      <ComponentRef Id="FileComponent380" />
+      <ComponentRef Id="FileComponent381" />
+      <ComponentRef Id="FileComponent382" />
+      <ComponentRef Id="FileComponent383" />
+      <ComponentRef Id="FileComponent384" />
+      <ComponentRef Id="FileComponent385" />
+      <ComponentRef Id="FileComponent386" />
+      <ComponentRef Id="FileComponent387" />
+      <ComponentRef Id="FileComponent388" />
+      <ComponentRef Id="FileComponent389" />
+      <ComponentRef Id="FileComponent390" />
+      <ComponentRef Id="FileComponent391" />
+      <ComponentRef Id="FileComponent392" />
+      <ComponentRef Id="FileComponent393" />
+      <ComponentRef Id="FileComponent394" />
+      <ComponentRef Id="FileComponent395" />
+      <ComponentRef Id="FileComponent396" />
+      <ComponentRef Id="FileComponent397" />
+      <ComponentRef Id="FileComponent398" />
+      <ComponentRef Id="FileComponent399" />
+      <ComponentRef Id="FileComponent400" />
+      <ComponentRef Id="FileComponent401" />
+      <ComponentRef Id="FileComponent402" />
+      <ComponentRef Id="FileComponent403" />
+      <ComponentRef Id="FileComponent404" />
+      <ComponentRef Id="FileComponent405" />
+      <ComponentRef Id="FileComponent406" />
+      <ComponentRef Id="FileComponent407" />
+      <ComponentRef Id="FileComponent408" />
+      <ComponentRef Id="FileComponent409" />
+      <ComponentRef Id="FileComponent410" />
+      <ComponentRef Id="FileComponent411" />
+      <ComponentRef Id="FileComponent412" />
+      <ComponentRef Id="FileComponent413" />
+      <ComponentRef Id="FileComponent414" />
+      <ComponentRef Id="FileComponent415" />
+      <ComponentRef Id="FileComponent416" />
+      <ComponentRef Id="FileComponent417" />
+      <ComponentRef Id="FileComponent418" />
+      <ComponentRef Id="FileComponent419" />
+      <ComponentRef Id="FileComponent420" />
+      <ComponentRef Id="FileComponent421" />
+      <ComponentRef Id="FileComponent422" />
+      <ComponentRef Id="FileComponent423" />
+      <ComponentRef Id="FileComponent424" />
+      <ComponentRef Id="FileComponent425" />
+      <ComponentRef Id="FileComponent426" />
+      <ComponentRef Id="FileComponent427" />
+      <ComponentRef Id="FileComponent428" />
+      <ComponentRef Id="FileComponent429" />
+      <ComponentRef Id="FileComponent430" />
+      <ComponentRef Id="FileComponent431" />
+      <ComponentRef Id="FileComponent432" />
+      <ComponentRef Id="FileComponent433" />
+      <ComponentRef Id="FileComponent434" />
+      <ComponentRef Id="FileComponent435" />
+      <ComponentRef Id="FileComponent436" />
+      <ComponentRef Id="FileComponent437" />
+      <ComponentRef Id="FileComponent438" />
+      <ComponentRef Id="FileComponent439" />
+      <ComponentRef Id="FileComponent440" />
+      <ComponentRef Id="FileComponent441" />
+      <ComponentRef Id="FileComponent442" />
+      <ComponentRef Id="FileComponent443" />
+      <ComponentRef Id="FileComponent444" />
+      <ComponentRef Id="FileComponent445" />
+      <ComponentRef Id="FileComponent446" />
+      <ComponentRef Id="FileComponent447" />
+      <ComponentRef Id="FileComponent448" />
+      <ComponentRef Id="FileComponent449" />
+      <ComponentRef Id="FileComponent450" />
+      <ComponentRef Id="FileComponent451" />
+      <ComponentRef Id="FileComponent452" />
+      <ComponentRef Id="FileComponent453" />
+      <ComponentRef Id="FileComponent454" />
+      <ComponentRef Id="FileComponent455" />
+      <ComponentRef Id="FileComponent456" />
+      <ComponentRef Id="FileComponent457" />
+      <ComponentRef Id="FileComponent458" />
+      <ComponentRef Id="FileComponent459" />
+      <ComponentRef Id="FileComponent460" />
+      <ComponentRef Id="FileComponent461" />
+      <ComponentRef Id="FileComponent462" />
+      <ComponentRef Id="FileComponent463" />
+      <ComponentRef Id="FileComponent464" />
+      <ComponentRef Id="FileComponent465" />
+      <ComponentRef Id="FileComponent466" />
+      <ComponentRef Id="FileComponent467" />
+      <ComponentRef Id="FileComponent468" />
+      <ComponentRef Id="FileComponent469" />
+      <ComponentRef Id="FileComponent470" />
+      <ComponentRef Id="FileComponent471" />
+      <ComponentRef Id="FileComponent472" />
+      <ComponentRef Id="FileComponent473" />
+      <ComponentRef Id="FileComponent474" />
+      <ComponentRef Id="FileComponent475" />
+      <ComponentRef Id="FileComponent476" />
+      <ComponentRef Id="FileComponent477" />
+      <ComponentRef Id="FileComponent478" />
+      <ComponentRef Id="FileComponent479" />
+      <ComponentRef Id="FileComponent480" />
+      <ComponentRef Id="FileComponent481" />
+      <ComponentRef Id="FileComponent482" />
+      <ComponentRef Id="FileComponent483" />
+      <ComponentRef Id="FileComponent484" />
+      <ComponentRef Id="FileComponent485" />
+      <ComponentRef Id="FileComponent486" />
+      <ComponentRef Id="FileComponent487" />
+      <ComponentRef Id="FileComponent488" />
+      <ComponentRef Id="FileComponent489" />
+      <ComponentRef Id="FileComponent490" />
+      <ComponentRef Id="FileComponent491" />
+      <ComponentRef Id="FileComponent492" />
+      <ComponentRef Id="FileComponent493" />
+      <ComponentRef Id="FileComponent494" />
+      <ComponentRef Id="FileComponent495" />
+    </Feature>
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="installer\license.rtf" />
+  </Package>
+</Wix>
