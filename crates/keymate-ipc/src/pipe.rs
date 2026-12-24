@@ -644,7 +644,17 @@ mod tests {
         let denies: Vec<_> = aces.iter().filter(|a| a.starts_with("D;")).collect();
         assert!(sddl.starts_with("D:P"), "DACL inherits: {sddl}");
         assert_eq!(allows.len(), 1, "{sddl}");
-        assert!(allows[0].ends_with(&format!(";;;{me}")), "{sddl}");
+        // Windows renders some well-known account SIDs as aliases (built-in Administrator -> LA, Guest -> LG).
+        let alias = match me.rsplit('-').next() {
+            Some("500") => Some("LA"),
+            Some("501") => Some("LG"),
+            _ => None,
+        };
+        assert!(
+            allows[0].ends_with(&format!(";;;{me}"))
+                || alias.is_some_and(|a| allows[0].ends_with(&format!(";;;{a}"))),
+            "{sddl}"
+        );
         assert!(
             denies.iter().any(|d| d.ends_with(";;;NU")),
             "network not denied: {sddl}"

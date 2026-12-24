@@ -31,6 +31,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Runner identity (diagnostic)
+        shell: pwsh
+        run: whoami /user /groups /fo list | Select-String -Pattern 'SID|Group Name|Mandatory'
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast
       - name: Dependency audit
