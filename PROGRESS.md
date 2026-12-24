@@ -1,176 +1,142 @@
-# KeyMate progress against masterprompt.md
+# KeyMate progress (Rust 0.3.x)
 
-Audited 2026-12-24 by the core/docs agent against the code in this repository (not against older docs). Legend:
+Checklist mapped to the sections of `masterprompt.md` (the spec; kept locally, not in git). Status:
+**[x]** implemented and tested automatically · **[~]** implemented, needs physical-hardware confirmation or has a
+documented limit · **[ ]** not done · **[n/a]** intentionally not done (reason given).
 
-- `[x]` verified — evidence named (test name in a runner, artifact file, or code location that was built and exercised)
-- `[~]` partial — exists but incomplete, or only verified indirectly
-- `[ ]` missing
-- `[hw]` implemented, needs physical multi-device verification (script: `docs/hardware-verification.md`)
-- *in progress (agent: UI / router / release)* — another swarm agent was actively changing this area at audit time
+Evidence commands are in `HANDOFF.md` and `README.md`. "E2E" = `keymate-e2e` (60 functional checks with virtual
+devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
 
-Evidence artifacts (all in `artifacts/`): `core-test-report.json` (Core unit tests, `tests/KeyMate.Tests`), `windows-native-tests.json` (`tests/KeyMate.Windows.Tests`), `router-e2e-report.json` (`tests/KeyMate.RouterE2E`, virtual devices), `recovery-test-report.json` (`scripts/test-recovery.ps1`). Latest numbers are in `HANDOFF.md` §"Latest test results".
-
-## Critical architecture correction (shared desktop by default)
-
-- [x] Shared desktop is the default; ownership/workspace restrictions opt-in and off — Core test "Shared desktop defaults"; `WindowOwnershipManager.Enabled=false`; `WorkspacePresets.Build(..., restrict=false)` test "Workspace presets cover single and multi-monitor setups".
-- [x] Per-user logical cursor position, keyboard target, buttons, modifiers — `SharedDesktopRouter` per-user state; E2E "independent pointer positions", "keyboard targets", "alice typed into background", "no buttons left pressed".
-- [x] Per-user modifier isolation — Windows test `translation-modifier-isolation`; Core engine tests.
-- [~] Per-user hover — single system pointer; hover follows the user holding the hover lease (140 ms). Inherent Windows limitation, documented in README.
-- [x] Only conflicting interaction is arbitrated — router drag arbitration (E2E "bob holds system pointer during drag", "background click during drag"); Core `ConflictArbiter` for resource conflicts.
-- [~] Per-user selection/scroll/touch contexts — scroll posted to window under each pointer (router); selection is the target app's; touch passes through natively (no per-user touch attribution).
-- [hw] All of the above with physical devices.
+## §4 Architecture research
+- [x] Approaches compared and chosen (docs/architecture-feasibility.md, docs/rust/ROUTER.md): LL mouse hook blocks
+  physical pointer input, Raw Input attributes it per device, the router multiplexes the one system pointer
+  (hover/drag leases, background posted clicks). Keyboard: global WH_KEYBOARD hook DLL asks the router per key;
+  delivery native / posted to the person's target window / coordinated (brief foreground switch).
+- [x] No kernel drivers, no test signing, no UAC/UIPI bypass, no anti-cheat interference (§23, docs/WINDOWS-API.md).
 
 ## §5 Operating modes
-
-- [x] A Shared desktop (default) — router + defaults.
-- [~] B Dedicated workspaces — layouts + confinement (`RestrictToWorkspace`, `InputEngine.SetPosition` clamp test "Position reset uses validated monitor and workspace bounds"); router does **not** confine pointers yet (no router API; Workspaces page says so).
-- [~] C Isolated workstations — documented as Windows Sandbox/Hyper-V guidance (`docs/isolation.md`, `KeyMate.Recovery --sandbox`); no per-user isolated input into a VM.
-- [~] D Presentation — `WorkspacePreset.PresenterAudience` in Core (tested); no dedicated UI flow.
+- [x] A Shared Desktop (default): independent pointers and keyboards on one desktop. E2E, selftest.
+- [x] B Dedicated Workspaces: presets (side by side, stacked, per monitor, quadrants), regions, keep-inside bounds
+  enforced by the router (selftest "workspace confinement").
+- [~] C Isolated Workstations: honest prerequisites check and Windows Sandbox `.wsb` generation
+  (`KeyMate.Recovery --isolation-status/--sandbox`); no Hyper-V VM automation (docs/isolation.md).
+- [x] D Presentation: pointer-only participants, ink, highlighter, laser, eraser, clear (selftest "presentation
+  pointer-only", ink tests).
 
 ## §6 Device management
+- [x] Enumeration with stable ids (interface path hash, serial/container), kind, connection, manufacturer, hardware
+  id, capabilities, last activity; hot-plug (WM_INPUT_DEVICE_CHANGE) with pause when no assigned device remains.
+- [x] Assignment persisted; reconnect keeps assignment (stable id). Disconnect releases held keys/buttons.
+- [~] Built-in touchpad: handle-less pointer pseudo-device ("BUILTIN-HANDLELESS-POINTER"); Apple Boot Camp
+  trackpad needs hardware confirmation (docs/hardware-verification.md).
 
-- [x] Enumerate keyboards/mice/HID touch/pen/touchpad with kind + connection — `RawInputService`; Windows tests `enumeration`, `distinct-interface-identities`.
-- [x] Stable identities, identical models distinguished by path — Core test "Stable identities and identical models".
-- [x] Hot-plug / disconnect releases held state — Core "Repeated activation/reconnect stress"; router `ReleaseUser`.
-- [~] Identity across USB port changes — only with serial/container id; otherwise path-based (documented limitation).
-- [~] Precision touchpads — Raw Input zero handle → unattributable; passes through natively. [hw] Boot Camp trackpad behaviour unknown.
-- [hw] Bluetooth reconnection, USB receivers, built-in MacBook keyboard/trackpad.
+## §7 Device identification wizard
+- [x] First-run setup (crates/keymate-app/src/wizard.rs): name people, each person moves their mouse then presses
+  a key (identify mode assigns the first matching device; keys never kept), touchpads/touchscreens, colours with
+  contrast warning, live isolation test (pointer moved / clicked into a window / keyboard reached KeyMate), start.
+  "Run setup" on Overview; Identify on Devices page.
 
-## §7 Setup wizard
+## §8 User profiles
+- [x] Name, display name, initials, colour (palettes + hex + contrast note), cursor size/shape/outline/label,
+  trails, click indicators, sensitivity, scroll speed, double-click time, workspace, allow input/collaboration,
+  shortcuts, preferred apps; import/export per person; presets.
 
-- [x] Identify pointer / keyboard per user by activity, review, explicit confirmation — `Pages.cs` (Devices identify-by-use card + setup flow); App builds clean (0 warnings) and `--capture` rendered all 8 pages (UI agent).
-- [~] Dedicated "test your setup" step with live two-cursor check — not present as a wizard step; Overview readiness checks cover part of it.
-- [hw] Wizard with real devices.
-
-## §8 Profiles and appearance
-
-- [x] Profile fields (name, initials, colour, size 12–128, shape, outline, label, trails, click indicators, sensitivity, scroll speed, double-click) with validation — Core "Config validation rejects privilege and geometry mistakes".
-- [x] Default colour order blue/emerald/purple/orange/pink/cyan — Core "Color palettes: defaults, high contrast and next color".
-- [x] High-contrast and colour-blind-safe palettes, WCAG contrast — `ColorPalettes` (same test; HighContrast ≥4.5:1 on white).
-- [x] Single-profile export/import with id collision handling and rollback — Core "Profile export/import with collision handling and rollback".
-- [ ] Profile import/export exposed in UI (whole-config import/export exists) — for UI agent.
-- [~] Cursor rendering of shape/trails/labels — `CursorOverlay` (Windows test `two-independent-overlay-windows`); visual quality [hw].
-
-## §9 Cursor engine
-
-- [x] Per-user click-through, no-activate overlay cursors — Windows tests `overlay-click-through-and-noactivate`, `overlay-does-not-steal-focus`.
-- [x] System cursor hidden while routing, restored on stop/crash — E2E "cursor hidden", "cursor restored after stop"; recovery report `A.WatchdogRestoredCursor`.
-- [~] DPI / mixed-DPI correctness — process is per-monitor-v2 DPI aware; not verified on mixed-DPI monitors [hw].
+## §9 Cursor rendering
+- [x] Per-person layered click-through overlays (colour, size, shape, outline, name label, trail, click ripple,
+  per-monitor DPI), latest-value rendering; overlay latency p50/p95/p99 on Diagnostics.
 
 ## §10 Mouse
-
-- [x] Physical mouse blocked and re-attributed via Raw Input, per-user pointers — E2E.
-- [x] Clicks at the user's own position; background clicks during another user's drag — E2E "bob click foreground", "background click during drag".
-- [x] Wheel to window under the user's pointer — router (posted wheel when not owner); E2E does not cover scroll explicitly → [~] automated, [hw].
-- [~] Ballistics — approximation using SPI_GETMOUSESPEED; [hw] feel comparison.
-- [~] Simultaneous drags — serialized (one system pointer); second drag waits. Documented limitation.
+- [x] Independent pointers, buttons, double-click, wheel (vertical/horizontal), drag with lease, background clicks
+  while another person drags, sensitivity. E2E.
+- [~] Physical-device suppression path verified with injected input carrying device markers; real USB/Bluetooth
+  mice need hardware confirmation.
 
 ## §11 Keyboard
+- [x] Independent keyboard targets (click to focus), per-person modifier/dead-key state (ToUnicodeEx), interleaved
+  typing into different windows, shortcuts coordinated, no stuck keys on stop/disconnect. E2E, compat 11/11.
+- [~] Physical keyboard attribution needs hardware confirmation (same hook path as virtual devices).
 
-- [x] Per-key device attribution via native WH_KEYBOARD hook DLL + Raw Input — E2E "alice typed into background 'hello aliceX'", "bob native 'hi bob'", "foreground unchanged", "no hook timeouts".
-- [x] Background user's text into own focus window with own modifier state — E2E + `translation-modifier-isolation`.
-- [x] Ctrl/Alt shortcuts of background users via coordinated foreground switch — router `Route=2`; [~] not in E2E report checks explicitly → [hw] step 4.5.
-- [x] Win/lock keys/secure attention stay native — router route 0.
-- [~] IME / dead keys for background users — `ToUnicodeEx` handles dead keys partially; IME not supported.
-- [~] UWP/WinUI targets — coordinated class list (CoreWindow, ApplicationFrameWindow, DesktopChildSiteBridge); [hw].
-- [ ] Elevated target windows — blocked by UIPI unless KeyMate runs elevated/uiAccess; documented.
+## §12 Touch
+- [~] Touchscreen input is passed through natively as the shared Windows pointer (Windows cannot attribute fingers
+  to people; documented). Touchpad gestures (pinch/swipe/scroll) are the touchpad driver's own Windows gestures;
+  per-person gesture state is not separated. Needs hardware confirmation on the Boot Camp trackpad.
+- [n/a] Identifying people by finger on a shared touchscreen (spec forbids pretending).
 
-## §12 Touch / pen
+## §13 Routing engine
+- [x] Per-device → per-person routing, hover lease 140 ms, drag lease, posted vs coordinated delivery, per-app
+  overrides, watchdog fail-open, hook reinstall, 1 ms wakeup coalescing (docs/rust/ROUTER.md).
 
-- [~] Touch passes through natively; touch-promoted mouse not blocked — router (`0xFF5157xx` extra info). Windows test `touch capability query`. No per-user touch ownership.
-- [hw] Touchscreen with concurrent users.
+## §14 Window ownership and focus
+- [x] Optional ownership (off by default): claim/release/move windows, claimed windows skipped for others;
+  focus follows each person's own clicks without stealing others' targets.
 
-## §13 Routing pipeline
+## §15 Conflict resolution
+- [x] Leases and policies (first come, request control, handoff), automatic arbitration of simultaneous drags.
 
-- [x] Raw Input → attribution → per-user state → SendInput/PostMessage/native, with KeyMate-marked injection ignored — router + E2E.
-- [x] Fail-open watchdogs (hook timeout 35 ms per key, 300 ms watchdog, Raw-Input-silence fail-open, hook reinstall) — router code; E2E "no hook timeouts". Fault-injection test of fail-open: [ ] not automated.
+## §16 Application compatibility
+- [x] Compatibility classes and per-app rules; measured matrix (docs/compatibility.md): FullyIndependent Win32
+  editors, Notepad, Terminal, Explorer; Coordinated Chromium/Electron/WPF; MonitorOnly UWP/elevated.
+- [x] KeyMate-aware SDK (named pipe, ACL to current user) + whiteboard sample with true multi-user input.
+- [x] UI Automation actions at a pointer (Invoke/Toggle/Select/Scroll/SetValue, password fields refused).
 
-## §14 Ownership
-
-- [x] Opt-in window ownership with HWND-reuse-safe identity — `WindowOwnershipManager` Core tests.
-- [x] Per-app rules model: matching, auto-owner for new windows, locks, compatibility level — Core "Application rules: matching, auto-ownership, locks, compatibility".
-- [~] Rules enforced by router / UI rule editor — UI has "Save executable rule"; router enforcement *in progress (agent: router/UI)*.
-
-## §15 Conflict policies
-
-- [x] First-interaction, owner-priority, explicit-handoff, shared; timeout; request-control notification; destructive/global actions special — Core "Conflict arbiter first-interaction with timeout and request-control", "Conflict arbiter owner priority, handoff and shared policies", "Action scope classification".
-- [x] Legacy `ConflictManager` lease — Core tests.
-- [ ] Arbiter wired into router/UI notifications — for UI/router agents (API in `docs/CORE-API.md`).
-
-## §16 Compatibility classes
-
-- [x] Five compatibility levels + per-app override resolution — Core `CompatibilityLevel`, `ApplicationRuleResolver.Compatibility` (tested).
-- [~] Real per-app compatibility matrix — `docs/compatibility.md` *in progress (agent: router)*; [hw] step 4.7.
-
-## §17 Workspace presets
-
-- [x] 1 monitor/2 users (side by side, top/bottom), 2 monitors/2 users, 3 monitors, shared primary, presenter & audience — Core "Workspace presets cover single and multi-monitor setups".
-- [x] Persist across reconnections / resolution changes — Core "Layouts survive monitor reconnection and resolution change", "Saved layout persistence roundtrip".
-- [~] UI uses its own inline layout math (Shared/Vertical/Horizontal/Monitors) — switching to `WorkspacePresets` requested from UI agent (artifacts/swarm-requests.md).
+## §17 Workspaces and monitors
+- [x] Monitor map, presets, regions, saved layouts, reconcile on monitor changes.
 
 ## §18 Clipboard
+- [x] Per-person clipboards on the shared desktop (clipboard broker swaps each person's copy in before their paste;
+  E2E "per-user clipboards"), transfers between people on Collaboration page, modes incl. shared system clipboard.
+- [~] Paste via context menu uses the system clipboard (documented limit).
 
-- [x] Modes: shared system (default), per-user logical, explicit commands, disabled; receiver-approved transfer; memory only — Core "Clipboard modes and approval flow", "Clipboard sharing needs approval and remains memory-only".
-- [~] Per-user logical clipboard integrated with real Ctrl+C/Ctrl+V of background users — not wired; the router delivers Ctrl+C/V natively via coordinated foreground (shared system clipboard).
+## §19 Per-user shortcuts
+- [x] Per-person chords, conflict detection with Windows/global shortcuts, distinct from OS shortcuts.
 
-## §19 Shortcuts
+## §20 UI
+- [x] Eight pages (Overview, People, Devices, Workspaces, Applications, Collaboration, Diagnostics, Settings), light
+  and dark themes, keyboard navigation, AccessKit; page screenshots via `KeyMate.exe --capture <dir>`.
 
-- [x] Parsing/normalization, per-user tables, conflict detection vs Windows global shortcuts, emergency reservation, duplicates — Core "Shortcut parsing normalizes and rejects malformed chords", "Shortcut conflicts detected per user and across Windows".
-- [~] UI only accepts Ctrl+Alt+F6–F10 — could adopt `ShortcutPolicy.Validate` (requested).
+## §21 Tray
+- [x] Open, start/pause, mode, preset, people with input, clear annotations, emergency restore, exit.
 
-## §20 UI (8 pages) / §21 Tray
+## §22 Safety and recovery
+- [x] Ctrl+Alt+F11 emergency stop (works while UI busy), watchdog process with heartbeat (restores input ~235 ms
+  after a crash), `KeyMate.Recovery --recover`, safe mode, Start-menu "Restore normal input", LL-hook fail-open,
+  cursor restore marker. Recovery test 12/12.
 
-- [x] 8 pages (Overview, Users, Devices, Workspaces, Applications, Collaboration, Settings, Diagnostics), light/dark/high-contrast themes — App build 0 warnings/0 errors; `KeyMate.App --capture` screenshots (UI agent). [~] light theme not screenshot-reviewed; scrollbars unthemed.
-- [x] App hosts the router (`InputHost`) — `artifacts/app-routing-selftest.json` 9/9 (virtual devices: independent pointers via app host, stop restores, no stuck keys).
-- [x] Tray: Open, Activate/resume, Pause, layouts, Connected users, Emergency restore, Exit — `MainWindow.cs` code.
-- [~] Diagnostics shows live RouterStats/fail-open/Hook32 status (UI rewrite); re-check that no outdated "no input filter" wording remains.
+## §23 Drivers
+- [n/a] No drivers by design (user-mode hooks only).
 
-## §22 Safety / recovery
-
-- [x] Ctrl+Alt+F11 emergency registration — Windows test `emergency-ctrl-alt-f11-registration`.
-- [x] Watchdog restores cursors + stuck keys after crash/hang; Start-menu "Restore normal input" (`--recover`) — `recovery-test-report.json` (12/12 per release agent), installer shortcut in `scripts/build-release.ps1`.
-- [x] `--safe` start paused, `--reset` with dated backup — code.
-- [hw] Ctrl+Alt+F11 / kill / unplug / sleep / lock with real devices — script §7.
-
-## §23 Driver strategy
-
-- [x] No kernel driver; user-mode hooks + Raw Input + SendInput — documented in HANDOFF architecture decisions.
-
-## §24 Privacy
-
-- [x] No typed text / clipboard / key state persisted — Core persistence model; Windows test `worker-inspection-redacted`.
+## §24 Privacy and security
+- [x] No typed-text logging, no telemetry, clipboard snapshots in memory only and excluded from history/cloud,
+  SDK pipe restricted to the current user, cargo-deny in CI (docs/security-audit.md).
 
 ## §25 Performance
+- [x] Benchmarks 1/2/4 people with percentiles (docs/rust/PERFORMANCE.md): router CPU 2.4–3.3 / 4.0–5.6 / 5.5–7.2 %
+  of one core, keyboard decide ~22 µs avg, idle ~0 %, 10 MB routing memory.
 
-- [x] Core engine: ~0.1–0.14 µs/event avg, p99 ≈0.2 µs, 40 B allocated per 1M events, 0 dropped (1/2/4 users) — `core-test-report.json`.
-- [ ] End-to-end router latency benchmark (hook → delivery) — not measured; [hw] step 8.
+## §26 Settings and persistence
+- [x] Versioned config (schema migration, atomic writes, .bak, corrupt preservation), import/export/reset,
+  routing.json.
 
-## §26 Persistence
+## §27 Architecture
+- [x] Cargo workspace: keymate-core, -win32, -hook, -hook32host, -overlay, -ipc, -uia, -app, -recovery, -e2e,
+  -sample-whiteboard.
 
-- [x] Versioned schema (v3), atomic write + `.bak`, corrupt-file preservation, backup fallback, future-version protection — Core "Atomic persistence backup and restart", "Malformed import preserves working configuration", "Version migration and future-version recovery".
-- [x] Stepwise migration v1→v2→v3 with pre-migration copy `config.json.v<N>.bak` — Core "Schema v2 to v3 migration captures workspaces and preserves original".
-- [x] Import/export/reset — Core "Import/export roundtrip"; Recovery `--reset`.
+## §28 Testing
+- [x] 215 unit/integration tests (`cargo test --workspace`), E2E 60/60, compat 11/11, selftest 12/12, recovery
+  12/12, installer 25/25, perf harness.
+- [~] Hardware verification checklist (docs/hardware-verification.md) needs a person with two physical keyboard and
+  mouse sets.
 
-## §28 Tests
+## §29 Installer and distribution
+- [x] WiX per-user MSI (~4 MB), portable zip, SHA256SUMS; install/upgrade/uninstall tested; CI prerelease on push.
+- [n/a] Code signing (no certificate; documented, not claimed).
 
-- [x] Core unit tests (40) — `dotnet run --project tests/KeyMate.Tests -c Release`.
-- [x] Windows-layer tests (45 checks) — `tests/KeyMate.Windows.Tests`.
-- [x] Router E2E with virtual devices (15) — `tests/KeyMate.RouterE2E`.
-- [x] App routing self-test (9) — `KeyMate.App --selftest-routing artifacts/app-routing-selftest.json`.
-- [x] Installer test (23) — `scripts/test-installer.ps1`.
-- [x] Recovery tests — `scripts/test-recovery.ps1`.
-- [ ] Automated UI tests (`tests/KeyMate.App.Tests` is empty).
-- [hw] Physical-device verification.
+## Correction section (shared desktop first)
+- [x] Shared desktop is the default; workspaces/ownership optional and off by default.
+- [x] Same-application interaction: different people type into different windows of the same app (posted keys);
+  same-window multi-caret only in KeyMate-aware apps (SDK) and the Collaboration surface — Windows controls have one
+  caret (documented).
 
-## §29 Installer / §32 Deliverables
-
-- [x] WiX MSI 0.2.0 (per-user) + portable zip + SHA256SUMS — `artifacts/installer-test-report.json` 23/23 (install 0.1.0, major upgrade, Start-menu shortcuts, uninstall while running restores input, user data preserved). [~] unsigned; tested on dev workstation, not a clean VM.
-- [x] README, user guide, hardware verification script, Core API doc — this pass.
-
-## §31 Acceptance criteria
-
-- [~] Two people use one desktop simultaneously with independent pointers and typing — verified with virtual devices (E2E 15/15); [hw] pending.
-
-## Hardware verification results
-
-Not yet run. Fill in from `docs/hardware-verification.md`.
+## Open items
+- Hardware verification on the target MacBook (Boot Camp keyboard + trackpad) and with external USB devices.
+- Per-person touchpad gesture separation is not possible from user mode with the inbox driver.
