@@ -5,3 +5,8 @@ dist/
 artifacts/
 *.user
 graphify-out/
+.masterprompt.md
+
+masterprompt.md
+HANDOFF.md
+PROGRESS.md
