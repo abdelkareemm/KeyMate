@@ -1,0 +1,37 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build native hooks
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $env:KEYMATE_VCVARS = "$vs\VC\Auxiliary\Build\vcvarsall.bat"
+          cmd /c native\build-native.cmd
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Core tests
+        run: dotnet run --project tests/KeyMate.Tests -c Release
+      - name: Build release
+        shell: pwsh
+        run: ./scripts/build-release.ps1
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: KeyMate build ${{ github.run_number }}
+          prerelease: true
+          body: Automated unsigned build of ${{ github.sha }}. Hardware multi-device behaviour is not verified by CI.
+          files: |
+            dist/KeyMate-Setup-x64.msi
+            dist/KeyMate-Portable-x64.zip
+            dist/SHA256SUMS.txt
