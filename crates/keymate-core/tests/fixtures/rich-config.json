@@ -1,0 +1,166 @@
+{
+  "SchemaVersion": 3,
+  "Profiles": [
+    {
+      "Id": "user-1",
+      "Name": "Zo\u00EB \u003C\u0026\u003E \u0022q\u0022 \u0027a\u0027 \u002B \u0060b\u0060 \\ / \u00E9 \u00FC \uD83D\uDE00",
+      "DisplayName": "Zo\u00EB",
+      "Initials": "Z\u00D6",
+      "Color": "#168BFF",
+      "CursorSize": 32.5,
+      "CursorShape": "Crosshair",
+      "CursorOutline": true,
+      "ShowLabel": true,
+      "ShowCursor": true,
+      "Trails": true,
+      "ClickIndicators": true,
+      "Sensitivity": 1.25,
+      "ScrollSpeed": 0.1,
+      "DoubleClickMilliseconds": 500,
+      "RestrictToWorkspace": true,
+      "Workspace": {
+        "X": -1920,
+        "Y": 0.5,
+        "Width": 1920,
+        "Height": 1080,
+        "IsValid": true
+      },
+      "MonitorId": "\\\\.\\DISPLAY1",
+      "AllowInput": true,
+      "AllowCollaboration": true,
+      "Shortcuts": {
+        "Ctrl\u002BAlt\u002BF6": "Toggle cursor",
+        "Ctrl\u002BShift\u002BP": "Collaboration"
+      },
+      "PreferredApplications": [
+        "C:\\Program Files\\App\\app.exe"
+      ]
+    },
+    {
+      "Id": "user-2",
+      "Name": "User 2",
+      "DisplayName": "User 2",
+      "Initials": "U2",
+      "Color": "#00A875",
+      "CursorSize": 26,
+      "CursorShape": "Pointer",
+      "CursorOutline": true,
+      "ShowLabel": true,
+      "ShowCursor": true,
+      "Trails": false,
+      "ClickIndicators": true,
+      "Sensitivity": 0.05,
+      "ScrollSpeed": 1,
+      "DoubleClickMilliseconds": 2000,
+      "RestrictToWorkspace": false,
+      "Workspace": null,
+      "MonitorId": null,
+      "AllowInput": true,
+      "AllowCollaboration": true,
+      "Shortcuts": {},
+      "PreferredApplications": []
+    }
+  ],
+  "Assignments": {
+    "HID\\VID_046D\u0026PID_C52B": "user-1",
+    "ABC": "user-2"
+  },
+  "Mode": "Presentation",
+  "OwnershipEnabled": true,
+  "Theme": "Dark",
+  "StartWithWindows": true,
+  "SetupVerified": true,
+  "ConflictTimeoutMilliseconds": 2500,
+  "ApplicationRules": [
+    {
+      "Executable": "notepad.exe",
+      "OwnerId": "user-2",
+      "Shared": false,
+      "Restricted": true,
+      "Locked": true,
+      "Backend": "CoordinatedSharedControl"
+    },
+    {
+      "Executable": "C:\\Tools\\x.exe",
+      "OwnerId": null,
+      "Shared": true,
+      "Restricted": false,
+      "Locked": false,
+      "Backend": "MonitorOnly"
+    }
+  ],
+  "CompatibilityOverrides": {
+    "game.exe": "Unsupported"
+  },
+  "ConflictPolicy": "ExplicitHandoff",
+  "ClipboardMode": "PerUserLogical",
+  "SavedLayouts": [
+    {
+      "Name": "Two screens",
+      "Preset": "OnePerMonitor",
+      "Assignments": [
+        {
+          "UserId": "user-1",
+          "MonitorId": "A",
+          "MonitorBounds": {
+            "X": 0,
+            "Y": 0,
+            "Width": 1920,
+            "Height": 1080,
+            "IsValid": true
+          },
+          "Region": {
+            "X": 0,
+            "Y": 0,
+            "Width": 1920,
+            "Height": 1080,
+            "IsValid": true
+          },
+          "Restricted": true,
+          "Fallback": false
+        },
+        {
+          "UserId": "user-2",
+          "MonitorId": "B",
+          "MonitorBounds": {
+            "X": 1920,
+            "Y": 0,
+            "Width": 2560,
+            "Height": 1440,
+            "IsValid": true
+          },
+          "Region": {
+            "X": 1920,
+            "Y": 0,
+            "Width": 2560,
+            "Height": 1440,
+            "IsValid": true
+          },
+          "Restricted": true,
+          "Fallback": false
+        }
+      ]
+    },
+    {
+      "Name": "Odd",
+      "Preset": "Custom",
+      "Assignments": [
+        {
+          "UserId": "user-2",
+          "MonitorId": null,
+          "MonitorBounds": null,
+          "Region": {
+            "X": 1E-07,
+            "Y": 1000000000000000,
+            "Width": 123456789.125,
+            "Height": 3,
+            "IsValid": true
+          },
+          "Restricted": false,
+          "Fallback": true
+        }
+      ]
+    }
+  ],
+  "ActiveLayout": "Two screens"
+}

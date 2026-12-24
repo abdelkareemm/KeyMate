@@ -1,0 +1,165 @@
+//! KeyMate: several people share one Windows desktop, each with their own mouse and keyboard.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+#![cfg_attr(not(feature = "router"), allow(dead_code))]
+
+mod app;
+mod automation;
+mod collab;
+mod config;
+mod host;
+mod icon;
+mod logic;
+mod pages;
+mod platform;
+mod sdk;
+mod selftest;
+mod theme;
+mod tray;
+
+use std::path::PathBuf;
+
+struct Args {
+    selftest: Option<PathBuf>,
+    theme: Option<config::Theme>,
+    safe: bool,
+    capture: Option<PathBuf>,
+}
+
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut a = Args {
+        selftest: None,
+        theme: None,
+        safe: false,
+        capture: None,
+    };
+    let mut it = args.peekable();
+    while let Some(arg) = it.next() {
+        match arg.to_ascii_lowercase().as_str() {
+            "--selftest-routing" => {
+                let next = it.next_if(|n| !n.starts_with("--"));
+                a.selftest = Some(
+                    next.map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("keymate-selftest.json")),
+                );
+            }
+            "--theme" => {
+                let v = it.next().ok_or("--theme needs Light, Dark or System")?;
+                a.theme = Some(match v.to_ascii_lowercase().as_str() {
+                    "light" => config::Theme::Light,
+                    "dark" => config::Theme::Dark,
+                    "system" => config::Theme::System,
+                    _ => return Err(format!("Unknown theme '{v}'. Use Light, Dark or System.")),
+                });
+            }
+            "--safe" => a.safe = true,
+            "--capture" => {
+                a.capture = Some(PathBuf::from(it.next().ok_or("--capture needs a folder")?))
+            }
+            other => return Err(format!("Unknown argument '{other}'.")),
+        }
+    }
+    Ok(a)
+}
+
+fn main() {
+    let started = std::time::Instant::now();
+    let args = match parse_args(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            platform::attach_console();
+            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--capture <folder>]");
+            std::process::exit(2);
+        }
+    };
+    if let Some(report) = args.selftest {
+        platform::attach_console();
+        std::process::exit(selftest::run(&report));
+    }
+    let _instance = if args.capture.is_none() {
+        match platform::SingleInstance::acquire() {
+            Some(g) => Some(g),
+            None => return,
+        }
+    } else {
+        None
+    };
+    std::panic::set_hook(Box::new(|info| {
+        host::emergency_restore();
+        let _ = std::fs::write(config::data_dir().join("last-crash.txt"), info.to_string());
+    }));
+    let icon = egui_icon();
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title(platform::WINDOW_TITLE)
+            .with_inner_size([1280.0, 860.0])
+            .with_min_inner_size([980.0, 640.0])
+            .with_icon(icon),
+        renderer: eframe::Renderer::Glow,
+        multisampling: 0,
+        depth_buffer: 0,
+        stencil_buffer: 0,
+        hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+        ..Default::default()
+    };
+    let opts = app::Options {
+        theme: args.theme,
+        safe: args.safe,
+        capture: args.capture,
+    };
+    let result = eframe::run_native(
+        platform::WINDOW_TITLE,
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, opts, started)))),
+    );
+    host::emergency_restore();
+    if let Err(e) = result {
+        platform::confirm_error(
+            "KeyMate could not start",
+            &format!("The window could not be created: {e}"),
+        );
+        std::process::exit(1);
+    }
+}
+
+fn egui_icon() -> eframe::egui::IconData {
+    let n = 64u32;
+    eframe::egui::IconData {
+        rgba: icon::icon_rgba(n),
+        width: n,
+        height: n,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(v: &[&str]) -> Result<Args, String> {
+        parse_args(v.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn arguments() {
+        let a = parse(&[
+            "--selftest-routing",
+            "out.json",
+            "--theme",
+            "dark",
+            "--safe",
+        ])
+        .unwrap();
+        assert_eq!(a.selftest, Some(PathBuf::from("out.json")));
+        assert_eq!(a.theme, Some(config::Theme::Dark));
+        assert!(a.safe);
+        assert_eq!(
+            parse(&["--selftest-routing"]).unwrap().selftest,
+            Some(PathBuf::from("keymate-selftest.json"))
+        );
+        assert!(parse(&["--theme", "neon"]).is_err());
+        assert!(parse(&["--bogus"]).is_err());
+        assert_eq!(
+            parse(&["--capture", "x"]).unwrap().capture,
+            Some(PathBuf::from("x"))
+        );
+    }
+}

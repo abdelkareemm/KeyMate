@@ -1,0 +1,39 @@
+{
+  "Format": "keymate-profile",
+  "Version": 1,
+  "Profile": {
+    "Id": "user-1",
+    "Name": "Zo\u00EB \u003C\u0026\u003E \u0022q\u0022 \u0027a\u0027 \u002B \u0060b\u0060 \\ / \u00E9 \u00FC \uD83D\uDE00",
+    "DisplayName": "Zo\u00EB",
+    "Initials": "Z\u00D6",
+    "Color": "#168BFF",
+    "CursorSize": 32.5,
+    "CursorShape": "Crosshair",
+    "CursorOutline": true,
+    "ShowLabel": true,
+    "ShowCursor": true,
+    "Trails": true,
+    "ClickIndicators": true,
+    "Sensitivity": 1.25,
+    "ScrollSpeed": 0.1,
+    "DoubleClickMilliseconds": 500,
+    "RestrictToWorkspace": true,
+    "Workspace": {
+      "X": -1920,
+      "Y": 0.5,
+      "Width": 1920,
+      "Height": 1080,
+      "IsValid": true
+    },
+    "MonitorId": "\\\\.\\DISPLAY1",
+    "AllowInput": true,
+    "AllowCollaboration": true,
+    "Shortcuts": {
+      "Ctrl\u002BAlt\u002BF6": "Toggle cursor",
+      "Ctrl\u002BShift\u002BP": "Collaboration"
+    },
+    "PreferredApplications": [
+      "C:\\Program Files\\App\\app.exe"
+    ]
+  }
+}

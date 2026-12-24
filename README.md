@@ -29,26 +29,30 @@ Default mode is **shared desktop**: anyone can use any window. Window/app owners
 - **Start menu → "Restore normal input"** (`KeyMate.Recovery.exe --recover`) — stops KeyMate, restores the system cursors and releases any stuck Shift/Ctrl/Alt/Win keys or mouse buttons.
 - The tray icon menu has **Pause** and **Emergency restore**.
 - If KeyMate crashes or hangs for more than 15 seconds, the watchdog (`KeyMate.Recovery.exe --watch`) restores cursors and stuck input automatically and writes `%LOCALAPPDATA%\KeyMate\recovery.log`.
-- `KeyMate.App.exe --safe` starts KeyMate paused (this is how the "Start with Windows" entry launches it).
+- `KeyMate.exe --safe` starts KeyMate paused (this is how the "Start with Windows" entry launches it).
 - `KeyMate.Recovery.exe --reset` moves the configuration aside as a dated backup so the next start uses defaults.
 
 ## Build
 
-Requirements: Windows 11 x64, .NET SDK 8.0.418, Visual Studio 2022 Build Tools with the C++ workload (for the native hook; `native\build-native.cmd` uses `vcvarsall.bat` from the default BuildTools path, override with `KEYMATE_VCVARS`).
+KeyMate is written in Rust (the original C#/C version is preserved at git tag `legacy-csharp-0.2.0`).
+Requirements: Windows 11 x64, Rust 1.85+ with the `i686-pc-windows-msvc` target (32-bit hook), Visual Studio 2022 Build Tools (MSVC linker), PowerShell 7.
 
 ```powershell
-cmd.exe /c native\build-native.cmd                 # native\bin: KeyMate.Hook64.dll, KeyMate.Hook32.dll, KeyMate.Hook32Host.exe
-dotnet build src/KeyMate.App                       # app (copies the native binaries)
-dotnet run --project tests/KeyMate.Tests -c Release   # core unit tests -> artifacts/core-test-report.json
-pwsh scripts/build-release.ps1                     # dist/KeyMate-Setup-x64.msi, dist/KeyMate-Portable-x64.zip, dist/SHA256SUMS.txt
+cargo test --workspace                                   # unit/integration tests (211)
+pwsh crates/keymate-hook/stage.ps1 -Profile release      # build + stage 32/64-bit hook next to the binaries
+pwsh scripts/build-release-rust.ps1                      # dist/KeyMate-Setup-x64.msi, portable zip, SHA256SUMS.txt
+target/release/keymate-e2e.exe --json out.json           # router end-to-end (54 checks, virtual devices; needs KeyMate.TestTarget32.exe from the i686 build of keymate-e2e)
+target/release/keymate-e2e.exe --perf                    # router latency/CPU
+dist/portable/KeyMate.exe --selftest-routing out.json    # app routing self-test (12 checks)
+pwsh scripts/test-recovery-rust.ps1; pwsh scripts/test-installer-rust.ps1
 ```
 
-More test commands (Windows-layer tests, router end-to-end tests, recovery tests) are listed in [HANDOFF.md](HANDOFF.md).
+Architecture and per-component docs: `docs/rust/` (start with `MIGRATION-CONTRACT.md`, `PARITY.md`, `PERFORMANCE.md`).
 
 ## Install and run
 
 - **Installer:** run `dist/KeyMate-Setup-x64.msi` (per-user, installs to `%LOCALAPPDATA%\KeyMate\Application`, no admin rights). It adds Start-menu entries "KeyMate" and "Restore normal input"; uninstalling stops KeyMate and restores input first.
-- **Portable:** unzip `dist/KeyMate-Portable-x64.zip` and run `KeyMate.App.exe`; run `KeyMate.Recovery.exe --recover` to restore input.
+- **Portable:** unzip `dist/KeyMate-Portable-x64.zip` and run `KeyMate.exe`; run `KeyMate.Recovery.exe --recover` to restore input.
 - Settings live in `%LOCALAPPDATA%\KeyMate\config.json` (versioned, written atomically, with a `.bak` backup). Typed text, clipboard contents and key state are never written to disk.
 
 Then follow the setup wizard: [docs/user-guide.md](docs/user-guide.md).
@@ -57,10 +61,15 @@ Then follow the setup wizard: [docs/user-guide.md](docs/user-guide.md).
 
 | Path | What |
 |---|---|
-| `src/KeyMate.Core` | Platform-independent model: profiles, config + migrations, input state engine, conflict/clipboard/shortcut/layout policies |
-| `src/KeyMate.Windows` | Raw Input, `SharedDesktopRouter` (hooks, logical pointers, key routing), overlays, UI Automation |
-| `native/` | Global keyboard hook DLL and 32-bit host |
-| `src/KeyMate.App` | WPF app, tray icon, setup wizard, pages |
-| `src/KeyMate.Recovery` | Watchdog / restore / reset tool |
-| `tests/` | Core unit tests, Windows-layer tests, router E2E (virtual devices), recovery fixture |
-| `docs/` | User guide, hardware verification script, design, architecture notes |
+| `crates/keymate-core` | Platform-independent model: profiles, config + migrations, input state engine, conflict/clipboard/shortcut/layout/rules policies |
+| `crates/keymate-ipc` | Local named-pipe protocol + SDK client for KeyMate-aware apps |
+| `crates/keymate-win32` | Raw Input device discovery, hot-plug, shared-desktop router, system cursors |
+| `crates/keymate-hook`, `keymate-hook32host` | Global keyboard hook DLL (x64 + x86) and 32-bit host |
+| `crates/keymate-overlay` | Per-user cursor overlays and presentation ink |
+| `crates/keymate-app` | `KeyMate.exe` dashboard (egui), tray, emergency hotkey, self-test |
+| `crates/keymate-recovery` | `KeyMate.Recovery.exe` recovery tool and watchdog |
+| `crates/keymate-uia` | `KeyMate.AutomationHost.exe` UI Automation worker |
+| `crates/keymate-sample-whiteboard` | KeyMate-aware sample app |
+| `crates/keymate-e2e` | Router end-to-end, perf and compatibility harness |
+| `installer/`, `scripts/` | WiX MSI and build/test scripts |
+

@@ -1,0 +1,52 @@
+# cargo-deny configuration for the KeyMate Rust workspace.
+# Run: cargo deny check advisories bans licenses sources
+[graph]
+targets = ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+# RustSec advisory database; any vulnerability or yanked crate fails the check.
+yanked = "deny"
+# Unmaintained notices fail only for crates we depend on directly; transitive ones (e.g. ttf-parser via egui) are reported in docs/security-audit.md.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Permissive licenses compatible with shipping KeyMate under MIT.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "BSL-1.0",
+    "CC0-1.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "LicenseRef-UFL-1.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# Internal path dependencies carry no version; every crate is unpublished, so wildcards are only a concern for registry deps.
+wildcards = "allow"
+allow-wildcard-paths = true
+# Contract: no async runtime in KeyMate.
+deny = [
+    { name = "tokio" },
+    { name = "async-std" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

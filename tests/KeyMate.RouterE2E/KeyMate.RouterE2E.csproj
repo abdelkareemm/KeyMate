@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
- <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><PlatformTarget>x64</PlatformTarget><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
- <ItemGroup><ProjectReference Include="..\..\src\KeyMate.Windows\KeyMate.Windows.csproj" /></ItemGroup>
- <!-- 32-bit Win32 test target (build with target32\build-target32.cmd) used to verify KeyMate.Hook32Host routing. -->
- <ItemGroup><None Include="target32\bin\KeyMate.TestTarget32.exe" Condition="Exists('target32\bin\KeyMate.TestTarget32.exe')" CopyToOutputDirectory="PreserveNewest" Link="KeyMate.TestTarget32.exe" /></ItemGroup>
-</Project>

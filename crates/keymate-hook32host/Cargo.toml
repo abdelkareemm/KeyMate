@@ -1,0 +1,19 @@
+[package]
+name = "keymate-hook32host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "32-bit host process that installs KeyMate.Hook32.dll so 32-bit apps get keyboard routing."
+
+[[bin]]
+name = "keymate-hook32host"
+path = "src/main.rs"
+
+[dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+    "Win32_System_LibraryLoader",
+]

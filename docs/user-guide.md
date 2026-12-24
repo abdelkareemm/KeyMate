@@ -1,87 +1,111 @@
 # KeyMate user guide
 
-KeyMate lets several people share one Windows desktop at the same time. Each person has their own keyboard and pointing device (mouse, touchpad, touchscreen), their own coloured cursor and their own typing target.
+KeyMate lets several people use one Windows desktop at the same time. Each person has their own mouse or touchpad and their own keyboard, their own coloured pointer with a name label, and their own typing target. Everyone can work in different windows at the same moment.
 
-> Physical multi-device use is still being verified. If anything feels stuck, press **Ctrl+Alt+F11** on any keyboard, or run **Start → Restore normal input**.
+> If anything ever feels stuck, press **Ctrl+Alt+F11** on any keyboard. It stops sharing immediately and gives everyone back the normal Windows pointer. **Start → Restore normal input** does the same if KeyMate is not running.
 
 ## 1. Before you start
 
 - Connect every device you want to use (USB or Bluetooth). Built-in laptop keyboards and touchpads count as devices too.
-- Close games and remote-desktop sessions; they read raw input and are not supported.
-- Know the two escape hatches: **Ctrl+Alt+F11** (emergency stop) and **Start → Restore normal input**.
+- Games and remote-desktop sessions read input their own way and are not supported while sharing.
+- KeyMate needs no administrator rights, drivers, account or internet connection.
 
-## 2. First start and the setup wizard
+## 2. The window
 
-KeyMate starts with routing **paused**. Until you activate it, every device controls the normal Windows pointer and keyboard exactly as before.
+KeyMate opens a dashboard with a navigation rail on the left (**Ctrl+1** … **Ctrl+8** switch pages, **F5** refreshes devices). The pill at the top right shows the state: *Stopped*, *Sharing · N active*, *Identifying device* or *Input unavailable*. The status bar at the bottom shows the last thing that happened.
 
-1. Open KeyMate. If setup has not been confirmed, the **Hardware setup** window opens (also: *Devices → Setup wizard* or *Settings → Set up and verify hardware*).
-2. For each user (User 1, User 2, …):
-   - Click **Identify pointer**, then move *only* that person's mouse/touchpad. KeyMate assigns the device that moved.
-   - Click **Identify keyboard**, then press one harmless key (for example Shift) on *only* that person's keyboard.
-3. Open **Devices** to review the list: each device shows its type, connection (USB/Bluetooth), status and assigned user. Fix mistakes by dragging a device onto a user on the **Users** page.
-4. Tick *"I reviewed assignments…"* and click **Confirm configuration**.
-5. Click **Activate** (or tray icon → *Activate / resume*).
+The notification-area (tray) icon has the same essentials: Open, Start/Pause sharing, Operating mode, Workspace layout, People with input, Clear annotations, **Emergency restore (Ctrl+Alt+F11)** and Exit. While sharing, closing the window keeps KeyMate in the tray; use Exit there.
 
-Changing an assignment later sets the configuration back to "not verified" so you are asked to confirm again.
+Only one KeyMate runs at a time; starting it again brings the existing window to the front.
 
-## 3. Users
+## 3. People
 
-On **Users** you can rename people and choose:
+On **People** you set, for each person:
 
-- display name, initials and cursor colour (defaults: blue, emerald, purple, orange, pink, cyan; high-contrast and colour-blind-safe palettes exist in the core model),
-- cursor size, shape, outline, label and click indicators,
-- pointer sensitivity, scroll speed and double-click time,
-- whether the user may provide input at all.
+- name and initials (shown on their pointer label),
+- colour, from the Standard, High contrast or Colour-blind safe palette or any hex value. KeyMate tells you the contrast against light and dark windows and warns when two people's colours are too similar,
+- pointer size, speed, scroll speed and shape (arrow, circle, ring, crosshair, …), outline, trail and click ripples, with a live preview,
+- whether their input is enabled, whether they join the Collaboration surface, and whether their pointer stays inside their workspace.
 
-Profiles are saved in `%LOCALAPPDATA%\KeyMate\config.json`. **Settings → Export/Import** saves or loads the whole configuration; a damaged file is never overwritten — KeyMate loads the last good backup or safe defaults and keeps the damaged file next to it.
+**Add person**, **Import person…** and **Export…** move a single person between PCs (a small `.keymate-profile.json` file). **Remove** asks first.
 
-## 4. Using the desktop together
+## 4. Devices
 
-When KeyMate is active:
+Each device belongs to one person. The quickest way to assign one:
 
-- **Pointing.** Each person moves their own coloured cursor. The normal Windows arrow is hidden while routing is active and restored when you pause or exit.
-- **Clicking.** Clicking gives your click to the window under *your* cursor. A click normally brings that window to the front and gives you the keyboard focus for it.
-- **Typing.** Your keystrokes go to the window you last clicked, even when someone else's window is in front. The person whose window is in front types natively; everyone else's text is typed into their own window in the background.
-- **Shortcuts.** Ctrl/Alt shortcuts (Ctrl+S, Ctrl+V, Alt+Tab-free shortcuts) from a background user briefly bring that user's window to the front, run the shortcut, and return the front window to the other person. You may see a short flicker.
-- **Dragging.** While one person drags (selecting text, moving a window), they own the real Windows pointer. Other people can still click — the click is delivered to the window under their cursor — but cannot start a second drag until the first one ends.
-- **Scrolling.** Scrolling goes to the window under your own cursor.
-- **Windows-wide keys** (Win key, Ctrl+Alt+Del, Ctrl+Shift+Esc, lock keys) always behave like normal Windows.
+1. Under **Identify by using it**, choose the person and (optionally) whether you want a keyboard or a pointing device.
+2. Click **Identify**, then press a key or click with the device that should be theirs.
+3. KeyMate reports "*Device* assigned to *person*". Nothing you typed is kept.
 
-### Workspaces (optional)
+You can also choose the owner from the drop-down next to any device. Devices are grouped into pointing devices, keyboards and other input, and show their connection, whether they are connected, and when they were last used. **Details** shows the manufacturer, hardware ID and device path. Unassigned devices keep working normally.
 
-The **Workspaces** page and the tray menu offer layouts: *Shared* (everyone everywhere — the default), *Side by side*, *Top/bottom*, *One per monitor*. Restricting a person's cursor to their region is **off** unless you turn it on.
+## 5. Sharing
 
-### Applications (optional)
+Click **Start shared desktop** on Overview (or **Start sharing** in the header, or the tray). KeyMate starts only when the input service, the router and the emergency shortcut are ready and at least one connected device is assigned; otherwise the button explains what is missing.
 
-The **Applications** page lets you save per-app rules (owner, shared, locked). Rules are only enforced when ownership is enabled in Settings; by default every app is shared.
+While sharing:
 
-### Clipboard
+- **Pointing.** Each person moves their own coloured pointer. The Windows arrow is hidden (Settings can keep it visible) and restored when sharing stops.
+- **Clicking.** A click goes to the window under *your* pointer.
+- **Typing.** Your keys go to the window you last clicked, even when someone else's window is in front.
+- **Dragging.** While one person drags, others can still click (Settings → *Allow clicks while someone else drags*).
+- **Hover.** The Windows pointer stays with whoever moved last for a short *hover hand-off delay*, so menus and tooltips do not flicker.
+- **Personal shortcuts.** On Settings, each person can bind shortcuts such as *Toggle label*, *Toggle cursor*, *Clear annotations* or *Next presentation tool* that only their own keyboard triggers.
 
-Windows has one clipboard; by default everyone shares it like normal. Collaboration features offer per-user in-memory copy/paste and an explicit "share with" transfer that the receiver must approve. Clipboard contents are never saved to disk.
+Sharing pauses by itself when the screen layout changes, a device disconnects, the session locks or Windows goes to sleep.
 
-## 5. Pausing, exiting, recovering
+## 6. Modes and workspaces
+
+Overview → **Mode**:
+
+- **Shared desktop** (default): everyone works anywhere.
+- **Dedicated workspaces**: each person has a region; pointers can be kept inside.
+- **Isolated workstations**: one monitor per person.
+- **Presentation**: presenters draw on top of every window with **Pen**, **Highlighter**, **Laser** or **Eraser**; middle-click clears, right-click is a laser. With *Pointers only*, audience pointers are visible but their clicks never reach applications; you can let individual people click through.
+
+**Workspaces** has layout presets (Whole desktop, Side by side, Top and bottom, One monitor each, Everyone on the main display, Presenter and audience), a monitor map where you can drag each person's region, and exact regions as "X, Y, width, height". Workspaces are a convenience, not a security boundary; **Create Sandbox configuration…** writes a Windows Sandbox file for real isolation.
+
+## 7. Applications
+
+Optional per-program rules:
+
+- **Claim** a window for the person chosen in *Act as*; with ownership enabled, other people's clicks wait their turn according to the conflict policy.
+- Each rule chooses how keys reach that program: *Fully independent* (keys are posted in the background), *Targetable with limitations*, *Coordinated shared control* (people take turns at the front) or *Monitor only* (normal Windows input). These are passed to the router as per-program keyboard delivery.
+- **Move to region** moves a window into that person's workspace; **Launch** starts a program.
+
+## 8. Collaboration
+
+A shared note where every person types with their own keyboard at the same time, each with a coloured caret. While sharing and on this page, keyboards type here instead of into other windows. The note lives only in memory. The same page sets the **conflict policy** (first interaction, owner priority, explicit hand-off, shared) with its timeout, and the **clipboard** behaviour (shared Windows clipboard, per-person clipboard, explicit commands, disabled).
+
+## 9. Settings
+
+Theme (System, Light, Dark), Start with Windows (starts in safe mode: sharing stays off), the shared-desktop switches, personal shortcuts, Export/Import settings, Restore defaults (the old file is kept as a backup) and the privacy statement. *Allow KeyMate-aware apps to receive per-user input* is off by default and local-only.
+
+Settings live in `%LOCALAPPDATA%\KeyMate\config.json` (same format as earlier KeyMate versions) and `routing.json`. A damaged file is never overwritten: KeyMate loads the last good backup or safe defaults and keeps the damaged file next to it.
+
+## 10. Pausing, exiting, recovering
 
 | Want to… | Do this |
 |---|---|
-| Pause routing (everyone back to one normal pointer) | Tray → **Pause**, or the Pause button |
-| Stop immediately from any keyboard | **Ctrl+Alt+F11** |
-| Restore input if KeyMate is gone or misbehaving | **Start → Restore normal input** (or `KeyMate.Recovery.exe --recover`) |
-| Reset settings to defaults (old file kept as a backup) | `KeyMate.Recovery.exe --reset` |
-| Start without routing | `KeyMate.App.exe --safe` |
+| Stop sharing | **Stop sharing** on Overview, the header button, or tray → **Pause sharing** |
+| Stop immediately from any keyboard | **Ctrl+Alt+F11** (works even if the window is busy) |
+| Restore input if KeyMate is gone | **Start → Restore normal input** (or `KeyMate.Recovery.exe --recover`) |
+| Start without sharing | `KeyMate.exe --safe` |
+| Force a theme | `KeyMate.exe --theme Light` / `Dark` / `System` |
+| Check routing on this PC | `KeyMate.exe --selftest-routing report.json` (uses virtual test devices, clicks nothing) |
 
-If KeyMate crashes, its watchdog restores the cursor and releases stuck keys/buttons within a few seconds and logs to `%LOCALAPPDATA%\KeyMate\recovery.log`.
+KeyMate starts a recovery watchdog. If KeyMate crashes or hangs, the watchdog restores the pointer and releases held keys and buttons within seconds.
 
-## 6. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | What to try |
 |---|---|
-| Windows cursor invisible after a crash | Start → *Restore normal input*. If the Start menu is hard to reach: Ctrl+Alt+Del → Task Manager → *Run new task* → `"%LOCALAPPDATA%\KeyMate\Application\KeyMate.Recovery.exe" --recover`. |
-| A key seems held (Shift/Ctrl stuck) | Press and release that key on every keyboard; if it persists, *Restore normal input*. |
-| A device moves the normal pointer / doesn't get its own cursor | It is unassigned, or the device can't be attributed (some precision touchpads). Check **Devices**; reassign with the wizard. |
-| Two identical mice swap after replugging | Identity is based on the USB port path when the device has no serial number. Re-run *Identify* after moving devices between ports. |
-| Background typing doesn't arrive in an app | That app ignores posted characters (UWP/WinUI, some games). Click the window to bring it to the front, or use it as the foreground user. |
-| Typing into an administrator window fails | Windows blocks non-elevated input into elevated windows. Run that app non-elevated, or accept it as foreground-only. |
-| Everything feels laggy | Check **Diagnostics** for dropped/coalesced packets; close input-heavy overlays; pause and re-activate. |
-| KeyMate stopped routing by itself | A fail-open watchdog fired (hook not answering, or Raw Input silent). Check the status bar/Diagnostics, then re-activate. |
+| Windows pointer invisible after a crash | Start → *Restore normal input*, or Ctrl+Alt+Del → Task Manager → *Run new task* → `KeyMate.Recovery.exe --recover`. |
+| "Ctrl+Alt+F11 is taken by another program" | Close the program that registered it; KeyMate will not share without its emergency stop. |
+| A key seems held | Press and release it on every keyboard; if it persists, press Ctrl+Alt+F11. |
+| A device moves the normal pointer | It is unassigned or cannot be told apart (some precision touchpads). Check **Devices** and use Identify. |
+| Background typing does not arrive in an app | Set that program to *Coordinated shared control* on **Applications**, or click its window first. |
+| Typing into an administrator window fails | Windows blocks input from normal programs into elevated windows. |
+| Things feel slow | **Diagnostics** shows dropped packets and pointer latency; export the report when asking for help. |
 
-Report issues with the **Diagnostics** page contents (it contains device types and counts, never typed text).
+The **Diagnostics** report contains device types, counters and settings, never typed text or clipboard contents.

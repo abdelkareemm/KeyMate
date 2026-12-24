@@ -1,0 +1,42 @@
+[package]
+name = "keymate-recovery"
+description = "KeyMate.Recovery.exe: restore normal Windows input after a crash, watchdog for KeyMate.exe, safe-mode launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+name = "keymate_recovery"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keymate-recovery"
+path = "src/main.rs"
+
+[[example]]
+name = "recovery_fixture"
+path = "examples/recovery_fixture.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[build-dependencies]
+embed-resource = "3"

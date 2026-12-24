@@ -1,0 +1,49 @@
+[package]
+name = "keymate-e2e"
+description = "Live end-to-end, performance and application-compatibility tests for the KeyMate shared-desktop router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "keymate-e2e"
+path = "src/main.rs"
+
+[dependencies]
+keymate-win32 = { path = "../keymate-win32" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_System_Threading",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_Media",
+]
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

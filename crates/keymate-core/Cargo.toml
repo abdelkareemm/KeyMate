@@ -1,0 +1,16 @@
+[package]
+name = "keymate-core"
+description = "KeyMate input model, configuration and collaboration policy (pure, OS-independent)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
+sha2 = { workspace = true }
+
+[[bench]]
+name = "engine"
+harness = false

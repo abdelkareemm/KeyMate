@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
- <PropertyGroup><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PlatformTarget>x64</PlatformTarget><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
- <ItemGroup>
-  <!-- Native keyboard routing hook (build with native/build-native.cmd). Copied next to every consumer. -->
-  <None Include="..\..\native\bin\KeyMate.Hook64.dll;..\..\native\bin\KeyMate.Hook32.dll;..\..\native\bin\KeyMate.Hook32Host.exe" Condition="Exists('..\..\native\bin\KeyMate.Hook64.dll')" CopyToOutputDirectory="PreserveNewest" Visible="false" />
- </ItemGroup>
-</Project>

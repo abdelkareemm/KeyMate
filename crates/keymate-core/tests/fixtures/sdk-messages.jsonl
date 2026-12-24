@@ -1,0 +1,15 @@
+{"t":"hello","protocol":1,"app":"Paint \u003C\u0026\u003E \u00E9","pid":1234,"claim":true}
+{"t":"claim","enabled":false}
+{"t":"ping","id":7}
+{"t":"pong","id":-9000000000}
+{"t":"bye"}
+{"t":"welcome","protocol":1,"serverPid":10,"session":2,"routing":true,"clientId":3,"clientPid":4}
+{"t":"denied","reason":"KeyMate did not authorize this app."}
+{"t":"state","routing":false}
+{"t":"users","users":[{"id":"user-1","name":"Zo\u00EB","color":"#168BFF"},{"id":"u2","name":"B\u002B\u0022","color":"#00A875"}]}
+{"t":"pointer","user":"user-1","x":12.5,"y":-3,"buttons":9,"inside":true}
+{"t":"button","user":"user-1","button":"x1","down":true,"x":100,"y":200.25}
+{"t":"wheel","user":"u","delta":-120,"horizontal":true,"x":1,"y":2}
+{"t":"key","user":"u","vk":65,"scan":30,"down":true,"repeat":false,"extended":false,"mods":17,"text":"A"}
+{"t":"key","user":"u","vk":160,"scan":42,"down":false,"repeat":true,"extended":true,"mods":0}
+{"t":"focus","user":"u","has":true}

@@ -5,26 +5,46 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-      - name: Build native hooks
+      - name: Rust toolchain (x64 + i686)
         shell: pwsh
         run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $env:KEYMATE_VCVARS = "$vs\VC\Auxiliary\Build\vcvarsall.bat"
-          cmd /c native\build-native.cmd
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Core tests
-        run: dotnet run --project tests/KeyMate.Tests -c Release
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+          rustc --version; cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Dependency audit
+        shell: pwsh
+        run: |
+          cargo install cargo-deny --locked --version 0.21.0
+          cargo deny --all-features check advisories bans licenses sources
       - name: Build release
         shell: pwsh
-        run: ./scripts/build-release.ps1 -SkipNative
+        run: ./scripts/build-release-rust.ps1 -Locked
+      - name: Installer static checks
+        shell: pwsh
+        run: ./scripts/test-installer-rust.ps1 -StaticOnly
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

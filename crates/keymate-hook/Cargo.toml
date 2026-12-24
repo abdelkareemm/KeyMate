@@ -1,0 +1,22 @@
+[package]
+name = "keymate-hook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "KeyMate global WH_KEYBOARD hook DLL (KeyMate.Hook64.dll / KeyMate.Hook32.dll)."
+
+[lib]
+name = "keymate_hook"
+crate-type = ["cdylib"]
+
+[dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+    "Win32_System_SystemServices",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+]

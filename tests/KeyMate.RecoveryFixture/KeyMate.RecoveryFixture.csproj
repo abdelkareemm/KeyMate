@@ -1,5 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
- <!-- Test-only stand-in for KeyMate.App used by scripts/test-recovery.ps1. Never ships in the application payload. -->
- <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><AssemblyName>KeyMate.App</AssemblyName><PlatformTarget>x64</PlatformTarget><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
- <ItemGroup><ProjectReference Include="..\..\src\KeyMate.Windows\KeyMate.Windows.csproj" /></ItemGroup>
-</Project>

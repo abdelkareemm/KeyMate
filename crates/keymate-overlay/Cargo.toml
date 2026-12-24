@@ -1,0 +1,10 @@
+[package]
+name = "keymate-overlay"
+description = "Per-user cursor overlays and presentation ink rendered into layered click-through windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Performance"] }

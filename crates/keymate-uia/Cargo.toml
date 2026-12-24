@@ -1,0 +1,38 @@
+[package]
+name = "keymate-uia"
+description = "KeyMate.AutomationHost.exe (killable UI Automation worker) and the client the KeyMate app uses to drive it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+name = "keymate_uia"
+path = "src/lib.rs"
+
+[[bin]]
+# Shipped as KeyMate.AutomationHost.exe (renamed by scripts/build-release-rust.ps1; cargo forbids '.' in names).
+name = "keymate-automation-host"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3"

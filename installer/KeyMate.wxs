@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  KeyMate per-user MSI (WiX 5). Built by scripts/build-release-rust.ps1:
+    wix build installer/KeyMate.wxs -arch x64 -d SourceDir=<dist\portable> -d Version=0.3.0 -d HasApp=1 ...
+  Same UpgradeCode as the 0.2.0 (C#) package, so installing this upgrades it in place.
+  Settings in %LOCALAPPDATA%\KeyMate (config.json, logs) are user data and are never removed.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <?ifndef HasApp ?><?define HasApp = 1 ?><?endif?>
+  <Package Name="KeyMate" Manufacturer="KeyMate" Version="$(var.Version)"
+           UpgradeCode="DC7BF24D-F3EE-42EF-B529-750B9C985B5B" Scope="perUser" InstallerVersion="500" Compressed="yes">
+    <SummaryInformation Description="KeyMate — several people, one Windows desktop" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of KeyMate is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="DESKTOPSHORTCUT" Value="0" Secure="yes" />
+    <Property Id="STARTUP" Value="0" Secure="yes" />
+<?if $(var.HasApp) = 1 ?>
+    <Icon Id="KeyMateIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="KeyMateIcon" />
+<?endif?>
+
+    <!-- Close a running KeyMate (Rust name, and the C# name during an upgrade) before files are replaced or removed. -->
+    <util:CloseApplication Id="CloseKeyMate" Target="KeyMate.exe" CloseMessage="yes" TerminateProcess="1" Timeout="5" RebootPrompt="no" />
+    <util:CloseApplication Id="CloseKeyMateLegacy" Target="KeyMate.App.exe" CloseMessage="yes" TerminateProcess="1" Timeout="5" RebootPrompt="no" />
+
+    <!-- Uninstall (not upgrade): restore input, stop KeyMate, remove the start-with-Windows entry and marker files. -->
+    <CustomAction Id="RestoreInputOnUninstall" FileRef="RecoveryExe" ExeCommand="--uninstall" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <!-- Upgrade away from this version: restore input but keep the start-with-Windows choice. -->
+    <CustomAction Id="RestoreInputOnUpgradeRemoval" FileRef="RecoveryExe" ExeCommand="--recover" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <!-- After an upgrade replaced the files: make sure no cursor/key state from the old version survives. -->
+    <CustomAction Id="RestoreInputAfterUpgrade" FileRef="RecoveryExe" ExeCommand="--restore-input" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RestoreInputOnUninstall" Before="RemoveFiles" Condition='REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="RestoreInputOnUpgradeRemoval" Before="RemoveFiles" Condition='REMOVE~="ALL" AND UPGRADINGPRODUCTCODE' />
+      <Custom Action="RestoreInputAfterUpgrade" After="InstallFiles" Condition='WIX_UPGRADE_DETECTED AND NOT (REMOVE~="ALL")' />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="KeyMateData" Name="KeyMate">
+        <Directory Id="INSTALLFOLDER" Name="Application">
+          <Directory Id="DocsFolder" Name="docs" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="KeyMate" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- One file per component (file key path, stable auto GUIDs), as in the 0.2.0 package. -->
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+<?if $(var.HasApp) = 1 ?>
+      <Component Id="AppExe" Guid="*">
+        <File Id="AppExe" Source="$(var.SourceDir)\KeyMate.exe" />
+      </Component>
+<?endif?>
+      <Component Id="RecoveryExe" Guid="*">
+        <File Id="RecoveryExe" Source="$(var.SourceDir)\KeyMate.Recovery.exe" />
+
+      </Component>
+      <Component Id="AutomationHostExe" Guid="*">
+        <File Id="AutomationHostExe" Source="$(var.SourceDir)\KeyMate.AutomationHost.exe" />
+      </Component>
+      <Component Id="Hook64Dll" Guid="*">
+        <File Id="Hook64Dll" Source="$(var.SourceDir)\KeyMate.Hook64.dll" />
+      </Component>
+      <Component Id="Hook32Dll" Guid="*">
+        <File Id="Hook32Dll" Source="$(var.SourceDir)\KeyMate.Hook32.dll" />
+      </Component>
+      <Component Id="Hook32HostExe" Guid="*">
+        <File Id="Hook32HostExe" Source="$(var.SourceDir)\KeyMate.Hook32Host.exe" />
+      </Component>
+      <Component Id="ReadmeFile" Guid="*">
+        <File Id="ReadmeFile" Source="$(var.SourceDir)\README.md" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="Docs" Directory="DocsFolder">
+      <Component Id="DocsFolderComponent" Guid="*">
+        <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Docs" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveDocsFolder" On="uninstall" />
+      </Component>
+      <Files Include="$(var.SourceDir)\docs\*.md" />
+    </ComponentGroup>
+
+    <Component Id="Menu" Directory="ProgramMenuDir" Guid="*">
+<?if $(var.HasApp) = 1 ?>
+      <Shortcut Id="AppShortcut" Name="KeyMate" Description="Several people, one desktop" Target="[INSTALLFOLDER]KeyMate.exe" WorkingDirectory="INSTALLFOLDER" Icon="KeyMateIcon" />
+<?endif?>
+      <Shortcut Id="RestoreShortcut" Name="Restore normal input" Description="Stop KeyMate and restore the normal cursor, keyboard and mouse" Target="[INSTALLFOLDER]KeyMate.Recovery.exe" Arguments="--recover" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+<?if $(var.HasApp) = 1 ?>
+    <Component Id="DesktopLink" Directory="DesktopFolder" Guid="*" Condition="DESKTOPSHORTCUT = 1">
+      <Shortcut Id="DesktopShortcut" Name="KeyMate" Target="[INSTALLFOLDER]KeyMate.exe" WorkingDirectory="INSTALLFOLDER" Icon="KeyMateIcon" />
+      <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Opt-in start with Windows. The app's own setting writes the same value; both are removed on uninstall. -->
+    <Component Id="StartupRegistration" Directory="INSTALLFOLDER" Guid="*" Condition="STARTUP = 1">
+      <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="KeyMate" Type="string" Value="&quot;[INSTALLFOLDER]KeyMate.exe&quot; --safe" KeyPath="yes" />
+    </Component>
+<?endif?>
+
+    <!-- Installer bookkeeping key is removed entirely on uninstall. -->
+    <Component Id="InstallerKeyCleanup" Directory="INSTALLFOLDER" Guid="*">
+      <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Version" Type="string" Value="$(var.Version)" KeyPath="yes" />
+      <RemoveRegistryKey Root="HKCU" Key="Software\KeyMate\Installer" Action="removeOnUninstall" />
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <RemoveFolder Id="RemoveDataFolderIfEmpty" Directory="KeyMateData" On="uninstall" />
+    </Component>
+
+    <Feature Id="Main" Title="KeyMate" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentGroupRef Id="Docs" />
+      <ComponentRef Id="Menu" />
+      <ComponentRef Id="InstallerKeyCleanup" />
+<?if $(var.HasApp) = 1 ?>
+      <ComponentRef Id="DesktopLink" />
+      <ComponentRef Id="StartupRegistration" />
+<?endif?>
+    </Feature>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)license.rtf" />
+  </Package>
+</Wix>
