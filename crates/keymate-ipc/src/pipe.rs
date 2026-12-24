@@ -348,9 +348,11 @@ fn with_current_user_sid<T>(f: impl FnOnce(*mut c_void) -> io::Result<T>) -> io:
     f(sid)
 }
 
-/// SDDL of the server pipe: deny NETWORK (`NU`) everything; allow the current user read/write/create-instance.
+/// SDDL of the server pipe: owner = the current user (explicit, because an elevated administrator's default owner is
+/// BUILTIN\\Administrators, which clients would reject as "not owned by the current user"); deny NETWORK (`NU`)
+/// everything; allow the current user read/write/create-instance.
 pub(crate) fn pipe_sddl(user_sid: &str) -> String {
-    format!("D:P(D;;GA;;;NU)(A;;0x{PIPE_USER_RIGHTS:08x};;;{user_sid})")
+    format!("O:{user_sid}D:P(D;;GA;;;NU)(A;;0x{PIPE_USER_RIGHTS:08x};;;{user_sid})")
 }
 
 struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
