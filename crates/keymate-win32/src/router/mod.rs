@@ -88,6 +88,8 @@ pub struct RouterOptions {
     pub claimed_window: Option<ClaimedWindow>,
     pub system_pointer_interval_ms: u32,
     pub drag_pointer_interval_ms: u32,
+    /// Give each user their own clipboard (see [`crate::clipboard`]); needs keyboard routing.
+    pub per_user_clipboard: bool,
 }
 
 impl Default for RouterOptions {
@@ -119,6 +121,7 @@ impl Default for RouterOptions {
             claimed_window: None,
             system_pointer_interval_ms: 8,
             drag_pointer_interval_ms: 2,
+            per_user_clipboard: false,
         }
     }
 }
@@ -128,6 +131,7 @@ impl std::fmt::Debug for RouterOptions {
         f.debug_struct("RouterOptions")
             .field("route_mouse", &self.route_mouse)
             .field("route_keyboard", &self.route_keyboard)
+            .field("per_user_clipboard", &self.per_user_clipboard)
             .field("hide_system_cursor", &self.hide_system_cursor)
             .field("virtual_test_devices", &self.virtual_test_devices)
             .field(
@@ -190,6 +194,8 @@ pub struct RouterStats {
     pub keys_coordinated_immersive: u64,
     pub keys_modifier_isolated: u64,
     pub keys_claimed: u64,
+    /// Paste shortcuts held until the user's clipboard was swapped in.
+    pub paste_waits: u64,
     pub keys_redirected: u64,
     pub stale_queries: u64,
     pub coordinated_fallbacks: u64,
@@ -225,6 +231,7 @@ pub(crate) struct Counters {
     pub keys_coordinated_immersive: AtomicU64,
     pub keys_modifier_isolated: AtomicU64,
     pub keys_claimed: AtomicU64,
+    pub paste_waits: AtomicU64,
     pub keys_redirected: AtomicU64,
     pub stale_queries: AtomicU64,
     pub coordinated_fallbacks: AtomicU64,
@@ -246,6 +253,7 @@ pub(crate) struct Shared {
     pub hook32: AtomicBool,
     pub dll: OnceLock<hookdll::HookDll>,
     pub thread_id: AtomicU32,
+    pub clipboard: Mutex<Option<Arc<crate::clipboard::ClipboardBroker>>>,
 }
 
 impl Shared {
@@ -283,6 +291,7 @@ impl SharedDesktopRouter {
             hook32: AtomicBool::new(false),
             dll: OnceLock::new(),
             thread_id: AtomicU32::new(0),
+            clipboard: Mutex::new(None),
         });
         let id = NEXT_ID.fetch_add(1, Relaxed);
         let remote = service.remote();
@@ -452,6 +461,11 @@ impl RouterHandle {
         self.shared.keyboard_routing.load(Relaxed)
     }
 
+    /// The per-user clipboard broker while [`RouterOptions::per_user_clipboard`] is on and routing is active.
+    pub fn clipboard(&self) -> Option<Arc<crate::clipboard::ClipboardBroker>> {
+        self.shared.clipboard.lock().ok().and_then(|c| c.clone())
+    }
+
     /// Pointers of all users seen so far.
     pub fn snapshot(&self) -> Vec<PointerSnapshot> {
         self.shared
@@ -487,6 +501,7 @@ impl RouterHandle {
             keys_coordinated_immersive: c.keys_coordinated_immersive.load(Relaxed),
             keys_modifier_isolated: c.keys_modifier_isolated.load(Relaxed),
             keys_claimed: c.keys_claimed.load(Relaxed),
+            paste_waits: c.paste_waits.load(Relaxed),
             keys_redirected: c.keys_redirected.load(Relaxed),
             stale_queries: c.stale_queries.load(Relaxed),
             coordinated_fallbacks: c.coordinated_fallbacks.load(Relaxed),

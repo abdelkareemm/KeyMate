@@ -706,6 +706,66 @@ fn body(
     set_owner(own, "virtual-2", "bob");
     move_to(2, bx, by);
 
+    // ---- per-user clipboards: each user pastes their own copy
+    let mut o = r.options();
+    o.per_user_clipboard = true;
+    r.configure(o.clone());
+    c.check(
+        "per-user clipboard broker running",
+        r.clipboard().is_some(),
+        r.stats().last_fail_open.unwrap_or_default(),
+    );
+    move_to(1, ax, ay);
+    click(1);
+    ms(250);
+    move_to(2, bx, by);
+    click(2);
+    ms(300);
+    set_text(ea, "alice-clip");
+    set_text(eb, "bob-clip");
+    chord(1, 0xA2, 0x41);
+    chord(1, 0xA2, 0x43);
+    wait_until(2000, || foreground() == wb);
+    ms(200);
+    chord(2, 0xA2, 0x41);
+    chord(2, 0xA2, 0x43);
+    ms(200);
+    let slots = r.clipboard().map(|b| b.slots()).unwrap_or_default();
+    c.check(
+        "copies attributed to alice and bob",
+        slots.iter().any(|s| &*s.user_id == "alice") && slots.iter().any(|s| &*s.user_id == "bob"),
+        format!("{slots:?}"),
+    );
+    set_text(ea, "");
+    set_text(eb, "");
+    chord(1, 0xA2, 0x56);
+    wait_until(2000, || foreground() == wb);
+    ms(200);
+    chord(2, 0xA2, 0x56);
+    ms(300);
+    c.check(
+        "alice pastes her own copy",
+        text(ea) == "alice-clip",
+        format!("'{}'", esc(&text(ea))),
+    );
+    c.check(
+        "bob pastes his own copy",
+        text(eb) == "bob-clip",
+        format!("'{}'", esc(&text(eb))),
+    );
+    c.check(
+        "clipboard swaps counted",
+        r.clipboard().is_some_and(|b| b.stats().swaps >= 2),
+        format!("{:?}", r.clipboard().map(|b| b.stats())),
+    );
+    o.per_user_clipboard = false;
+    r.configure(o);
+    c.check(
+        "per-user clipboard stops when disabled",
+        r.clipboard().is_none(),
+        "",
+    );
+
     // ---- unassigned device and monitor clamping
     rel(3, 5, 5);
     ms(100);

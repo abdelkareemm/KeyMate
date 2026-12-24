@@ -97,6 +97,8 @@ pub struct RouteConfig {
     pub pointer_only_users: Vec<String>,
     pub delivery_by_process: Vec<(String, Delivery)>,
     pub virtual_test_devices: bool,
+    /// Keep one clipboard per person (router swaps it in before their paste).
+    pub per_user_clipboard: bool,
 }
 
 impl Default for RouteConfig {
@@ -110,8 +112,19 @@ impl Default for RouteConfig {
             pointer_only_users: Vec::new(),
             delivery_by_process: Vec::new(),
             virtual_test_devices: false,
+            per_user_clipboard: false,
         }
     }
+}
+
+/// What the UI shows about one person's clipboard (never its contents).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipSlot {
+    pub user_id: String,
+    pub formats: usize,
+    pub bytes: usize,
+    pub age_ms: u64,
+    pub on_system_clipboard: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -539,6 +552,14 @@ impl Host {
     pub fn release_user(&self, user: &str) {
         self.shared.backend.release_user(user);
     }
+    /// Per-person clipboards while sharing with a per-person clipboard mode (empty otherwise).
+    pub fn clipboard_slots(&self) -> Vec<ClipSlot> {
+        self.shared.backend.clipboard_slots()
+    }
+    /// Gives `to` a copy of `from`'s clipboard; false if `from` has none.
+    pub fn clipboard_transfer(&self, from: &str, to: &str) -> bool {
+        self.shared.backend.clipboard_transfer(from, to)
+    }
 
     pub fn set_presentation(&self, tool: Option<Tool>) {
         if let Some(o) = &self.shared.overlay {
@@ -678,6 +699,7 @@ mod adapter {
             background_clicks_during_drag: cfg.background_clicks_during_drag,
             hover_lease_ms: cfg.hover_lease_ms.clamp(40, 1000),
             virtual_test_devices: cfg.virtual_test_devices,
+            per_user_clipboard: cfg.per_user_clipboard,
             claimed_window: Some(Arc::new(crate::sdk::is_claimed)),
             pointer_only_users: cfg
                 .pointer_only_users
@@ -840,6 +862,7 @@ mod adapter {
                     "Router thread CPU",
                     format!("{} ms", s.router_thread_cpu_ms),
                 ),
+                ("Pastes held for clipboard swap", s.paste_waits.to_string()),
             ];
             Some(Stats {
                 rows,
@@ -849,6 +872,27 @@ mod adapter {
                 background_clicks: s.background_clicks,
                 injected_mouse: s.injected_mouse,
             })
+        }
+        pub fn clipboard_slots(&self) -> Vec<ClipSlot> {
+            let Some(b) = lock(&self.router).as_ref().and_then(|r| r.clipboard()) else {
+                return Vec::new();
+            };
+            b.slots()
+                .into_iter()
+                .map(|s| ClipSlot {
+                    user_id: s.user_id.to_string(),
+                    formats: s.formats,
+                    bytes: s.bytes,
+                    age_ms: s.age_ms,
+                    on_system_clipboard: s.on_system_clipboard,
+                })
+                .collect()
+        }
+        pub fn clipboard_transfer(&self, from: &str, to: &str) -> bool {
+            lock(&self.router)
+                .as_ref()
+                .and_then(|r| r.clipboard())
+                .is_some_and(|b| b.transfer(from, &Arc::from(to)))
         }
         pub fn place_user(&self, user: &str, x: f64, y: f64) {
             if let Some(r) = lock(&self.router).as_ref() {
@@ -1004,6 +1048,12 @@ mod adapter {
         pub fn place_user(&self, _u: &str, _x: f64, _y: f64) {}
         pub fn set_user_bounds(&self, _u: &str, _b: Option<crate::config::RectD>) {}
         pub fn release_user(&self, _u: &str) {}
+        pub fn clipboard_slots(&self) -> Vec<ClipSlot> {
+            Vec::new()
+        }
+        pub fn clipboard_transfer(&self, _f: &str, _t: &str) -> bool {
+            false
+        }
     }
 
     pub fn restore_cursor() {

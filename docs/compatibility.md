@@ -73,6 +73,15 @@ In `Auto` mode, some keys from a background user always use coordinated delivery
 - **Auto-repeat.** Works: repeated key-downs are routed like the first one (E2E `auto-repeat`).
 - **IME.** Composition is not supported for background users. Posted WM_CHAR bypasses the IME, so a background user typing into an IME-enabled window gets raw characters. The foreground user's IME works normally because their keys pass natively.
 
+## Per-person clipboard
+
+Windows has one clipboard per session. With a per-person clipboard mode KeyMate snapshots each copy (all memory-based formats, up to 32 MB per format and 64 MB per person) and, when a person presses Ctrl (prefetch) or a paste shortcut, writes their snapshot back to the system clipboard before the paste key reaches the application (the key waits at most 250 ms). Verified in the end-to-end test (alice and bob each paste their own copy into background and foreground windows). Limits:
+
+- Paste from a context menu, toolbar or Edit menu uses the clipboard as it is at that moment (usually the last person who pasted or copied).
+- Copies attributed by click (menu Copy) rely on the copying person having clicked within the last 10 s; a copy made by a program on its own becomes the shared baseline.
+- GDI-handle formats (CF_BITMAP, metafiles, palettes) are not kept; Windows re-creates CF_BITMAP from CF_DIB. Delayed-rendered formats are rendered when snapshotted.
+- Applications that watch the clipboard (clipboard managers) see each swap as a change.
+
 ## Device limitations
 
 - **Distinct devices.** Multiple same-model devices stay distinct when their Windows interface paths differ. Devices combined by one receiver cannot be split.

@@ -77,6 +77,8 @@ Optional per-program rules:
 
 A shared note where every person types with their own keyboard at the same time, each with a coloured caret. While sharing and on this page, keyboards type here instead of into other windows. The note lives only in memory. The same page sets the **conflict policy** (first interaction, owner priority, explicit hand-off, shared) with its timeout, and the **clipboard** behaviour (shared Windows clipboard, per-person clipboard, explicit commands, disabled).
 
+With any clipboard setting other than *Shared Windows clipboard*, KeyMate keeps one clipboard per person while sharing. A copy (Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete, or a menu Copy right after that person clicked) belongs to whoever made it, and that person's Ctrl+V or Shift+Insert pastes their own copy, even when someone else copied later. The page lists who has a copy (format count, size, age, never the contents) and, unless the setting is *Disabled*, has **Send to …** buttons to hand a copy to someone else. Limits: Paste chosen from a menu or toolbar uses whatever is on the Windows clipboard at that moment; copies are kept in memory only and forgotten when sharing stops; content that password managers mark as private is not kept; Windows clipboard history (Win+V) does not record KeyMate's swaps.
+
 ## 9. Settings
 
 Theme (System, Light, Dark), Start with Windows (starts in safe mode: sharing stays off), the shared-desktop switches, personal shortcuts, Export/Import settings, Restore defaults (the old file is kept as a backup) and the privacy statement. *Allow KeyMate-aware apps to receive per-user input* is off by default and local-only.

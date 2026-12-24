@@ -8,6 +8,7 @@
 //!
 //! API documentation for consumers: docs/rust/ROUTER.md.
 
+pub mod clipboard;
 pub mod cursors;
 pub mod desktop;
 pub mod device;

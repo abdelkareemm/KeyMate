@@ -227,6 +227,8 @@ pub fn route_config(
         pointer_only_users: pointer_only_users(routing, config.mode, &ids),
         delivery_by_process: delivery,
         virtual_test_devices: false,
+        per_user_clipboard: config.clipboard_mode
+            != keymate_core::model::ClipboardMode::SharedSystem,
     }
 }
 
@@ -1262,6 +1264,19 @@ mod tests {
         );
         r.hover_lease_milliseconds = 5;
         assert_eq!(route_config(&c, &r, false).hover_lease_ms, 40);
+        c.clipboard_mode = keymate_core::model::ClipboardMode::SharedSystem;
+        assert!(!route_config(&c, &r, false).per_user_clipboard);
+        for m in [
+            keymate_core::model::ClipboardMode::PerUserLogical,
+            keymate_core::model::ClipboardMode::ExplicitCommands,
+            keymate_core::model::ClipboardMode::Disabled,
+        ] {
+            c.clipboard_mode = m;
+            assert!(
+                route_config(&c, &r, false).per_user_clipboard,
+                "{m:?} keeps copies apart"
+            );
+        }
     }
 
     #[test]

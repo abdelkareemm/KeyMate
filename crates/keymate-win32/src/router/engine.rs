@@ -133,6 +133,7 @@ pub(crate) struct Router {
     pub(super) query_process: u32,
     pub(super) win_info: HashMap<isize, WinInfo>,
     pub(super) immersive: HashMap<u32, bool>,
+    pub(super) clipboard: Option<Arc<crate::clipboard::ClipboardBroker>>,
 }
 
 impl Router {
@@ -196,6 +197,7 @@ impl Router {
             query_process: 0,
             win_info: HashMap::new(),
             immersive: HashMap::new(),
+            clipboard: None,
         };
         r.refresh_system_caches();
         r
@@ -224,6 +226,7 @@ impl Router {
         self.opts = opts;
         self.active = true;
         self.shared.active.store(true, Relaxed);
+        self.sync_clipboard(core);
         self.refresh_system_caches();
         self.refresh_user_flags();
         let (cx, cy) = cursor_pos();
@@ -277,6 +280,7 @@ impl Router {
         self.capture.clear();
         self.active = false;
         self.shared.active.store(false, Relaxed);
+        self.sync_clipboard(core);
         self.publish();
         self.status(
             core,
@@ -293,6 +297,7 @@ impl Router {
                 self.release_user_buttons(core, i);
             }
         }
+        self.sync_clipboard(core);
         if !self.active {
             return false;
         }
@@ -302,6 +307,29 @@ impl Router {
         }
         self.publish();
         self.opts.route_keyboard && self.keyboard.is_none()
+    }
+
+    /// Starts or stops the per-user clipboard broker to match the options.
+    fn sync_clipboard(&mut self, core: &mut ServiceCore) {
+        let want = self.active && self.opts.per_user_clipboard && self.opts.route_keyboard;
+        if want == self.clipboard.is_some() {
+            return;
+        }
+        let broker = if want {
+            match crate::clipboard::ClipboardBroker::start() {
+                Ok(b) => Some(Arc::new(b)),
+                Err(e) => {
+                    self.status(core, format!("Per-user clipboard unavailable ({e}); everyone shares the Windows clipboard."));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        self.clipboard = broker.clone();
+        if let Ok(mut c) = self.shared.clipboard.lock() {
+            *c = broker;
+        }
     }
 
     fn refresh_user_flags(&mut self) {
@@ -884,6 +912,9 @@ impl Router {
     fn button(&mut self, core: &mut ServiceCore, u: usize, i: usize, down: bool) {
         let bit = 1u32 << i;
         if down {
+            if let Some(c) = &self.clipboard {
+                c.note_click(&self.users[u].id);
+            }
             if (self.users[u].injected | self.users[u].posted) & bit != 0 {
                 return;
             }
@@ -1239,8 +1270,13 @@ impl InputHandler for Router {
         for c in &self.capture {
             d = d.min(c.1);
         }
-        if !self.actions.is_empty() {
-            d = d.min(qpc());
+        if let Some(a) = self.actions.front() {
+            // A paste waiting for its clipboard swap is polled every 2 ms instead of spinning.
+            d = d.min(if self.gate_pending(a) {
+                qpc() + self.ms(2)
+            } else {
+                qpc()
+            });
         }
         if let Some(r) = self.restore_deadline() {
             d = d.min(r);

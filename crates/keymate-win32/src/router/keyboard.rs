@@ -53,6 +53,8 @@ pub(super) struct KeyAction {
     pub up: bool,
     pub repeat: bool,
     pub mods: Mods,
+    /// Hold this key until the clipboard swap `ticket` is done or QPC `deadline` passes (paste shortcuts).
+    pub gate: Option<(u64, i64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -529,6 +531,27 @@ impl Router {
         up: bool,
         repeat: bool,
     ) -> LRESULT {
+        if !up && !repeat && route != ROUTE_CLAIMED {
+            if let Some(gate) = self.clipboard_key(u, vk) {
+                let kind = match route {
+                    ROUTE_NATIVE => ActionKind::Injected,
+                    ROUTE_COORDINATED => ActionKind::Coordinated,
+                    _ => ActionKind::Posted,
+                };
+                self.enqueue(KeyAction {
+                    user: u,
+                    kind,
+                    vk,
+                    scan,
+                    ext,
+                    up,
+                    repeat,
+                    mods: self.mods_of(u),
+                    gate: Some(gate),
+                });
+                return 1;
+            }
+        }
         if route == ROUTE_NATIVE {
             return self.deliver_native(core, u, vk, scan, ext, up, repeat);
         }
@@ -554,11 +577,63 @@ impl Router {
                 up,
                 repeat,
                 mods: self.mods_of(u),
+                gate: None,
             });
             return 1;
         }
         self.post_key(core, u, vk, scan, ext, up, repeat);
         1
+    }
+
+    /// Per-user clipboard bookkeeping for a key-down. Copy shortcuts attribute the next clipboard change to `u`;
+    /// Ctrl starts swapping `u`'s clipboard in (so it is usually ready before V); a paste shortcut whose swap is still
+    /// running returns the gate the key must wait for.
+    fn clipboard_key(&mut self, u: usize, vk: u32) -> Option<(u64, i64)> {
+        let c = self.clipboard.as_ref()?;
+        let k = &self.users[u].keys;
+        let ctrl = k[0x11] & 0x80 != 0;
+        let shift = k[0x10] & 0x80 != 0;
+        let alt = k[0x12] & 0x80 != 0;
+        let id = &self.users[u].id;
+        match vk {
+            0x11 | 0xA2 | 0xA3 => {
+                c.request(id);
+                None
+            }
+            0x43 | 0x58 if ctrl && !alt => {
+                c.note_copy(id);
+                None
+            }
+            0x2D if ctrl && !shift => {
+                c.note_copy(id);
+                None
+            }
+            0x2E if shift && !ctrl => {
+                c.note_copy(id);
+                None
+            }
+            0x56 if ctrl && !alt => self.paste_gate(u),
+            0x2D if shift && !ctrl => self.paste_gate(u),
+            _ => None,
+        }
+    }
+
+    fn paste_gate(&mut self, u: usize) -> Option<(u64, i64)> {
+        let c = self.clipboard.as_ref()?;
+        let t = c.request(&self.users[u].id)?;
+        if c.is_done(t) {
+            return None;
+        }
+        Shared::inc(&self.shared.c.paste_waits);
+        Some((t, qpc() + self.ms(250)))
+    }
+
+    /// The front action is a paste still waiting for its clipboard swap.
+    pub(super) fn gate_pending(&self, a: &KeyAction) -> bool {
+        match (a.gate, &self.clipboard) {
+            (Some((t, deadline)), Some(c)) => !c.is_done(t) && qpc() < deadline,
+            _ => false,
+        }
     }
 
     fn user_holds_ctrl_or_alt(&self, u: usize) -> bool {
@@ -608,6 +683,7 @@ impl Router {
                         up,
                         repeat,
                         mods: self.mods_of(u),
+                        gate: None,
                     });
                 }
                 return 1;
@@ -623,6 +699,7 @@ impl Router {
                 up,
                 repeat,
                 mods: self.mods_of(u),
+                gate: None,
             });
             return 1;
         }
@@ -761,6 +838,9 @@ impl Router {
     /// Runs queued actions (from the timer, i.e. after the hook query was answered).
     pub(super) fn pump(&mut self, core: &mut ServiceCore) {
         while self.active {
+            if self.actions.front().is_some_and(|a| self.gate_pending(a)) {
+                break;
+            }
             let Some(a) = self.actions.pop_front() else {
                 break;
             };

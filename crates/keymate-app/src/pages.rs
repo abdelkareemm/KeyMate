@@ -1861,17 +1861,102 @@ impl App {
                             "Everyone shares the normal Windows clipboard."
                         }
                         ClipboardMode::PerUserLogical => {
-                            "Each person's copy is kept apart; paste uses their own."
+                            "Each person's copy is kept apart: Ctrl+V and Shift+Insert paste their own. Hand a copy to someone below."
                         }
                         ClipboardMode::ExplicitCommands => {
-                            "Only KeyMate copy and paste shortcuts move content."
+                            "Each person's copy is kept apart; content moves to someone else only with Send below."
                         }
-                        ClipboardMode::Disabled => "Copy and paste between people is blocked.",
+                        ClipboardMode::Disabled => {
+                            "Each person's copy is kept apart and cannot be handed to anyone else."
+                        }
                     };
                     ui.label(RichText::new(note).color(p.muted));
+                    if self.config.clipboard_mode != ClipboardMode::SharedSystem {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(
+                                "Pasting from a menu or toolbar uses whatever is on the Windows clipboard at that moment. Contents are kept in memory only and never saved.",
+                            )
+                            .small()
+                            .color(p.muted),
+                        );
+                        self.clipboard_slots(ui);
+                    }
                 }
             });
         });
+    }
+
+    fn clipboard_slots(&mut self, ui: &mut egui::Ui) {
+        let p = self.p;
+        if !self.host.sharing() {
+            return;
+        }
+        let slots = self.host.clipboard_slots();
+        ui.add_space(10.0);
+        if slots.is_empty() {
+            ui.label(RichText::new("Nobody has copied anything yet.").color(p.muted));
+            return;
+        }
+        let can_send = self.config.clipboard_mode != ClipboardMode::Disabled;
+        let people: Vec<(String, String)> = self
+            .config
+            .profiles
+            .iter()
+            .map(|u| (u.id.clone(), u.name.clone()))
+            .collect();
+        let name_of = |id: &str| {
+            people
+                .iter()
+                .find(|(i, _)| i == id)
+                .map_or_else(|| id.to_string(), |(_, n)| n.clone())
+        };
+        let mut send: Option<(String, String)> = None;
+        for s in &slots {
+            ui.horizontal(|ui| {
+                let size = if s.bytes >= 1 << 20 {
+                    format!("{:.1} MB", s.bytes as f64 / (1u64 << 20) as f64)
+                } else {
+                    format!("{} KB", s.bytes.div_ceil(1024))
+                };
+                let mut line = format!(
+                    "{}: {} format{}, {}, copied {} s ago",
+                    name_of(&s.user_id),
+                    s.formats,
+                    if s.formats == 1 { "" } else { "s" },
+                    size,
+                    s.age_ms / 1000
+                );
+                if s.on_system_clipboard {
+                    line.push_str(" (on the Windows clipboard now)");
+                }
+                ui.label(line);
+                if can_send {
+                    for (id, name) in &people {
+                        if *id != s.user_id
+                            && theme::button(
+                                ui,
+                                &p,
+                                Kind::Secondary,
+                                &format!("Send to {name}"),
+                                true,
+                            )
+                            .clicked()
+                        {
+                            send = Some((s.user_id.clone(), id.clone()));
+                        }
+                    }
+                }
+            });
+        }
+        if let Some((from, to)) = send {
+            if self.host.clipboard_transfer(&from, &to) {
+                self.set_status(
+                    format!("{}'s copy given to {}.", name_of(&from), name_of(&to)),
+                    Tone::Success,
+                );
+            }
+        }
     }
 
     // ---- Diagnostics ------------------------------------------------------------------------
