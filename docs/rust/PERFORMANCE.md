@@ -37,6 +37,25 @@ Raw data: `artifacts/baseline-csharp-*.json`, `artifacts/rust-*.json`, `artifact
 | Portable folder | 169 MB, 496 files | 9 MB, 22 files |
 | Watchdog: crash → input restored | 589 ms | 235 ms |
 
+## Stress (keymate-e2e --stress, 30-minute soak, 2026-12-24 23:22)
+
+22/22 passed (artifacts/stress-report.json). Virtual test devices, 4 people, 4 target windows.
+
+| Scenario | Result |
+|---|---|
+| Mouse bursts: 20 000 moves per mouse, 1 / 2 / 4 mice | all suppressed, pointers on screen; router p99 16 / 25 / 13 µs |
+| Interleaved typing, 4 keyboards into 4 windows | 150/150/200/150 characters, 0 hook timeouts |
+| Held Shift on one keyboard | does not reach another person's typing |
+| 200 simultaneous button presses | all released |
+| 100 unplug/replug cycles with Shift and a button held | 0 keys or buttons left held; device routes again |
+| 142 windows created and destroyed while typing | 55/55 keys per person |
+| 200 start/stop cycles | cursor restored every time; start p50 18.9 ms p99 22.5 ms, stop p50 16.6 ms p99 19.0 ms |
+| Pointer left on a removed monitor | clamped back on screen |
+| 30-minute soak | 38 462 keys, 0 lost; private memory -0.1 MB, handles -8, GDI +0, USER -1; router thread 2.5 % of a core, process 6.7 % |
+
+The suite needs an idle desktop. An earlier run overlapped with UI screenshot runs that took the
+foreground and lost typed keys (17/22); the rerun on an idle desktop passed every check.
+
 ## Not met / caveats
 - Router CPU met the 8% target after 1 ms mouse coalescing (2 users 4.0–5.6%, 4 users 5.5–7.2%). Profiling showed ~40 µs of kernel time per WM_INPUT wakeup dominated, not routing logic (~3 µs). Measured with QueryThreadCycleTime; tick-sampled GetThreadTimes numbers varied ±50% between runs.
 - Private memory of the app varies 111–152 MB between runs (GL driver allocations; not yet explained).

@@ -122,6 +122,13 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
   -sample-whiteboard.
 
 ## §28 Testing
+- [x] Stress suite (`keymate-e2e --stress`, docs/TESTING.md): bursts, interleaved typing, held modifiers, 200
+  simultaneous presses, 100 disconnect cycles, window churn, 200 start/stop cycles, monitor removal, 30-min soak:
+  22/22, no keys lost, no resource growth (docs/rust/PERFORMANCE.md).
+- [x] Sleep/lock: sharing stops before sleep and lock (window thread, before Windows suspends), restarts ~2.5 s
+  after wake, asks after unlock (crates/keymate-app/src/power.rs, 5 unit tests). Manual check still to do on hardware.
+- [x] Visual QA via `KeyMate.exe --capture` at 900x560 to 1280x860, 150 % scaling, light/dark, 8 people with long
+  names: overflow fixed on all pages.
 - [x] 215 unit/integration tests (`cargo test --workspace`), E2E 60/60, compat 11/11, selftest 12/12, recovery
   12/12, installer 25/25, perf harness.
 - [~] Hardware verification checklist (docs/hardware-verification.md) needs a person with two physical keyboard and

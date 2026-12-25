@@ -108,6 +108,8 @@ Settings live in `%LOCALAPPDATA%\KeyMate\config.json` (same format as earlier Ke
 | Force a theme | `KeyMate.exe --theme Light` / `Dark` / `System` |
 | Check routing on this PC | `KeyMate.exe --selftest-routing report.json` (uses virtual test devices, clicks nothing) |
 
+**Sleep and lock.** Sharing stops by itself just before the PC sleeps or locks, so the lock screen and the wake-up screen always get normal input. After the PC wakes, sharing restarts by itself after about 3 seconds (time for wireless mice and keyboards to reconnect). After a lock, KeyMate asks "Resume shared desktop?" when you sign back in; it never resumes on its own.
+
 KeyMate starts a recovery watchdog. If KeyMate crashes or hangs, the watchdog restores the pointer and releases held keys and buttons within seconds.
 
 ## 11. Troubleshooting
