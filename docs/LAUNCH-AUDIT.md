@@ -45,7 +45,7 @@ Bugs fixed:
 
 | § | Requirement | Status | Evidence |
 |---|---|---|---|
-| 4 | Architecture research, legitimate APIs only | verified | docs/architecture-feasibility.md, docs/WINDOWS-API.md |
+| 4 | Architecture research, legitimate APIs only | verified | docs/architecture-feasibility.md, docs/rust/ROUTER.md |
 | 5A | Shared desktop: independent pointers, targets, ownership, conflicts, coordinated focus without thrash | verified | E2E, selftest; ownership checks in E2E |
 | 5B | Workspaces: monitors, split, custom regions, assigned windows, launchers, keep-inside | verified (launcher: implemented) | selftest "workspace confinement"; Workspaces page; Applications → Launch for |
 | 5C | Isolated workstations | limited | Windows Sandbox `.wsb` + prerequisite check (`KeyMate.Recovery --isolation-status/--sandbox`); no Hyper-V VM automation (docs/isolation.md) |

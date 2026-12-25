@@ -1,6 +1,6 @@
 # Physical hardware verification script
 
-Everything below must be done by a person with real devices. The automated router E2E test (`tests/KeyMate.RouterE2E`) uses *virtual* devices (injected input carrying a test marker) and cannot prove that real devices are attributed and routed correctly. Each step has an exact action and an exact pass condition. Record PASS/FAIL and notes in the table at the end and copy it into `PROGRESS.md` (items marked `[hw]`).
+Everything below must be done by a person with real devices. The automated router E2E test (`keymate-e2e`, see docs/TESTING.md) uses *virtual* devices (injected input carrying a test marker) and cannot prove that real devices are attributed and routed correctly. Each step has an exact action and an exact pass condition. Record PASS/FAIL and notes in the table at the end and copy it into `PROGRESS.md` (items marked `[hw]`).
 
 Target machine: 2019 MacBook Pro, Windows 11 via Boot Camp. Devices: built-in keyboard + built-in trackpad (user A), external USB or Bluetooth keyboard + external mouse (user B). Optional: a third keyboard/mouse pair, an external touchscreen.
 
@@ -8,10 +8,10 @@ Do not type passwords or private text during the tests. Use Notepad windows.
 
 ## 0. Safety preparation (do this first, takes 2 minutes)
 
-1. Build or install KeyMate (see `HANDOFF.md`). The MSI installs per-user to `%LOCALAPPDATA%\KeyMate\Application`.
+1. Build or install KeyMate (see the Build section of `README.md`). The MSI installs per-user to `%LOCALAPPDATA%\KeyMate\Application`.
 2. Open a Command Prompt and keep it open; copy this line into it but do not press Enter:
    `"%LOCALAPPDATA%\KeyMate\Application\KeyMate.Recovery.exe" --recover`
-   (Portable/dev build: `src\KeyMate.App\bin\Debug\net8.0-windows\KeyMate.Recovery.exe` or `dist\portable\KeyMate.Recovery.exe`.)
+   (Portable/dev build: `dist\portable\KeyMate.Recovery.exe`, or `target\release\keymate-recovery.exe` after `cargo build --release` (the release script renames it).)
 3. Confirm **Ctrl+Alt+Del → Task Manager** works. That path is always native Windows input.
 4. PASS: you have three independent ways out — Ctrl+Alt+F11, the prepared `--recover` command, Task Manager.
 
@@ -80,7 +80,7 @@ Open two Notepad windows side by side: **A** (left) and **B** (right).
 | 7.1 | While both are typing, press **Ctrl+Alt+F11** on the external keyboard. | Routing stops within 1 s; normal Windows arrow reappears; both keyboards/mice control Windows normally. |
 | 7.2 | Re-activate. Tray → **Pause**. | Same as 7.1. |
 | 7.3 | Re-activate. While User 2 holds Shift and a mouse button, unplug User 2's keyboard and mouse. | No stuck Shift or button for User 1 (type `abc` → lowercase; clicks work). |
-| 7.4 | Re-activate. Kill KeyMate in Task Manager (End task on KeyMate.App). | Within ~5 s the normal cursor is back and no key is stuck (watchdog). `%LOCALAPPDATA%\KeyMate\recovery.log` has a new line. |
+| 7.4 | Re-activate. Kill KeyMate in Task Manager (End task on KeyMate). | Within ~5 s the normal cursor is back and no key is stuck (watchdog). `%LOCALAPPDATA%\KeyMate\recovery.log` has a new line. |
 | 7.5 | Re-activate. Run the prepared `--recover` command (or Start → Restore normal input). | KeyMate closes; normal cursor; no stuck keys. |
 | 7.6 | Re-activate. Lock the PC (Win+L) and unlock with either keyboard. | Lock screen and password entry work natively; after unlock routing either resumes or is paused cleanly — never stuck. |
 | 7.7 | Re-activate. Close the lid / sleep, wake. | Same as 7.6; devices reconnect. |
@@ -92,7 +92,7 @@ Open two Notepad windows side by side: **A** (left) and **B** (right).
 |---|---|---|
 | 8.1 | Both users work normally for 15 minutes (browse, type, drag). | No crash, no fail-open message, no stuck keys, no drift between visible cursor and click location. |
 | 8.2 | Open **Diagnostics** afterwards. | Dropped packets 0 (or near 0); note forwarded/coalesced counts and hook timeouts. |
-| 8.3 | Task Manager → KeyMate.App CPU while both move continuously. | Note CPU % (target: well below 10 % on the MacBook). |
+| 8.3 | Task Manager → KeyMate CPU while both move continuously. | Note CPU % (target: well below 10 % on the MacBook). |
 
 ## Results template
 

@@ -1,5 +1,7 @@
 # C# 0.2.0 vs Rust 0.3.0 — measured comparison (2026-12-24, same machine, virtual test devices)
 
+> **History.** The C#/C implementation this describes was removed in 0.3.0. It is legacy, preserved in git tag `legacy-csharp-0.2.0` (`git checkout legacy-csharp-0.2.0`). Paths such as `src/`, `tests/`, `native/` and `samples/` below refer to that tag, not to the current tree.
+
 Raw data: `artifacts/baseline-csharp-*.json`, `artifacts/rust-*.json`, `artifacts/final-rust-*.json` (not committed).
 
 ## Tests

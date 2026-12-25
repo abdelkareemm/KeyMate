@@ -6,47 +6,56 @@ keys *separately*, so each person gets their own cursor, selection and caret ins
 
 | Piece | Path |
 |---|---|
-| Client library (`net8.0`, no dependencies) | `src/KeyMate.Sdk/` (`KeyMateClient`, `KeyMateProtocol`, message records) |
-| App-side server | `src/KeyMate.App/SdkServer.cs` |
-| Sample app (multi-user whiteboard) | `samples/KeyMate.Sample.Whiteboard/` |
-| Tests (framing, serialization, loopback, security) | `tests/KeyMate.Sdk.Tests/` → `artifacts/sdk-test-report.json` |
+| Client library (Rust crate `keymate-ipc`) | `crates/keymate-ipc/src/client.rs` (`KeyMateClient`, `KeyMateClientOptions`, `ClientEvent`), protocol types in `crates/keymate-ipc/src/protocol.rs` |
+| App-side server | `crates/keymate-ipc/src/server.rs` (`SdkServer`), hosted by `crates/keymate-app/src/sdk.rs` |
+| Sample app (multi-user whiteboard) | `crates/keymate-sample-whiteboard/` |
+| Tests (framing, serialization, loopback, security) | `crates/keymate-ipc/tests/sdk_tests.rs`, `crates/keymate-sample-whiteboard/tests/sdk_pipe.rs` (`cargo test -p keymate-ipc -p keymate-sample-whiteboard`) |
 
-## Quick start
+Any language can use the SDK by speaking the protocol below over the named pipe; `keymate-ipc` is the reference client.
 
-```csharp
-using KeyMate.Sdk;
+## Quick start (Rust)
 
-var keymate = new KeyMateClient(new KeyMateClientOptions { AppName = "My editor" });   // create on the UI thread
-keymate.PointerMoved  += p => MoveCursor(p.User, myWindow.PointFromScreen(new Point(p.X, p.Y)));
-keymate.PointerLeft   += user => HideCursor(user);
-keymate.ButtonChanged += b => { if (b.Button == KeyMateButton.Left && b.Down) PlaceCaret(b.User, b.X, b.Y); };
-keymate.Key           += k => { if (k.Down && k.Text is not null) Insert(k.User, k.Text); else if (k.Down) Command(k.User, k.Vk, k.Modifiers); };
-keymate.Start();
+```rust
+use keymate_ipc::{ClientEvent, KeyMateClient, KeyMateClientOptions};
+
+let options = KeyMateClientOptions { app_name: "My editor".into(), ..Default::default() }; // claim_input: true
+let client = KeyMateClient::new(options, |ev| match ev {
+    ClientEvent::PointerMoved(p) => move_cursor(p.user.as_deref(), p.x, p.y), // physical screen pixels
+    ClientEvent::PointerLeft(user) => hide_cursor(user),
+    ClientEvent::Button(b) if b.down => place_caret(b.user.as_deref(), b.x, b.y),
+    ClientEvent::Key(k) if k.down => match &k.text {
+        Some(t) => insert(k.user.as_deref(), t),
+        None => command(k.user.as_deref(), k.vk, k.mods),
+    },
+    _ => {}
+})?;
+client.start();
 // ...
-keymate.Dispose();
+client.stop(); // dropping the client also stops it
 ```
 
-Events are raised on the `SynchronizationContext` that created the client (the WPF/WinForms UI thread), so handlers can
-touch UI directly. The client connects lazily and reconnects automatically (default every second). Use
-`keymate.IsConnected && keymate.RoutingActive` to decide whether to use KeyMate input or ordinary input — when KeyMate
-is not running, or shared-desktop routing is off, keep handling normal mouse/keyboard events (the sample does exactly
-this). Users: `keymate.Users` (`Id`, `Name`, `Color` "#RRGGBB"), `UsersChanged`. `FocusedUsers` / `FocusChanged`: whose
-keyboard currently types into your app.
+The handler runs on the client's own thread, so keep it short and forward events to your UI thread (the sample sends
+them over a channel and wakes its window), or use `KeyMateClient::with_channel(options)` to get a `Receiver<ClientEvent>`.
+The client connects lazily and reconnects automatically (`reconnect_delay`, default 1 s; after a refusal
+`denied_retry_delay`, default 10 s). Use `client.is_connected() && client.routing_active()` to decide whether to use
+KeyMate input or ordinary input: when KeyMate is not running, or shared-desktop routing is off, keep handling normal
+mouse/keyboard events (the sample does exactly this). Users: `client.users()` (`SdkUser { id, name, color }`, colour
+"#RRGGBB") and `ClientEvent::UsersChanged`. `client.focused_users()` / `ClientEvent::FocusChanged`: whose keyboard
+currently types into your app.
 
-Build the sample: `dotnet build samples/KeyMate.Sample.Whiteboard -c Release` and run
-`samples/KeyMate.Sample.Whiteboard/bin/Release/net8.0-windows/KeyMate.Sample.Whiteboard.exe`. Drag to draw, click and
-type to write, Backspace/Enter/Escape edit, Ctrl+Z undoes *your own* last item, right-click removes your item under
-the pointer — all independently per user.
+Build and run the sample: `cargo run -p keymate-sample-whiteboard --release`. Drag to draw, click and type to write,
+Backspace/Enter/Escape edit, Ctrl+Z undoes *your own* last item, right-click removes your item under the pointer — all
+independently per user. Set `KEYMATE_SDK_PIPE` to point it at a different pipe (tests do this).
 
 ## Privacy and permission model
 
 KeyMate's rules (local only, no telemetry, never log typed text, least privilege) apply to the SDK:
 
 * **Opt-in.** Nothing listens until KeyMate's "Allow KeyMate-aware apps" setting starts `SdkServer` (off by default).
-  KeyMate can additionally refuse individual apps (`SdkServer.Authorize`) and lists connected apps (`SdkServer.Clients`).
+  KeyMate can additionally refuse individual apps (`SdkServerOptions::authorize`) and lists connected apps (`SdkServer::clients`).
 * **Local and per user.** Named pipe `\\.\pipe\KeyMate.Sdk.<WindowsSessionId>`. Its ACL allows only the current user
-  and explicitly denies NETWORK logons; clients from another Windows session are refused; the client library opens it
-  with `PipeOptions.CurrentUserOnly` (so it never talks to a pipe squatted by another account).
+  and explicitly denies NETWORK logons; clients from another Windows session are refused; the client library checks that the pipe
+  is owned by the current user before talking to it (so it never talks to a pipe squatted by another account).
 * **Identity from the OS.** The app is identified by the pipe's OS-reported client process ID
   (`GetNamedPipeClientProcessId`); the `pid` in `hello` is ignored.
 * **Need to know.**
@@ -90,31 +99,24 @@ KeyMate → client
 | `focus` | `user`, `has` | The user's keyboard target entered/left your windows. |
 | `key` | `user`, `vk`, `scan`, `down`, `repeat`, `extended`, `mods`, `text?` | `vk` is side-specific for Shift/Ctrl/Alt (0xA0–0xA5). `mods` bits: Shift 1, Ctrl 2, Alt 4, Win 8, CapsLock 16 — the user's *own* state. `text` = character(s) this key produces for this user with the target window's keyboard layout; absent for non-text keys, Ctrl shortcuts and plain Alt+key (present for AltGr). Dead keys are not composed. |
 
-Coordinates: convert with `PointFromScreen` (WPF) or `ScreenToClient` (Win32); declare PerMonitorV2 DPI awareness
-(the sample's `app.manifest`) so conversion is exact on every monitor.
+Coordinates: convert with `ScreenToClient` (Win32) or your UI toolkit's equivalent; declare Per-Monitor V2 DPI awareness
+(the sample calls `SetProcessDpiAwarenessContext`) so conversion is exact on every monitor.
 
 ## Double delivery and router integration
 
 KeyMate's router also delivers each user's input to Windows normally (system pointer for one user, posted messages
-or native input for others). A KeyMate-aware app therefore ignores ordinary mouse/keyboard input while
-`IsConnected && RoutingActive` and uses SDK events instead — that is what `claim` announces.
-`SdkServer.IsClaimed(hwnd)` answers "does this window belong to a connected app that claimed input?". **Not wired
-yet:** `SharedDesktopRouter` does not consult it, so claimed windows still receive the router's native/posted input
-(the sample ignores it, so there is no visible duplication). Future router integration: skip posting keys/clicks to
-claimed windows and leave the system pointer where it is.
+or native input for others). A KeyMate-aware app therefore ignores ordinary mouse/keyboard input while it is connected
+and routing is active, and uses SDK events instead — that is what `claim` announces. `SdkServer::is_claimed(hwnd)`
+answers "does this window belong to a connected app that claimed input?", and the router consults it
+(`RouterOptions::claimed_window`, wired in `crates/keymate-app/src/host.rs`): keys and clicks are not posted into
+claimed windows.
 
-## Hosting the server (KeyMate.App)
+## Hosting the server (KeyMate.exe)
 
-```csharp
-var sdk = new SdkServer();                          // pipe KeyMate.Sdk.<session>
-sdk.SetUsers(profiles.Select(p => new SdkUser(p.Id, p.DisplayName, p.Color)));
-sdk.Start();                                        // only when the user enabled the SDK
-// every UI frame:          sdk.SetRouting(active); if (active) sdk.PublishPointers(host.Snapshot());
-// every raw packet batch:  sdk.PublishPointers(host.Snapshot()); sdk.PublishPackets(packets, deviceId => userId-or-null);
-sdk.Dispose();
-```
-
-All `Set*`/`Publish*` calls only enqueue frames; each app has its own writer task.
+`crates/keymate-app/src/sdk.rs` owns the `SdkServer`: it is created with `SdkServer::new(SdkServerOptions { .. })`
+(default pipe `KeyMate.Sdk.<session>`) and started only when the user enables the SDK. The app calls `set_users(...)`
+when profiles change, `set_routing(active)` when routing starts or stops, `publish_pointers(...)` every frame and
+`publish_packets(...)` for every raw input batch. All `set_*`/`publish_*` calls only enqueue frames; each app has its own writer thread.
 
 ## Seats: agents and remote participants
 
@@ -127,5 +129,4 @@ new seat needs approval at the PC. See [AGENTS-SEATS.md](AGENTS-SEATS.md).
 ## Limitations
 
 * No dead-key/IME composition (text is per key via `ToUnicodeEx` with the user's own key state).
-* Router integration for claimed windows (above) is future work.
 * Coordinates are the router's pointer positions; with routing off, no per-user input flows (apps fall back to normal input).

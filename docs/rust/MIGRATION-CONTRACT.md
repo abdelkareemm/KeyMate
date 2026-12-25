@@ -1,6 +1,8 @@
 # KeyMate Rust migration — shared contract (read before editing)
 
-The original C#/C implementation is preserved at git tag `legacy-csharp-0.2.0` and stays in `src/`, `tests/`, `native/`, `samples/` until the final cleanup step. It is the behavioral reference: read it, run it for baselines, do not edit it.
+> **History.** The C#/C implementation this describes was removed in 0.3.0. It is legacy, preserved in git tag `legacy-csharp-0.2.0` (`git checkout legacy-csharp-0.2.0`). Paths such as `src/`, `tests/`, `native/` and `samples/` below refer to that tag, not to the current tree.
+
+The original C#/C implementation is preserved at git tag `legacy-csharp-0.2.0`. During the migration it stayed in `src/`, `tests/`, `native/`, `samples/`; those folders were removed in the final cleanup step. It is the behavioral reference: read it, run it for baselines, do not edit it.
 
 ## Decisions (coordinator, 2026-12-24)
 

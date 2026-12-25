@@ -12,7 +12,7 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
   physical pointer input, Raw Input attributes it per device, the router multiplexes the one system pointer
   (hover/drag leases, background posted clicks). Keyboard: global WH_KEYBOARD hook DLL asks the router per key;
   delivery native / posted to the person's target window / coordinated (brief foreground switch).
-- [x] No kernel drivers, no test signing, no UAC/UIPI bypass, no anti-cheat interference (§23, docs/WINDOWS-API.md).
+- [x] No kernel drivers, no test signing, no UAC/UIPI bypass, no anti-cheat interference (§23, docs/architecture-feasibility.md).
 
 ## §5 Operating modes
 - [x] A Shared Desktop (default): independent pointers and keyboards on one desktop. E2E, selftest.

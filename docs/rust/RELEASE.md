@@ -1,5 +1,7 @@
 # RELEASE agent: recovery, UI Automation worker, sample, packaging, CI
 
+> **History.** The C#/C implementation this describes was removed in 0.3.0. It is legacy, preserved in git tag `legacy-csharp-0.2.0` (`git checkout legacy-csharp-0.2.0`). Paths such as `src/`, `tests/`, `native/` and `samples/` below refer to that tag, not to the current tree.
+
 ## Crates
 
 | Crate | Cargo target | Shipped as | Purpose |

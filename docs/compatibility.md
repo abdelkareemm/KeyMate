@@ -1,14 +1,14 @@
 # Compatibility matrix (Shared Desktop router)
 
-**How this was verified.** Every result below comes from `tests/KeyMate.RouterE2E --compat` (source: `tests/KeyMate.RouterE2E/Compat.cs`, raw results: `artifacts/router-compat.json`), run on one Windows 11 Pro 10.0.26200 machine on 2026-12-24. It used **virtual test devices**: input injected with `dwExtraInfo = 0x4B4D00nn`, which `RouterOptions.VirtualTestDevices` treats as physical device `virtual-nn`. Real keyboards and mice take the same router code path from the hooks onward. The only difference is where the device identity comes from (a Raw Input device handle instead of the marker). **No result here was obtained with two physical keyboards/mice.** The hardware wizard (docs/hardware-verification.md) still has to confirm it.
+**How this was verified.** Every result below comes from `keymate-e2e --compat` (source: `crates/keymate-e2e/src/compat.rs`, raw results: `artifacts/rust-router-compat.json`), run on one Windows 11 Pro 10.0.26200 machine on 2026-12-24. The Notepad row is from the same probe; the latest saved run skipped Notepad because it was already open (the probe never touches a Notepad the user has open). It used **virtual test devices**: input injected with `dwExtraInfo = 0x4B4D00nn`, which `RouterOptions::virtual_test_devices` treats as physical device `virtual-nn`. Real keyboards and mice take the same router code path from the hooks onward. The only difference is where the device identity comes from (a Raw Input device handle instead of the marker). **No result here was obtained with two physical keyboards/mice.** The hardware wizard (docs/hardware-verification.md) still has to confirm it.
 
 ## Probe procedure
 
-Two users are set up. "bob" owns the foreground: a WinForms test window. "alice" clicks into the target app and becomes its keyboard owner, then bob clicks back into his own window. Then they type in this order:
+Two users are set up. "bob" owns the foreground: a plain Win32 `EDIT` test window (`crates/keymate-e2e/src/target.rs`). "alice" clicks into the target app and becomes its keyboard owner, then bob clicks back into his own window. Then they type in this order:
 1. Interleaved: alice types a 4-character marker plus one extra character, bob types `bob`.
 2. alice presses Backspace.
 
-This sequence runs three times per app, once for each keyboard delivery mode: `Auto` (the default), forced `Posted` and forced `Coordinated` (set through `RouterOptions.KeyboardDeliveryByProcess`). Each run checks four things:
+This sequence runs three times per app, once for each keyboard delivery mode: `Auto` (the default), forced `Posted` and forced `Coordinated` (set through `RouterOptions::keyboard_delivery_by_process`). Each run checks four things:
 - alice's text, read back through UI Automation (or the saved file for VS Code), contains the marker.
 - The Backspace removed the extra character.
 - bob's window contains exactly `bob`.
@@ -28,12 +28,12 @@ Separately, a native baseline checks that alice can type into the app when she o
 
 | Application (version) | Focus window class | Keyboard (background user) | Auto | Posted | Coordinated | Notes |
 |---|---|---|---|---|---|---|
-| Win32 EDIT in a x64 WinForms app (test target) | `WindowsForms10.Edit…` | **FullyIndependent** | ✔ | ✔ | ✔ | Also covered by 54 E2E checks. |
+| Win32 EDIT, x64 KeyMate test target | `Edit` | **FullyIndependent** | ✔ | ✔ | ✔ | Also covered by the 64 E2E checks. |
 | Classic Win32 EDIT, **32-bit process** (`KeyMate.TestTarget32.exe`) | `Edit` | **FullyIndependent** | ✔ | ✔ | ✔ | Routed by the 32-bit hook (`KeyMate.Hook32Host.exe`). The probe's "hook loaded = no" is a measurement artefact: a 64-bit process cannot list a 32-bit process's modules. |
 | Windows 11 Notepad 11.2609.11.0 | `RichEditD2DPT` | **FullyIndependent** | ✔ | ✔ | ✔ | Posted WM_CHAR works. |
 | Windows Terminal 1.25.3551.0 (cmd) | `Windows.UI.Input.InputSite.WindowClass` | **FullyIndependent** | ✔ | ✔ | ✔ | Posted keys reach the shell. |
 | File Explorer (search box) | `InputSiteWindowClass` | **FullyIndependent** | ✔ | ✔ | ✘ | Posting works. Forced coordinated mode loses keys; Auto uses posting. |
-| WPF TextBox (.NET 8 test window) | `HwndWrapper[…]` | **CoordinatedSharedControl** | ✔ | ✘ | ✔ | WPF ignores posted WM_CHAR/WM_KEYDOWN. The default `CoordinatedKeyboardClasses` contains `HwndWrapper[*`. |
+| WPF TextBox (test window hosted by Windows PowerShell 5.1) | `HwndWrapper[…]` | **CoordinatedSharedControl** | ✔ | ✘ | ✔ | WPF ignores posted WM_CHAR/WM_KEYDOWN. The default `coordinated_keyboard_classes` contains `HwndWrapper[*`. |
 | Microsoft Edge 159.0.4402.78 (textarea) | `Chrome_WidgetWin_1` | **CoordinatedSharedControl** | ✔ | ✘ | ✔ | Chromium ignores posted keys; it reads keyboard state from the real input queue. |
 | Google Chrome 159.0.8154.113 (textarea) | `Chrome_WidgetWin_1` | **CoordinatedSharedControl** | ✔ | ✘ | ✔ | As Edge. Took fixes to work reliably (see "Fixes driven by this probe"). |
 | VS Code 1.151.1 (Electron) | `Chrome_WidgetWin_1` | **CoordinatedSharedControl** | ✔ | ✘ | ✔ | As Chromium. |
@@ -55,9 +55,9 @@ Word, Excel and PowerPoint were not probed (not installed). Settings, games, ful
 
 ## Per-app overrides
 
-`RouterOptions.KeyboardDeliveryByProcess` (process name without `.exe`) and `KeyboardDeliveryByClass` (focused window class or top-level class) override `Auto` with `Posted`, `Coordinated` or `Native`.
+`RouterOptions::keyboard_delivery_by_process` (process name without `.exe`) and `keyboard_delivery_by_class` (focused window class or top-level class) override `Auto` with `Posted`, `Coordinated` or `Native`.
 
-The default `CoordinatedKeyboardClasses` are:
+The default `coordinated_keyboard_classes` are:
 - `Windows.UI.Core.CoreWindow`
 - `ApplicationFrameWindow`
 - `Microsoft.UI.Content.DesktopChildSiteBridge`

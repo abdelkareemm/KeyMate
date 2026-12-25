@@ -1,6 +1,6 @@
 # Windows architecture and feasibility
 
-The final correction in masterprompt.md governs: Shared Desktop is the default; ownership and cursor workspace restrictions are opt-in. This document describes the architecture **as implemented** in `src/KeyMate.Windows/SharedDesktopRouter.cs`, `src/KeyMate.Windows/RawInputService.cs` and `native/` (it replaces an earlier "observation only" design). Measured results are from `tests/KeyMate.RouterE2E` with virtual test devices (see "Verification"), not from physical multi-device hardware.
+The final correction in masterprompt.md governs: Shared Desktop is the default; ownership and cursor workspace restrictions are opt-in. This document describes the architecture **as implemented** in the Rust crates `crates/keymate-win32` (`src/rawinput.rs`, `src/llmouse.rs`, `src/cursors.rs`, `src/router/`), `crates/keymate-hook` and `crates/keymate-hook32host` (it replaces an earlier "observation only" design). The router API is documented in docs/rust/ROUTER.md. Measured results are from `keymate-e2e` with virtual test devices (see "Verification"), not from physical multi-device hardware.
 
 ## Approaches considered
 
@@ -18,18 +18,18 @@ The final correction in masterprompt.md governs: Shared Desktop is the default; 
 
 ## Implemented architecture
 
-C# .NET 8 (WPF dispatcher threads, P/Invoke) plus a small C hook DLL (`native/keymate_hook.c`, built x64 and x86 by `native/build-native.cmd`) and a 32-bit host process (`native/keymate_hook32host.c` → `KeyMate.Hook32Host.exe`).
+Native Rust (`windows-sys`, std threads, no async runtime). The keyboard hook is a Rust `cdylib` (`crates/keymate-hook` → `KeyMate.Hook64.dll` and `KeyMate.Hook32.dll`, staged by `crates/keymate-hook/stage.ps1`) with a shared data section, plus a 32-bit host process (`crates/keymate-hook32host` → `KeyMate.Hook32Host.exe`).
 
-### Device identity (RawInputService)
+### Device identity (`rawinput.rs`)
 
-RawInputService uses a message-only HWND, RIDEV_INPUTSINK and RIDEV_DEVNOTIFY. Temporary handles map to a SHA-256 identifier of the full Windows interface path; SetupAPI supplies friendly name, manufacturer, hardware ID and enumerator. Two identical products are not merged by model. Paths can change between ports when hardware exposes no serial, and a receiver may combine indistinguishable sources. Zero source handles (documented for Precision Touchpads) are unattributable, never auto-assigned, and their input is left native.
+The Raw Input service (thread "KeyMate Raw Input") uses a message-only HWND, RIDEV_INPUTSINK and RIDEV_DEVNOTIFY. Temporary handles map to a SHA-256 identifier of the full Windows interface path; SetupAPI supplies friendly name, manufacturer, hardware ID and enumerator. Two identical products are not merged by model. Paths can change between ports when hardware exposes no serial, and a receiver may combine indistinguishable sources. Zero source handles (documented for Precision Touchpads) are unattributable, never auto-assigned, and their input is left native.
 
 ### Mouse
 
 - A `WH_MOUSE_LL` hook (own thread "KeyMate Mouse Hook") blocks physical, non-injected, non-touch mouse input. Touch/pen-promoted messages (`dwExtraInfo` 0xFF5157xx) and KeyMate's own injections (`dwExtraInfo` 0x4B4D5445) pass.
-- The blocked input still arrives as `WM_INPUT`; the router applies the Windows pointer ballistics (cached `SPI_GETMOUSESPEED`/enhance-precision, refreshed every ~1.2 s) and the user's sensitivity to that device's owner's logical pointer, clamped to the union of monitor rectangles (nearest monitor edge across gaps; physical pixels, per-monitor DPI independent) or to an opt-in per-user rectangle (`SetUserBounds`). Absolute devices (0..65535, optional virtual-desktop flag) are mapped directly. Unassigned devices drive a shared `"unassigned"` pointer.
-- The single system pointer is multiplexed with marked `SendInput`: the user who moved last holds a hover lease (140 ms) and the real pointer is warped to their position; a button press takes a drag lease until all that user's buttons are up. While one user drags, other users' clicks are posted as `WM_*BUTTON*` to the window under their logical pointer and their wheel is posted as `WM_MOUSEWHEEL` (Win32-verified only). Two users dragging at once: the first drag owns the system pointer; the second user's press/move/release are posted to their window (E2E `simultaneous drags` verifies both selections in two Win32 edits). `PointerOnlyUsers` get a logical pointer without ever injecting.
-- The system cursor is hidden (SPI cursor replacement, crash marker file + `SystemCursors.Restore()`) and per-user cursors are drawn by the App's overlay.
+- The blocked input still arrives as `WM_INPUT`; the router applies the Windows pointer ballistics (cached `SPI_GETMOUSESPEED`/enhance-precision, refreshed every ~1.2 s) and the user's sensitivity to that device's owner's logical pointer, clamped to the union of monitor rectangles (nearest monitor edge across gaps; physical pixels, per-monitor DPI independent) or to an opt-in per-user rectangle (`set_user_bounds`). Absolute devices (0..65535, optional virtual-desktop flag) are mapped directly. Unassigned devices drive a shared `"unassigned"` pointer.
+- The single system pointer is multiplexed with marked `SendInput`: the user who moved last holds a hover lease (140 ms) and the real pointer is warped to their position; a button press takes a drag lease until all that user's buttons are up. While one user drags, other users' clicks are posted as `WM_*BUTTON*` to the window under their logical pointer and their wheel is posted as `WM_MOUSEWHEEL` (Win32-verified only). Two users dragging at once: the first drag owns the system pointer; the second user's press/move/release are posted to their window (E2E `simultaneous drags` verifies both selections in two Win32 edits). `pointer_only_users` get a logical pointer without ever injecting.
+- The system cursor is hidden (SPI cursor replacement, crash marker file + `cursors::restore_system_cursor()` / `restore_if_marker_present()`) and per-user cursors are drawn by the overlay (`crates/keymate-overlay`).
 - Hover-only moves are coalesced when more raw input is already queued (`GetQueueStatus`).
 
 ### Keyboard
@@ -37,27 +37,28 @@ RawInputService uses a message-only HWND, RIDEV_INPUTSINK and RIDEV_DEVNOTIFY. T
 - `KmInstall(routerHwnd, timeoutMs)` installs a global `WH_KEYBOARD` hook from a dedicated thread "KeyMate Keyboard Hook" (x64); `KeyMate.Hook32Host.exe` installs the x86 instance. Each key event in any hooked process calls `SendMessageTimeout(WM_APP+0x4B)` to the router (default 35 ms). Cross-bitness hook calls are marshalled by Windows to the installing thread, so the installer threads never block on the router, and the x86 instance skips its own installer thread.
 - The router drains pending `WM_INPUT`, matches the key by scan code/E0/up to a raw keyboard packet, finds the owning user and answers *pass* or *block*:
   - the user whose keyboard target window is the foreground: **native** (IME, shortcuts, everything work normally);
-  - a background user: blocked and **posted** to their own target (`WM_CHAR` via `ToUnicodeEx` with that user's own modifiers, CapsLock and dead-key state; non-character keys as `WM_KEYDOWN/UP`; posted messages carry lParam bit 25 so the hook passes them), or **coordinated** — their window is briefly made foreground, the key is injected with their modifier state, and the previous foreground is restored 60 ms after the last key — for Ctrl/Alt shortcuts, Shift+navigation and app classes that ignore posted keys (`CoordinatedKeyboardClasses`, per-process/per-class overrides);
+  - a background user: blocked and **posted** to their own target (`WM_CHAR` via `ToUnicodeEx` with that user's own modifiers, CapsLock and dead-key state; non-character keys as `WM_KEYDOWN/UP`; posted messages carry lParam bit 25 so the hook passes them), or **coordinated** — their window is briefly made foreground, the key is injected with their modifier state, and the previous foreground is restored 60 ms after the last key — for Ctrl/Alt shortcuts, Shift+navigation and app classes that ignore posted keys (`coordinated_keyboard_classes`, per-process/per-class overrides). The foreground switch runs on its own short-lived thread so the hook's query never waits on it;
   - Windows/system/locking keys stay native.
 - Keys the router itself injects are recognised by the router (not via `GetMessageExtraInfo`, which inside a `WH_KEYBOARD` hook was observed to report the previous message's extra info).
-- If the foreground user's key was queued by Windows to another user's temporarily-foreground window, the router redirects it to the right window (`RouterStats.KeysRedirected`).
+- If the foreground user's key was queued by Windows to another user's temporarily-foreground window, the router redirects it to the right window (`keys_redirected` counter).
 - Modifier isolation: when another user holds a modifier, the foreground user's characters are posted with their own modifier state.
-- `ReleaseUser` releases a user's held keys (posted key-ups plus injected key-ups for keys Windows still reports down) and buttons; `Stop()` releases everything and restores the cursor.
+- `release_user` releases a user's held keys (posted key-ups plus injected key-ups for keys Windows still reports down) and buttons; `stop_routing()` / `stop()` (and dropping the router) release everything and restores the cursor.
 
 ### Failing open
 
-- Keyboard: if the router does not answer within the timeout the hook lets the key through (E2E stall check: keys delivered during a 1.5 s router stall). Missing/invalid hook DLL (`DllNotFound`, `EntryPointNotFound`, `BadImageFormat`) → keyboard stays native, `FailedOpen` raised. Hook32Host is restarted by the watchdog up to 5 times.
+- Keyboard: if the router does not answer within the timeout the hook lets the key through (E2E stall check: keys delivered during a 1.5 s router stall). A missing or invalid hook DLL (`LoadLibraryW`/`GetProcAddress` failure) → keyboard stays native and the fail-open reason is reported. `KeyMate.Hook32Host.exe` is restarted by the watchdog, and the 64-bit hook is reinstalled after a restart.
 - Mouse: a 300 ms watchdog fails open (unhooks) when blocked mouse input stops producing raw input, and reinstalls the hook if Windows silently removed it (LowLevelHooksTimeout).
 - Processes where Windows does not load hook DLLs (immersive UWP like Calculator, elevated windows when KeyMate is not elevated, protected processes) receive every keyboard's keys natively while they are foreground.
 
-### Performance (artifacts/router-perf.json, this machine, Debug build)
+### Performance (`keymate-e2e --perf`, release build, this machine)
 
-- Keyboard decision: avg 64 µs, p99 450 µs; hook round trip avg 148 µs, max 8.7 ms (timeout 35 ms).
-- Mouse at 1000 Hz per user: per-event processing avg 621 / 398 / 288 µs (1/2/4 users; most of it is the `SendInput` warp of the hover holder), p99 ≤ 1.9 ms; router thread CPU 25–29 % of one core. Pointer-only users: 6 µs/event. Windows coalesces injected raw input; the router processes every packet it receives.
+- Keyboard decision: avg 23.4 µs, p99 146 µs; hook round trip avg 153 µs, max 1.1 ms (timeout 35 ms).
+- Mouse at 1000 Hz per user: per-event processing avg 4.7 / 3.0 / 2.8 µs (1/2/4 users); system-pointer warps run on a dedicated thread ("keymate-cursor-mover"). Router CPU after 1 ms mouse coalescing: 2 users 4.0–5.6 %, 4 users 5.5–7.2 % of one core.
+- Full tables, including the comparison with the legacy C# build, are in docs/rust/PERFORMANCE.md.
 
 ## Verification
 
-`tests/KeyMate.RouterE2E` (54 checks), `--perf`, `--compat` and `--stallprobe` drive the real desktop with *virtual test devices*: injected input with `dwExtraInfo = 0x4B4D00nn` is treated as physical device `virtual-nn` when `RouterOptions.VirtualTestDevices` is set. Everything after the device-identity step (hooks, ballistics, routing, posting, coordination, fail-open) is the production path. Real-application results are in docs/compatibility.md.
+`keymate-e2e` (functional checks, including the router-stall fail-open check), `--perf`, `--compat` and `--stress` drive the real desktop with *virtual test devices*: injected input with `dwExtraInfo = 0x4B4D00nn` is treated as physical device `virtual-nn` when `RouterOptions::virtual_test_devices` is set. Everything after the device-identity step (hooks, ballistics, routing, posting, coordination, fail-open) is the production path. Real-application results are in docs/compatibility.md.
 
 ## Official references consulted
 
