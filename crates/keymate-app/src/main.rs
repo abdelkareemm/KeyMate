@@ -11,6 +11,7 @@ mod icon;
 mod logic;
 mod pages;
 mod platform;
+mod power;
 mod sdk;
 mod selftest;
 mod theme;
@@ -62,6 +63,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     Ok(a)
 }
 
+/// Smallest window size (logical points) the pages are laid out for.
+const MIN_SIZE: [f32; 2] = [900.0, 560.0];
+
 fn main() {
     let started = std::time::Instant::now();
     let args = match parse_args(std::env::args().skip(1)) {
@@ -89,11 +93,27 @@ fn main() {
         let _ = std::fs::write(config::data_dir().join("last-crash.txt"), info.to_string());
     }));
     let icon = egui_icon();
+    let mut size = [1280.0, 860.0];
+    let mut min = MIN_SIZE;
+    if args.capture.is_some() {
+        // Visual QA: KEYMATE_CAPTURE_SIZE=WxH captures at another window size (down to MIN_SIZE).
+        if let Some((w, h)) = std::env::var("KEYMATE_CAPTURE_SIZE")
+            .ok()
+            .and_then(|v| {
+                v.split_once('x')
+                    .map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>()))
+            })
+            .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
+        {
+            size = [w.max(MIN_SIZE[0]), h.max(MIN_SIZE[1])];
+            min = size;
+        }
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(platform::WINDOW_TITLE)
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([980.0, 640.0])
+            .with_inner_size(size)
+            .with_min_inner_size(min)
             .with_icon(icon),
         renderer: eframe::Renderer::Glow,
         multisampling: 0,

@@ -220,13 +220,18 @@ impl App {
         let people = self.config.profiles.len().min(MAX_PEOPLE);
         let (n, total) = progress(step, people);
         let mut open = true;
+        modal_backdrop(ctx, "keymate-setup-backdrop");
         egui::Window::new(RichText::new("Set up KeyMate").size(17.0).strong())
             .id(egui::Id::new("keymate-setup"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .fixed_size(egui::vec2(560.0, 0.0))
+            .order(egui::Order::Foreground)
+            .min_width(560.0_f32.min(ctx.content_rect().width() - 48.0))
+            .max_width(560.0_f32.min(ctx.content_rect().width() - 48.0))
+            .max_height(ctx.content_rect().height() - 48.0)
+            .vscroll(true)
             .frame(
                 egui::Frame::window(&ctx.style())
                     .fill(p.surface)
@@ -578,6 +583,21 @@ impl App {
             self.set_status("Setup finished.", Tone::Success);
         }
     }
+}
+
+/// Dims the page behind a modal dialog and swallows its clicks, drags and scrolls, so nothing
+/// behind the dialog can be used while it is open.
+pub(crate) fn modal_backdrop(ctx: &egui::Context, id: &str) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let _ = ui.allocate_rect(screen, egui::Sense::click_and_drag());
+            ui.painter()
+                .rect_filled(screen, 0.0, egui::Color32::from_black_alpha(120));
+        });
 }
 
 #[cfg(test)]

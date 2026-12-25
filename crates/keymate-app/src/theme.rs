@@ -555,7 +555,7 @@ pub fn check_line(ui: &mut Ui, p: &Palette, ok: bool, text: &str) {
                 p.warning
             }),
         );
-        ui.label(RichText::new(text).color(p.muted).size(13.5));
+        ui.add(egui::Label::new(RichText::new(text).color(p.muted).size(13.5)).wrap());
     });
 }
 
@@ -589,18 +589,27 @@ pub fn combo<T: PartialEq + Copy>(
         .find(|(v, _)| v == current)
         .map(|(_, l)| l.clone())
         .unwrap_or_default();
-    egui::ComboBox::from_id_salt(id)
-        .width(width)
-        .height(360.0)
-        .selected_text(label)
-        .show_ui(ui, |ui| {
-            for (v, l) in options {
-                if ui.selectable_label(v == current, l).clicked() && v != current {
-                    *current = *v;
-                    changed = true;
-                }
-            }
-        });
+    // Cap the box at `width` so a long selection (a long name) is elided instead of widening the row.
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        Vec2::new(width + ui.spacing().icon_width + 16.0, h),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            egui::ComboBox::from_id_salt(id)
+                .width(width)
+                .height(360.0)
+                .truncate()
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for (v, l) in options {
+                        if ui.selectable_label(v == current, l).clicked() && v != current {
+                            *current = *v;
+                            changed = true;
+                        }
+                    }
+                });
+        },
+    );
     changed
 }
 

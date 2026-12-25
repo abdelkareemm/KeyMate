@@ -115,9 +115,10 @@ fn pointer_preview(ui: &mut egui::Ui, p: &Palette, key: &str, profile: &UserProf
             &profile.display_name
         };
         let font = egui::FontId::new(11.0, egui::FontFamily::Name(theme::SEMIBOLD.into()));
-        let galley = ui
-            .painter()
-            .layout_no_wrap(name.clone(), font, Color32::WHITE);
+        // Long names are elided so the label stays inside the preview box.
+        let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), font, Color32::WHITE);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 22.0);
+        let galley = ui.painter().layout_job(job);
         let pill = egui::Rect::from_min_size(
             egui::pos2(
                 rect.center().x - galley.size().x / 2.0 - 7.0,
@@ -316,7 +317,7 @@ impl App {
                 ui.horizontal(|ui| {
                     initials_badge(ui, user_color(prof), &prof.initials, 30.0);
                     ui.add_space(4.0);
-                    ui.label(theme::semibold(&prof.name, 15.0).color(p.text));
+                    // Status pill first (right-aligned); the name gets what is left and is elided.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let tone = match state {
                             logic::PersonState::ActingNow => p.accent,
@@ -327,6 +328,14 @@ impl App {
                             _ => p.muted,
                         };
                         theme::pill(ui, &p, state.label(), tone);
+                        ui.add_space(6.0);
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(theme::semibold(&prof.name, 15.0).color(p.text))
+                                    .truncate(),
+                            )
+                            .on_hover_text(&prof.name);
+                        });
                     });
                 });
                 ui.add_space(8.0);
@@ -515,9 +524,7 @@ impl App {
 
     pub(crate) fn page_users(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Everyone at this PC gets a colour, a name label and their own pointer. Changes apply immediately, even while sharing.").color(p.muted));
-        });
+        ui.label(RichText::new("Everyone at this PC gets a colour, a name label and their own pointer. Changes apply immediately, even while sharing.").color(p.muted));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if theme::button(
@@ -618,30 +625,33 @@ impl App {
                                 .collect();
                             theme::combo(ui, ("palette", &prof.id), 150.0, &mut pal, &opts);
                             ui.add_space(6.0);
-                            for c in logic::PALETTES[pal]
-                                .1
-                                .iter()
-                                .chain(
-                                    [
-                                        "#2563EB", "#DC2626", "#059669", "#D97706", "#DB2777",
-                                        "#4B5563",
-                                    ]
-                                    .iter(),
-                                )
-                                .take(12)
-                            {
-                                if theme::color_swatch(
-                                    ui,
-                                    &p,
-                                    theme::color_from_hex(c),
-                                    edit.color.eq_ignore_ascii_case(c),
-                                    c,
-                                )
-                                .clicked()
+                            // Swatches wrap onto a second line in narrow windows.
+                            ui.horizontal_wrapped(|ui| {
+                                for c in logic::PALETTES[pal]
+                                    .1
+                                    .iter()
+                                    .chain(
+                                        [
+                                            "#2563EB", "#DC2626", "#059669", "#D97706", "#DB2777",
+                                            "#4B5563",
+                                        ]
+                                        .iter(),
+                                    )
+                                    .take(12)
                                 {
-                                    edit.color = c.to_string();
+                                    if theme::color_swatch(
+                                        ui,
+                                        &p,
+                                        theme::color_from_hex(c),
+                                        edit.color.eq_ignore_ascii_case(c),
+                                        c,
+                                    )
+                                    .clicked()
+                                    {
+                                        edit.color = c.to_string();
+                                    }
                                 }
-                            }
+                            });
                         });
                         theme::field_row(ui, &p, "", LABEL_W, |ui| {
                             let mut hex = edit.color.clone();
@@ -658,11 +668,14 @@ impl App {
                                 edit.color = hex.to_ascii_uppercase();
                             }
                             let (note, warn) = logic::contrast_note(&edit, &others);
-                            ui.label(RichText::new(note).size(12.0).color(if warn {
-                                p.warning
-                            } else {
-                                p.muted
-                            }));
+                            ui.add(
+                                egui::Label::new(RichText::new(note).size(12.0).color(if warn {
+                                    p.warning
+                                } else {
+                                    p.muted
+                                }))
+                                .wrap(),
+                            );
                         });
                         ui.add_space(4.0);
                         slider(
@@ -808,7 +821,7 @@ impl App {
         let identifying = self.host.identifying();
         theme::card(ui, &p, |ui| {
             theme::card_title(ui, &p, "Identify by using it", Some("Press any key or click with the device you want to assign. Nothing you type is kept."));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(theme::muted(&p, "Person"));
                 let cur = self.identify_user.clone();
                 if let Some(Some(id)) = self.person_combo(ui, "identify-user", &cur, false, 180.0) {
@@ -1659,18 +1672,9 @@ impl App {
         }
         ui.add_space(10.0);
         theme::card(ui, &p, |ui| {
-            ui.horizontal(|ui| {
-                for prof in self
-                    .config
-                    .profiles
-                    .iter()
-                    .filter(|x| x.allow_collaboration)
-                {
-                    theme::dot(ui, user_color(prof), 5.0);
-                    ui.label(RichText::new(&prof.name).color(p.text));
-                    ui.add_space(10.0);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.horizontal_top(|ui| {
+                // Clear button on the right; the legend wraps in the space left of it.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     if theme::button(
                         ui,
                         &p,
@@ -1682,6 +1686,27 @@ impl App {
                     {
                         self.collab.clear();
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for prof in self
+                                .config
+                                .profiles
+                                .iter()
+                                .filter(|x| x.allow_collaboration)
+                            {
+                                theme::dot(ui, user_color(prof), 5.0);
+                                ui.scope(|ui| {
+                                    ui.set_max_width(220.0);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&prof.name).color(p.text))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(&prof.name);
+                                });
+                                ui.add_space(10.0);
+                            }
+                        });
+                    });
                 });
             });
             ui.add_space(8.0);

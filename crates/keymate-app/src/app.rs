@@ -277,6 +277,12 @@ impl App {
             })
             .ok()
         };
+        let mut power_problem = None;
+        if opts.capture.is_none() {
+            let ctx = cc.egui_ctx.clone();
+            power_problem =
+                crate::power::start(start.host.clone(), move || ctx.request_repaint()).err();
+        }
         let heartbeat_path = data_dir().join(format!("heartbeat-{}.txt", std::process::id()));
         let watchdog = if opts.capture.is_some() {
             Err("Not started while capturing.".to_string())
@@ -292,6 +298,7 @@ impl App {
             platform::spawn_watchdog(&heartbeat_path)
         };
         let mut problems = start.problems;
+        problems.extend(power_problem);
         if platform::restore_cursor_if_marker() {
             problems.push("The Windows pointer was restored after an unexpected exit.".into());
         }
@@ -377,6 +384,18 @@ impl App {
         app.sync_host();
         if !app.config.setup_verified && app.capture.is_none() && !app.safe {
             app.open_setup();
+        }
+        if app.capture.is_some() {
+            // Visual QA (docs/TESTING.md): emulate display scaling and capture the setup dialog.
+            if let Some(z) = std::env::var("KEYMATE_CAPTURE_ZOOM")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+            {
+                cc.egui_ctx.set_zoom_factor(z.clamp(0.5, 3.0));
+            }
+            if std::env::var_os("KEYMATE_CAPTURE_SETUP").is_some() {
+                app.open_setup();
+            }
         }
         app
     }
@@ -933,6 +952,11 @@ impl App {
                     }
                     ui.add_space(2.0);
                 }
+                // The reminder card only shows when it fits below the navigation (short windows,
+                // high display scaling); the shortcut itself always works.
+                if ui.available_height() < 96.0 {
+                    return;
+                }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     egui::Frame::new()
                         .fill(p.surface_alt)
@@ -1216,6 +1240,7 @@ impl eframe::App for App {
             ));
         }
         self.setup_window(ctx);
+        self.power_events(ctx);
         self.run_capture(ctx);
     }
 

@@ -2,6 +2,7 @@
 //!
 //! Modes:  (default) [--json report.json]   functional E2E (54 checks)
 //!         --perf perf.json [--baseline b]   latency / CPU (keyboard decide, hook round trip, mouse 1/2/4 users @1000 Hz)
+//!         --stress stress.json [--minutes N] stress + soak (§28)
 //!         --compat compat.json              real-application compatibility probe
 //!         target <title> <x> <y>            internal: test target window (EDIT control)
 //!
@@ -11,6 +12,7 @@ mod compat;
 mod functional;
 mod inp;
 mod perf;
+mod stress;
 mod target;
 mod uia;
 
@@ -241,6 +243,11 @@ fn main() {
     };
     let code = if args.iter().any(|a| a == "--perf") {
         perf::run(arg("--perf"), arg("--baseline"))
+    } else if args.iter().any(|a| a == "--stress") {
+        let minutes = arg("--minutes")
+            .and_then(|m| m.parse().ok())
+            .unwrap_or(30.0);
+        stress::run(arg("--stress"), minutes)
     } else if args.iter().any(|a| a == "--compat") {
         compat::run(arg("--compat"))
     } else {
