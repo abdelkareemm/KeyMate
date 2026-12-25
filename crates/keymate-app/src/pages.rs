@@ -1663,6 +1663,9 @@ impl App {
     pub(crate) fn page_collaboration(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
         let sharing = self.host.sharing();
+        crate::seats::section(ui, &p, sharing);
+        crate::remote::section(ui, &p, sharing);
+        ui.add_space(16.0);
         ui.label(RichText::new("A shared note where every person types with their own keyboard at the same time, each with their own caret. It lives only in memory and is never saved.").color(p.muted));
         ui.add_space(10.0);
         if sharing {

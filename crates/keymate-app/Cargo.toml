@@ -23,13 +23,14 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphic
 
 keymate-win32 = { path = "../keymate-win32", optional = true }
 keymate-ipc = { path = "../keymate-ipc", optional = true }
+keymate-remote = { path = "../keymate-remote", optional = true }
 
 [features]
 default = ["router", "sdk"]
 # Route input through ROUTER's keymate-win32 (RawInputService + SharedDesktopRouter).
 router = ["dep:keymate-win32"]
 # Host the KeyMate SDK server (CORE's keymate-ipc) for KeyMate-aware apps; off until enabled in Settings.
-sdk = ["dep:keymate-ipc"]
+sdk = ["dep:keymate-ipc", "dep:keymate-remote"]
 
 [build-dependencies]
 embed-resource = "3"

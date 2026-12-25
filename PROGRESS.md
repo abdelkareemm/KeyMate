@@ -137,6 +137,30 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
   same-window multi-caret only in KeyMate-aware apps (SDK) and the Collaboration surface — Windows controls have one
   caret (documented).
 
+## Remote participants (extension beyond the specification)
+- [x] crates/keymate-remote: SPAKE2 6-digit pairing, HKDF + ChaCha20-Poly1305, GDI capture → JPEG, one-use
+  invites (10 min, 5 wrong codes revoke), LAN-only filter, approval, permission levels, kick, stop-all
+  (commits f24ecf2, fa154cb). `cargo test -p keymate-remote`: 17 unit + 4 loopback pass (6 runs in a row).
+- [x] KeyMate.Remote.exe viewer (eframe), shipped in portable zip + MSI with Start-menu shortcut; docs/REMOTE.md.
+- [~] App glue crates/keymate-app/src/remote.rs (Collaboration "Remote people" card, approval window, "Remote: name"
+  badge, stop on Ctrl+Alt+F11 / stop sharing / exit; seat via keymate-ipc SeatClient) written, clippy clean, not
+  committed until the seat API (SEATS) is committed. Viewer↔demo host verified on loopback; not yet tested
+  between two physical PCs.
+
+## AI agent seats (owner-requested extension; docs/AGENTS-SEATS.md)
+- [x] Seat API in keymate-ipc (crates/keymate-ipc/src/seat*.rs): per-session pipe ACL'd to the current user,
+  register (agent/remote) with approval, move/button/click/wheel/key/type/list windows/screenshot/claim/status.
+- [x] Seats are virtual devices `seat-<n>` (extra-info marker 0x4B53_00nn) routed by the same router paths as
+  physical devices (LL hook blocks them, raw input attributes them, hover/drag leases, posted/coordinated keys).
+- [x] Safety: off by default; Approve/Deny per new name (remember optional); Pause agents (tray + Collaboration);
+  Ctrl+Alt+F11 pauses seats; yield to people (500 ms, same window); 120 actions/s rate limit; action log without
+  typed text; seat removed when its connection drops; refused while sharing is off.
+- [x] KeyMate.Mcp.exe (crates/keymate-mcp): stdio MCP server (screenshot, move, click, drag, scroll, type_text, key,
+  list_windows, claim_window, status) — `claude mcp add keymate -- <path>\KeyMate.Mcp.exe`; shipped in zip + MSI.
+- [x] Tests: keymate-ipc seat unit + real-pipe round trip, keymate-mcp protocol tests, live
+  `KeyMate.exe --selftest-seats` (artifacts/seat-selftest.json).
+- [ ] Not yet tried with a real Claude Code / Codex session against the installed build.
+
 ## Open items
 - Hardware verification on the target MacBook (Boot Camp keyboard + trackpad) and with external USB devices.
 - Per-person touchpad gesture separation is not possible from user mode with the inbox driver.

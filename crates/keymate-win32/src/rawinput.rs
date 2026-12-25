@@ -151,6 +151,7 @@ pub(crate) struct ServiceCore {
     handleless: Arc<str>,
     handleless_listed: bool,
     virtual_ids: Vec<Option<Arc<str>>>,
+    seat_ids: Vec<Option<Arc<str>>>,
     empty: Arc<str>,
     last_refresh_ms: u64,
     last_publish_ms: u64,
@@ -415,6 +416,7 @@ fn thread_main(
             handleless: Arc::from(UNATTRIBUTED_POINTER_ID),
             handleless_listed: false,
             virtual_ids: vec![None; 256],
+            seat_ids: vec![None; 256],
             empty: Arc::from(""),
             last_refresh_ms: 0,
             last_publish_ms: 0,
@@ -789,6 +791,12 @@ impl ServiceCore {
         }
     }
 
+    fn seat_id(&mut self, n: u8) -> Arc<str> {
+        let slot = &mut self.seat_ids[n as usize];
+        slot.get_or_insert_with(|| Arc::from(crate::seat_device_id(n)))
+            .clone()
+    }
+
     fn virtual_id(&mut self, n: u8) -> Arc<str> {
         let slot = &mut self.virtual_ids[n as usize];
         slot.get_or_insert_with(|| Arc::from(format!("virtual-{n}")))
@@ -836,6 +844,16 @@ impl ServiceCore {
                 let e = extra as usize;
                 if e == ROUTER_MARKER {
                     return None;
+                }
+                if let Some(n) = crate::seat_number(e) {
+                    return Some(RawPacket {
+                        device_id: self.seat_id(n),
+                        kind: DeviceKind::Mouse,
+                        payload,
+                        tick_ms: tick,
+                        virtual_device: None,
+                        qpc: now_qpc,
+                    });
                 }
                 if let Some(n) = crate::virtual_device_number(e) {
                     return Some(RawPacket {
@@ -899,6 +917,16 @@ impl ServiceCore {
                 let e = k.ExtraInformation as usize;
                 if e == ROUTER_MARKER {
                     return None;
+                }
+                if let Some(n) = crate::seat_number(e) {
+                    return Some(RawPacket {
+                        device_id: self.seat_id(n),
+                        kind: DeviceKind::Keyboard,
+                        payload,
+                        tick_ms: tick,
+                        virtual_device: None,
+                        qpc: now_qpc,
+                    });
                 }
                 if let Some(n) = crate::virtual_device_number(e) {
                     return Some(RawPacket {

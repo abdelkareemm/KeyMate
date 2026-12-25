@@ -823,6 +823,32 @@ impl Router {
         Shared::inc(&self.shared.c.keys_posted);
     }
 
+    /// Posts text as WM_CHAR to a user's keyboard target (seat text the layout cannot type).
+    pub(super) fn post_text(
+        &mut self,
+        core: &mut ServiceCore,
+        user: &Arc<str>,
+        text: &str,
+    ) -> bool {
+        let u = self.user(user);
+        let target = self.users[u].key_target;
+        if target == 0 {
+            return false;
+        }
+        let lp = key_lparam(0, false, false, false);
+        let mut ok = true;
+        for c in text.encode_utf16() {
+            let c = if c == u16::from(b'\n') {
+                u16::from(b'\r')
+            } else {
+                c
+            };
+            ok &= self.post_checked(core, target, WM_CHAR, c as usize, lp);
+        }
+        Shared::inc(&self.shared.c.keys_posted);
+        ok
+    }
+
     // ------------------------------------------------------------------ ordered delivery
 
     fn enqueue(&mut self, a: KeyAction) {

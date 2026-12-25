@@ -1,0 +1,1506 @@
+//! External seats: AI agents (through `KeyMate.Mcp.exe` or any seat client) and remote participants.
+//!
+//! Off by default (Collaboration → "Allow AI agents and remote seats"). Each connection asks the person at the PC
+//! to approve it. An approved seat gets its own person (colour, labelled pointer, keyboard target) and its input is
+//! injected as device `seat-<n>`, so the router handles it exactly like a physical mouse and keyboard: hover and
+//! drag leases, background clicks, posted keys. Seats only act while sharing runs, are rate limited, yield to people
+//! who are using the same window, stop with "Pause agents" (tray, Collaboration page) and Ctrl+Alt+F11, and disappear
+//! when their connection ends. A local action log records what seats did, never what they typed.
+
+use crate::host::PointerLook;
+
+#[cfg(all(feature = "router", feature = "sdk"))]
+mod imp {
+    use super::PointerLook;
+    use crate::host::Host;
+    use crate::theme::{self, Kind, Palette};
+    use eframe::egui::{self, RichText};
+    use keymate_ipc::seat::{
+        RateLimiter, SeatButton, SeatInfo, SeatKind, SeatRect, SeatReply, SeatRequest, SeatStatus,
+        SeatWindow,
+    };
+    use keymate_ipc::{SeatHandler, SeatPeer, SeatServer};
+    use keymate_overlay::{CursorStyle, Rgba};
+    use keymate_win32::router::seat as inj;
+    use keymate_win32::util;
+    use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+    use std::io::Write as _;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+    use std::time::{Duration, Instant};
+
+    /// Seat colours (purple, orange, pink, cyan, amber, slate) — distinct from the default people colours.
+    const COLORS: [&str; 6] = [
+        "#8B5CF6", "#F97316", "#EC4899", "#06B6D4", "#EAB308", "#64748B",
+    ];
+    /// Most seats at once.
+    pub const MAX_SEATS: usize = 6;
+    /// A person's pointer active this recently in the same window makes seat clicks wait.
+    pub const YIELD_MS: u64 = 500;
+    /// Longest a seat click waits for people before it is refused.
+    const YIELD_WAIT: Duration = Duration::from_secs(2);
+    /// Approval prompts expire after this.
+    const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+    const LOG_LINES: usize = 300;
+
+    struct Seat {
+        info: SeatInfo,
+        peer: SeatPeer,
+        limiter: RateLimiter,
+        x: i32,
+        y: i32,
+        held_keys: HashSet<u16>,
+        held_buttons: HashSet<&'static str>,
+        actions: u64,
+        since: Instant,
+    }
+
+    pub struct Pending {
+        pub id: u64,
+        pub name: String,
+        pub kind: SeatKind,
+        pub process: String,
+        pub remember: bool,
+        tx: Sender<bool>,
+    }
+
+    #[derive(Default)]
+    struct State {
+        host: Option<Host>,
+        server: Option<Arc<SeatServer>>,
+        allow: bool,
+        remembered: Vec<String>,
+        seats: BTreeMap<u8, Seat>,
+        pending: Vec<Pending>,
+        log: VecDeque<String>,
+        status: String,
+        wake: Option<Arc<dyn Fn() + Send + Sync>>,
+        settings_path: Option<PathBuf>,
+    }
+
+    static STATE: Mutex<Option<State>> = Mutex::new(None);
+    static PAUSED: AtomicBool = AtomicBool::new(false);
+    static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
+    /// Private pipe name for `--selftest-seats`, so the test never collides with a running KeyMate.
+    static PIPE_OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
+    /// Seat device id (lower case) → user id, read by the router's owner lookup on the input thread.
+    static OWNERS: RwLock<Option<HashMap<String, Arc<str>>>> = RwLock::new(None);
+    static LOOKS: RwLock<Option<HashMap<String, PointerLook>>> = RwLock::new(None);
+
+    fn state() -> MutexGuard<'static, Option<State>> {
+        STATE.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+        let mut g = state();
+        f(g.get_or_insert_with(State::default))
+    }
+
+    fn wake() {
+        TRAY_DIRTY.store(true, Ordering::SeqCst);
+        let w = with(|s| s.wake.clone());
+        if let Some(w) = w {
+            w();
+        }
+    }
+
+    pub fn user_id(seat: u8) -> String {
+        format!("seat-{seat}")
+    }
+
+    pub fn is_seat_user(id: &str) -> bool {
+        id.strip_prefix("seat-")
+            .is_some_and(|n| n.parse::<u8>().is_ok())
+    }
+
+    pub fn owner_of(device: &str) -> Option<Arc<str>> {
+        let g = OWNERS.read().unwrap_or_else(|p| p.into_inner());
+        g.as_ref()?.get(&device.to_ascii_lowercase()).cloned()
+    }
+
+    pub fn look_for(user: &str) -> Option<PointerLook> {
+        if !is_seat_user(user) {
+            return None;
+        }
+        let g = LOOKS.read().unwrap_or_else(|p| p.into_inner());
+        g.as_ref()?.get(user).cloned()
+    }
+
+    fn publish_maps(s: &State) {
+        let mut owners = HashMap::new();
+        let mut looks = HashMap::new();
+        for (n, seat) in &s.seats {
+            let uid = user_id(*n);
+            owners.insert(
+                keymate_win32::seat_device_id(*n),
+                Arc::<str>::from(uid.as_str()),
+            );
+            let label = match seat.info.kind {
+                SeatKind::Agent => format!("{} (AI)", seat.info.name),
+                SeatKind::Remote => format!("{} (remote)", seat.info.name),
+            };
+            looks.insert(
+                uid,
+                PointerLook {
+                    style: Arc::new(CursorStyle {
+                        color: Rgba::parse_hex(&seat.info.color)
+                            .unwrap_or(Rgba::rgb(0x8B, 0x5C, 0xF6)),
+                        label,
+                        ..CursorStyle::default()
+                    }),
+                    visible: true,
+                },
+            );
+        }
+        *OWNERS.write().unwrap_or_else(|p| p.into_inner()) = Some(owners);
+        *LOOKS.write().unwrap_or_else(|p| p.into_inner()) = Some(looks);
+    }
+
+    fn timestamp() -> String {
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SAFETY: GetLocalTime fills the out structure.
+        let t = unsafe {
+            let mut t = std::mem::zeroed();
+            GetLocalTime(&mut t);
+            t
+        };
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        )
+    }
+
+    fn log_dir() -> PathBuf {
+        keymate_core::config::data_dir().join("logs")
+    }
+
+    /// Adds an action-log line (never typed text; see `SeatRequest::log_line`).
+    fn log(s: &mut State, who: &str, what: &str) {
+        let line = format!("{} {who}: {what}", timestamp());
+        if s.log.len() >= LOG_LINES {
+            s.log.pop_front();
+        }
+        s.log.push_back(line.clone());
+        let dir = log_dir();
+        let path = dir.join("seat-actions.log");
+        let _ = std::fs::create_dir_all(&dir);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024) {
+            let _ = std::fs::rename(&path, dir.join("seat-actions.1.log"));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    fn default_settings_path() -> PathBuf {
+        keymate_core::config::data_dir().join("seats.json")
+    }
+
+    fn load_settings(path: &PathBuf) -> (bool, Vec<String>) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return (false, Vec::new());
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return (false, Vec::new());
+        };
+        let allow = v.get("allow").and_then(|a| a.as_bool()).unwrap_or(false);
+        let remembered = v
+            .get("remembered")
+            .and_then(|r| r.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .take(32)
+                    .collect()
+            })
+            .unwrap_or_default();
+        (allow, remembered)
+    }
+
+    fn save_settings(s: &State) {
+        let path = s
+            .settings_path
+            .clone()
+            .unwrap_or_else(default_settings_path);
+        let v = serde_json::json!({"allow": s.allow, "remembered": s.remembered});
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    fn remember_key(kind: SeatKind, name: &str) -> String {
+        format!("{}:{}", kind.as_str(), name.to_lowercase())
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    /// Called once by the app. `start` = whether a saved "allow" may start the server now (not in safe mode or
+    /// screenshot capture).
+    pub fn init(host: Host, wake_ui: Arc<dyn Fn() + Send + Sync>, start: bool) {
+        let path = default_settings_path();
+        let (allow, remembered) = load_settings(&path);
+        with(|s| {
+            s.host = Some(host);
+            s.wake = Some(wake_ui);
+            s.remembered = remembered;
+            s.settings_path = Some(path);
+        });
+        if allow && start {
+            set_allowed(true);
+        }
+    }
+
+    /// `--selftest-seats`: private settings file and pipe, the given names pre-approved, server started.
+    pub fn init_selftest(
+        host: Host,
+        settings: PathBuf,
+        pipe: String,
+        remembered: &[(SeatKind, &str)],
+    ) {
+        *PIPE_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner()) = Some(pipe);
+        PAUSED.store(false, Ordering::SeqCst);
+        with(|s| {
+            s.host = Some(host);
+            s.wake = None;
+            s.remembered = remembered
+                .iter()
+                .map(|(k, n)| remember_key(*k, n))
+                .collect();
+            s.settings_path = Some(settings);
+        });
+        set_allowed(true);
+    }
+
+    /// Server problem text ("" when fine) and whether the server runs.
+    pub fn server_state() -> (String, bool) {
+        with(|s| (s.status.clone(), s.server.is_some()))
+    }
+
+    /// Seat numbers currently connected and their user ids.
+    pub fn seat_users() -> Vec<(u8, String)> {
+        with(|s| s.seats.keys().map(|n| (*n, user_id(*n))).collect())
+    }
+
+    /// Recent action-log lines (newest last).
+    pub fn recent_log() -> Vec<String> {
+        with(|s| s.log.iter().cloned().collect())
+    }
+
+    /// App glue: remembers the host and how to wake the UI.
+    pub fn init_app(host: &Host, ctx: &egui::Context, start: bool) {
+        let ctx = ctx.clone();
+        init(host.clone(), Arc::new(move || ctx.request_repaint()), start);
+    }
+
+    static TRAY_DIRTY: AtomicBool = AtomicBool::new(false);
+
+    /// What the tray shows: `Some(paused)` while seats are allowed.
+    pub fn tray_state() -> Option<bool> {
+        allowed().then(paused)
+    }
+
+    /// Whether the tray needs republishing (allow/pause changed).
+    pub fn take_tray_dirty() -> bool {
+        TRAY_DIRTY.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn allowed() -> bool {
+        with(|s| s.allow)
+    }
+
+    /// Turns the seat server on or off (saved). Off disconnects every seat.
+    pub fn set_allowed(on: bool) {
+        let old = with(|s| {
+            s.allow = on;
+            save_settings(s);
+            if on {
+                None
+            } else {
+                for p in s.pending.drain(..) {
+                    let _ = p.tx.send(false);
+                }
+                s.server.take()
+            }
+        });
+        if let Some(server) = old {
+            server.stop();
+        }
+        if on && with(|s| s.server.is_none()) {
+            let handler: Arc<dyn SeatHandler> = Arc::new(Handler);
+            let server = match PIPE_OVERRIDE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+            {
+                Some(name) => SeatServer::with_pipe_name(name, handler),
+                None => SeatServer::new(handler),
+            };
+            match server {
+                Ok(server) => match server.start() {
+                    Ok(()) => with(|s| {
+                        s.server = Some(Arc::new(server));
+                        s.status.clear();
+                    }),
+                    Err(e) => with(|s| s.status = format!("Seats could not start: {e}")),
+                },
+                Err(e) => with(|s| s.status = format!("Seats could not start: {e}")),
+            }
+        }
+        wake();
+    }
+
+    pub fn paused() -> bool {
+        PAUSED.load(Ordering::SeqCst)
+    }
+
+    pub fn set_paused(on: bool) {
+        PAUSED.store(on, Ordering::SeqCst);
+        with(|s| {
+            log(
+                s,
+                "KeyMate",
+                if on {
+                    "agents and remote seats paused"
+                } else {
+                    "agents and remote seats resumed"
+                },
+            )
+        });
+        if on {
+            release_all();
+        }
+        wake();
+    }
+
+    /// Ctrl+Alt+F11 / fail-open: seats stop acting until resumed.
+    pub fn on_emergency() {
+        if !PAUSED.swap(true, Ordering::SeqCst) {
+            with(|s| log(s, "KeyMate", "seats paused by emergency restore"));
+            TRAY_DIRTY.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Stops the server (app exit).
+    pub fn shutdown() {
+        let server = with(|s| s.server.take());
+        if let Some(server) = server {
+            server.stop();
+        }
+    }
+
+    /// Releases buttons and keys every seat holds.
+    fn release_all() {
+        let (host, list) = with(|s| {
+            let list: Vec<(u8, Vec<u16>, Vec<&'static str>)> = s
+                .seats
+                .iter_mut()
+                .map(|(n, seat)| {
+                    (
+                        *n,
+                        seat.held_keys.drain().collect(),
+                        seat.held_buttons.drain().collect(),
+                    )
+                })
+                .collect();
+            (s.host.clone(), list)
+        });
+        let sharing = host.as_ref().is_some_and(|h| h.sharing());
+        for (n, keys, buttons) in list {
+            if sharing {
+                for k in keys {
+                    inj::key_event(n, k, true);
+                }
+                for b in buttons {
+                    inj::button(n, button_of(b), false);
+                }
+            }
+            if let Some(h) = &host {
+                h.release_user(&user_id(n));
+            }
+        }
+    }
+
+    fn button_of(b: &str) -> inj::SeatMouseButton {
+        match b {
+            "right" => inj::SeatMouseButton::Right,
+            "middle" => inj::SeatMouseButton::Middle,
+            _ => inj::SeatMouseButton::Left,
+        }
+    }
+
+    fn map_button(b: SeatButton) -> inj::SeatMouseButton {
+        match b {
+            SeatButton::Left => inj::SeatMouseButton::Left,
+            SeatButton::Right => inj::SeatMouseButton::Right,
+            SeatButton::Middle => inj::SeatMouseButton::Middle,
+        }
+    }
+
+    // ---------------------------------------------------------------- the handler
+
+    struct Handler;
+
+    impl SeatHandler for Handler {
+        fn register(
+            &self,
+            peer: &SeatPeer,
+            name: &str,
+            kind: SeatKind,
+        ) -> Result<SeatInfo, String> {
+            let key = remember_key(kind, name);
+            let pid = NEXT_PENDING.fetch_add(1, Ordering::Relaxed);
+            let (rx, remembered) = {
+                let mut g = state();
+                let s = g.get_or_insert_with(State::default);
+                if !s.allow {
+                    return Err("AI agents and remote seats are turned off in KeyMate".into());
+                }
+                if s.seats.len() + s.pending.len() >= MAX_SEATS {
+                    return Err(format!("KeyMate allows at most {MAX_SEATS} seats at once"));
+                }
+                // KeyMate's own remote-participants host already asked the person at the PC.
+                if s.remembered.contains(&key) || peer.pid == std::process::id() {
+                    (None, true)
+                } else {
+                    let (tx, rx) = channel();
+                    s.pending.push(Pending {
+                        id: pid,
+                        name: name.to_string(),
+                        kind,
+                        process: peer.process.clone(),
+                        remember: false,
+                        tx,
+                    });
+                    log(
+                        s,
+                        name,
+                        &format!("asks to join as {} ({})", kind.label(), peer.process),
+                    );
+                    (Some(rx), false)
+                }
+            };
+            wake();
+            if let Some(rx) = rx {
+                let ok = rx.recv_timeout(APPROVAL_TIMEOUT).unwrap_or(false);
+                with(|s| s.pending.retain(|p| p.id != pid));
+                if !ok {
+                    with(|s| log(s, name, "was not approved"));
+                    wake();
+                    return Err("The person at the PC did not approve this seat".into());
+                }
+            }
+            let info = with(|s| -> Result<SeatInfo, String> {
+                if !s.allow {
+                    return Err("AI agents and remote seats are turned off in KeyMate".into());
+                }
+                let n = (1..=250u8)
+                    .find(|n| !s.seats.contains_key(n))
+                    .ok_or("no free seat")?;
+                let used: HashSet<&str> = s.seats.values().map(|x| x.info.color.as_str()).collect();
+                let color = COLORS
+                    .iter()
+                    .find(|c| !used.contains(**c))
+                    .unwrap_or(&COLORS[n as usize % COLORS.len()]);
+                let info = SeatInfo {
+                    seat: n,
+                    user_id: user_id(n),
+                    name: name.to_string(),
+                    kind,
+                    color: (*color).to_string(),
+                };
+                let (x, y) = util_cursor();
+                s.seats.insert(
+                    n,
+                    Seat {
+                        info: info.clone(),
+                        peer: peer.clone(),
+                        limiter: RateLimiter::new(120.0, 240.0),
+                        x,
+                        y,
+                        held_keys: HashSet::new(),
+                        held_buttons: HashSet::new(),
+                        actions: 0,
+                        since: Instant::now(),
+                    },
+                );
+                publish_maps(s);
+                log(
+                    s,
+                    name,
+                    &format!(
+                        "joined as {} (seat {n}{})",
+                        kind.label(),
+                        if remembered { ", remembered" } else { "" }
+                    ),
+                );
+                Ok(info)
+            })?;
+            if let Some(h) = with(|s| s.host.clone()) {
+                h.place_user(&info.user_id, info_x(&info), info_y(&info));
+            }
+            wake();
+            Ok(info)
+        }
+
+        fn request(&self, seat: u8, req: &SeatRequest) -> Result<SeatReply, String> {
+            handle(seat, req)
+        }
+
+        fn unregister(&self, seat: u8) {
+            let (host, gone) = with(|s| {
+                let gone = s.seats.remove(&seat);
+                if let Some(g) = &gone {
+                    log(
+                        s,
+                        &g.info.name,
+                        &format!("left after {} actions", g.actions),
+                    );
+                }
+                publish_maps(s);
+                (s.host.clone(), gone)
+            });
+            if let Some(g) = gone {
+                if host.as_ref().is_some_and(|h| h.sharing()) {
+                    for k in &g.held_keys {
+                        inj::key_event(seat, *k, true);
+                    }
+                    for b in &g.held_buttons {
+                        inj::button(seat, button_of(b), false);
+                    }
+                }
+                if let Some(h) = &host {
+                    h.release_user(&user_id(seat));
+                }
+            }
+            wake();
+        }
+    }
+
+    fn info_x(i: &SeatInfo) -> f64 {
+        with(|s| s.seats.get(&i.seat).map_or(0.0, |x| x.x as f64))
+    }
+    fn info_y(i: &SeatInfo) -> f64 {
+        with(|s| s.seats.get(&i.seat).map_or(0.0, |x| x.y as f64))
+    }
+
+    fn util_cursor() -> (i32, i32) {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut p = POINT { x: 0, y: 0 };
+        // SAFETY: valid out pointer.
+        unsafe { GetCursorPos(&mut p) };
+        // start a little away from the shared pointer so both are visible
+        (p.x + 60, p.y + 60)
+    }
+
+    fn root_at(x: i32, y: i32) -> isize {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+        // SAFETY: plain query.
+        let h = unsafe { WindowFromPoint(POINT { x, y }) } as isize;
+        if h == 0 {
+            0
+        } else {
+            util::root(h)
+        }
+    }
+
+    /// Whether a person (not a seat) used a pointer in the window under (x, y) within [`YIELD_MS`].
+    pub fn human_busy(host: &Host, x: i32, y: i32) -> bool {
+        let now = util::tick_ms();
+        let target = root_at(x, y);
+        if target == 0 {
+            return false;
+        }
+        host.snapshot().iter().any(|p| {
+            !is_seat_user(&p.user_id)
+                && p.last_activity_ms != 0
+                && now.saturating_sub(p.last_activity_ms) < YIELD_MS
+                && root_at(p.x as i32, p.y as i32) == target
+        })
+    }
+
+    fn wait_for_people(host: &Host, x: i32, y: i32) -> Result<(), String> {
+        let start = Instant::now();
+        while human_busy(host, x, y) {
+            if start.elapsed() >= YIELD_WAIT || paused() {
+                return Err(
+                    "deferred: a person is using that window right now; try again in a moment"
+                        .into(),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    fn check(seat: u8, req: &SeatRequest) -> Result<(Host, String, i32, i32), String> {
+        let mut g = state();
+        let s = g.get_or_insert_with(State::default);
+        if !s.allow {
+            return Err("AI agents and remote seats are turned off in KeyMate".into());
+        }
+        let host = s.host.clone().ok_or("KeyMate is starting")?;
+        let st = s.seats.get_mut(&seat).ok_or("seat not registered")?;
+        let name = st.info.name.clone();
+        let (x, y) = (st.x, st.y);
+        if req.is_input() {
+            if PAUSED.load(Ordering::SeqCst) {
+                return Err(
+                    "paused: the person at the PC paused AI agents and remote seats".into(),
+                );
+            }
+            if !host.sharing() {
+                return Err(
+                    "KeyMate is not sharing the desktop; ask the person at the PC to start sharing"
+                        .into(),
+                );
+            }
+            let cost = match req {
+                SeatRequest::Type { text } => 1.0 + text.chars().count() as f64 / 10.0,
+                _ => 1.0,
+            };
+            if !st.limiter.take(util::tick_ms(), cost) {
+                return Err("rate limited: slow down".into());
+            }
+            st.actions += 1;
+        }
+        if !matches!(req, SeatRequest::Move { .. } | SeatRequest::Status) {
+            let line = match req {
+                SeatRequest::Click { .. } | SeatRequest::Button { down: true, .. } => {
+                    format!("{} at ({x}, {y})", req.log_line())
+                }
+                _ => req.log_line(),
+            };
+            log(s, &name, &line);
+        }
+        Ok((host, name, x, y))
+    }
+
+    fn handle(seat: u8, req: &SeatRequest) -> Result<SeatReply, String> {
+        let (host, _name, x, y) = check(seat, req)?;
+        let uid = user_id(seat);
+        let fail = || Err::<SeatReply, String>("Windows refused the input".into());
+        match req {
+            SeatRequest::Move { x, y } => {
+                let (vx, vy, vw, vh) = inj::virtual_screen();
+                let cx = (*x).clamp(vx, vx + vw - 1);
+                let cy = (*y).clamp(vy, vy + vh - 1);
+                with(|s| {
+                    if let Some(st) = s.seats.get_mut(&seat) {
+                        st.x = cx;
+                        st.y = cy;
+                    }
+                });
+                if !inj::move_to(seat, cx, cy) {
+                    return fail();
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Button { button, down } => {
+                if *down {
+                    wait_for_people(&host, x, y)?;
+                }
+                with(|s| {
+                    if let Some(st) = s.seats.get_mut(&seat) {
+                        if *down {
+                            st.held_buttons.insert(button.as_str());
+                        } else {
+                            st.held_buttons.remove(button.as_str());
+                        }
+                    }
+                });
+                if !inj::button(seat, map_button(*button), *down) {
+                    return fail();
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Click { button, count } => {
+                wait_for_people(&host, x, y)?;
+                let b = map_button(*button);
+                for _ in 0..*count {
+                    if !inj::button(seat, b, true) {
+                        return fail();
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                    inj::button(seat, b, false);
+                    std::thread::sleep(Duration::from_millis(35));
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Wheel { delta, horizontal } => {
+                if !inj::wheel(seat, *delta, *horizontal) {
+                    return fail();
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Key { vk, down } => {
+                with(|s| {
+                    if let Some(st) = s.seats.get_mut(&seat) {
+                        if *down {
+                            st.held_keys.insert(*vk);
+                        } else {
+                            st.held_keys.remove(vk);
+                        }
+                    }
+                });
+                if !inj::key_event(seat, *vk, !*down) {
+                    return fail();
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Type { text } => {
+                let target = host
+                    .snapshot()
+                    .into_iter()
+                    .find(|p| p.user_id == uid)
+                    .map_or(0, |p| p.keyboard_target);
+                if target == 0 {
+                    return Err(
+                        "no keyboard target yet: click into a window or claim one first".into(),
+                    );
+                }
+                for c in text.chars() {
+                    if paused() {
+                        return Err("paused while typing".into());
+                    }
+                    if !inj::type_char(seat, c) {
+                        host.post_text(&uid, &c.to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(6));
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::ListWindows => Ok(SeatReply::Windows(list_windows(&host))),
+            SeatRequest::Screenshot { rect, max_width } => {
+                let (png, r, w, h) = super::capture::screenshot(*rect, max_width.unwrap_or(1600))?;
+                Ok(SeatReply::Screenshot {
+                    png,
+                    rect: r,
+                    width: w,
+                    height: h,
+                })
+            }
+            SeatRequest::Claim { hwnd } => {
+                let h = *hwnd as isize;
+                if !is_window(h) {
+                    return Err("no such window".into());
+                }
+                // SAFETY: plain query.
+                let own = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+                if util::window_pid(h) == own {
+                    return Err("KeyMate's own windows cannot be claimed".into());
+                }
+                host.set_keyboard_target(&uid, h);
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Status => {
+                let me = host.snapshot().into_iter().find(|p| p.user_id == uid);
+                let (vx, vy, vw, vh) = inj::virtual_screen();
+                Ok(SeatReply::Status(SeatStatus {
+                    x: me.as_ref().map_or(x, |p| p.x.round() as i32),
+                    y: me.as_ref().map_or(y, |p| p.y.round() as i32),
+                    keyboard_target: me.as_ref().map_or(0, |p| p.keyboard_target as i64),
+                    target_title: me.map(|p| p.target_title).unwrap_or_default(),
+                    sharing: host.sharing(),
+                    paused: paused(),
+                    screen: SeatRect {
+                        x: vx,
+                        y: vy,
+                        width: vw,
+                        height: vh,
+                    },
+                }))
+            }
+            SeatRequest::Register { .. } | SeatRequest::Unregister => {
+                Err("unexpected request".into())
+            }
+        }
+    }
+
+    fn is_window(h: isize) -> bool {
+        // SAFETY: plain query.
+        h != 0
+            && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(util::hwnd(h)) } != 0
+    }
+
+    fn list_windows(host: &Host) -> Vec<SeatWindow> {
+        use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+        use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowRect, IsIconic, IsWindowVisible,
+        };
+        unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> i32 {
+            // SAFETY: lp is the &mut Vec passed to EnumWindows below, alive for the call.
+            let v = unsafe { &mut *(lp as *mut Vec<isize>) };
+            v.push(h as isize);
+            1
+        }
+        let mut all: Vec<isize> = Vec::new();
+        // SAFETY: the callback only pushes into `all`, which outlives the call.
+        unsafe { EnumWindows(Some(cb), &mut all as *mut Vec<isize> as LPARAM) };
+        // SAFETY: plain query.
+        let own = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+        let typing: HashMap<isize, String> = host
+            .snapshot()
+            .into_iter()
+            .filter(|p| p.keyboard_target != 0)
+            .map(|p| (util::root(p.keyboard_target), person_name(&p.user_id)))
+            .collect();
+        let mut out = Vec::new();
+        for h in all {
+            let hw = util::hwnd(h);
+            // SAFETY: plain queries on a window handle (stale handles just fail).
+            let visible = unsafe { IsWindowVisible(hw) != 0 && IsIconic(hw) == 0 };
+            if !visible || util::window_pid(h) == own {
+                continue;
+            }
+            let mut cloaked = 0u32;
+            // SAFETY: valid out pointer of the documented size.
+            unsafe {
+                DwmGetWindowAttribute(
+                    hw,
+                    DWMWA_CLOAKED as u32,
+                    &mut cloaked as *mut u32 as *mut _,
+                    4,
+                )
+            };
+            if cloaked != 0 {
+                continue;
+            }
+            let title = util::window_title(h);
+            if title.trim().is_empty() {
+                continue;
+            }
+            let mut r = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: valid out pointer.
+            unsafe { GetWindowRect(hw, &mut r) };
+            if r.right - r.left < 40 || r.bottom - r.top < 30 {
+                continue;
+            }
+            out.push(SeatWindow {
+                hwnd: h as i64,
+                title,
+                process: util::process_name(util::window_pid(h)),
+                rect: SeatRect {
+                    x: r.left,
+                    y: r.top,
+                    width: r.right - r.left,
+                    height: r.bottom - r.top,
+                },
+                typing: typing.get(&h).cloned(),
+            });
+            if out.len() >= 100 {
+                break;
+            }
+        }
+        out
+    }
+
+    fn person_name(user: &str) -> String {
+        if is_seat_user(user) {
+            if let Some(n) = user
+                .strip_prefix("seat-")
+                .and_then(|n| n.parse::<u8>().ok())
+            {
+                if let Some(name) = with(|s| s.seats.get(&n).map(|x| x.info.name.clone())) {
+                    return name;
+                }
+            }
+        }
+        NAMES
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(user).cloned())
+            .unwrap_or_else(|| user.to_string())
+    }
+
+    static NAMES: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
+
+    /// Display names of configured people (for `list_windows`).
+    pub fn set_people(names: HashMap<String, String>) {
+        *NAMES.write().unwrap_or_else(|p| p.into_inner()) = Some(names);
+    }
+
+    // ---------------------------------------------------------------- UI
+
+    /// Approve / Deny prompts for new seats. Call every frame.
+    pub fn approval_window(ctx: &egui::Context, p: &Palette) {
+        let first = with(|s| {
+            s.pending
+                .first()
+                .map(|x| (x.id, x.name.clone(), x.kind, x.process.clone(), x.remember))
+        });
+        let Some((id, name, kind, process, mut remember)) = first else {
+            return;
+        };
+        let mut decision: Option<bool> = None;
+        egui::Window::new(RichText::new(format!("{} wants to join", kind.label())).size(17.0).strong())
+            .id(egui::Id::new("keymate-seat-approval"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::vec2(460.0, 0.0))
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(p.surface)
+                    .inner_margin(egui::Margin::same(22)),
+            )
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("\"{name}\"")).size(16.0).color(p.text));
+                if !process.is_empty() {
+                    ui.label(theme::muted(p, format!("Connecting from {process}")));
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new(match kind {
+                    SeatKind::Agent => "If you approve, this AI agent gets its own coloured pointer and keyboard on this desktop. It can see the screen, move, click and type in the windows it chooses while sharing runs. People always come first: it waits while someone is using the same window. You can pause or remove it at any time, and Ctrl+Alt+F11 stops it.",
+                    SeatKind::Remote => "If you approve, this person gets their own coloured pointer and keyboard on this desktop and can see the screen. You can pause or remove them at any time, and Ctrl+Alt+F11 stops them.",
+                }).color(p.text));
+                ui.add_space(10.0);
+                theme::switch(ui, p, &mut remember, "Approve this name automatically next time");
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if theme::button(ui, p, Kind::Primary, "Approve", true).clicked() {
+                        decision = Some(true);
+                    }
+                    if theme::button(ui, p, Kind::Secondary, "Deny", true).clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+        with(|s| {
+            if let Some(i) = s.pending.iter().position(|x| x.id == id) {
+                s.pending[i].remember = remember;
+                if let Some(ok) = decision {
+                    let pnd = s.pending.remove(i);
+                    if ok && pnd.remember {
+                        let key = remember_key(pnd.kind, &pnd.name);
+                        if !s.remembered.contains(&key) {
+                            s.remembered.push(key);
+                            save_settings(s);
+                        }
+                    }
+                    let _ = pnd.tx.send(ok);
+                }
+            }
+        });
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// Settings / control section shown on the Collaboration page.
+    pub fn section(ui: &mut egui::Ui, p: &Palette, sharing: bool) {
+        theme::section(
+            ui,
+            p,
+            "AI agents and remote seats",
+            Some("Let an AI agent (for example Claude Code or Codex through KeyMate.Mcp.exe) or a remote participant use this desktop with its own pointer and keyboard."),
+        );
+        let (mut allow, seats, log, status, remembered) = with(|s| {
+            (
+                s.allow,
+                s.seats
+                    .values()
+                    .map(|x| {
+                        (
+                            x.info.seat,
+                            x.info.name.clone(),
+                            x.info.kind,
+                            x.info.color.clone(),
+                            x.peer.process.clone(),
+                            x.actions,
+                            x.since.elapsed().as_secs(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                s.log.iter().rev().take(12).cloned().collect::<Vec<_>>(),
+                s.status.clone(),
+                s.remembered.len(),
+            )
+        });
+        theme::card(ui, p, |ui| {
+            if theme::switch(ui, p, &mut allow, "Allow AI agents and remote seats").changed() {
+                set_allowed(allow);
+            }
+            ui.label(theme::muted(p, "Off by default. Only programs running as you on this PC can connect, and each new connection asks you first."));
+            if !status.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(&status).color(p.danger));
+            }
+            if !allow {
+                return;
+            }
+            ui.add_space(10.0);
+            let paused_now = paused();
+            ui.horizontal(|ui| {
+                let label = if paused_now {
+                    "Resume agents"
+                } else {
+                    "Pause agents"
+                };
+                let kind = if paused_now {
+                    Kind::Primary
+                } else {
+                    Kind::Secondary
+                };
+                if theme::button(ui, p, kind, label, true).clicked() {
+                    set_paused(!paused_now);
+                }
+                if remembered > 0
+                    && theme::button(
+                        ui,
+                        p,
+                        Kind::Link,
+                        &format!("Forget {remembered} approved name(s)"),
+                        true,
+                    )
+                    .clicked()
+                {
+                    with(|s| {
+                        s.remembered.clear();
+                        save_settings(s);
+                    });
+                }
+            });
+            if paused_now {
+                ui.add_space(6.0);
+                theme::banner(
+                    ui,
+                    p,
+                    p.warning,
+                    theme::icon::INFO,
+                    "Paused: seats stay connected but cannot move, click or type.",
+                );
+            } else if !sharing {
+                ui.add_space(6.0);
+                theme::banner(
+                    ui,
+                    p,
+                    p.muted,
+                    theme::icon::INFO,
+                    "Seats can act only while sharing runs.",
+                );
+            }
+            ui.add_space(10.0);
+            if seats.is_empty() {
+                ui.label(theme::muted(p, "No seats connected."));
+            }
+            let mut kick = None;
+            for (n, name, kind, color, process, actions, secs) in &seats {
+                ui.horizontal(|ui| {
+                    let c = Rgba::parse_hex(color).unwrap_or(Rgba::rgb(0x8B, 0x5C, 0xF6));
+                    theme::dot(
+                        ui,
+                        egui::Color32::from_rgb(
+                            (c.r * 255.0) as u8,
+                            (c.g * 255.0) as u8,
+                            (c.b * 255.0) as u8,
+                        ),
+                        5.0,
+                    );
+                    ui.label(RichText::new(name).color(p.text).strong());
+                    ui.label(theme::muted(
+                        p,
+                        format!(
+                            "{} · {} · {actions} actions · {}m",
+                            kind.label(),
+                            process,
+                            secs / 60
+                        ),
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::button(ui, p, Kind::Danger, "Remove", true).clicked() {
+                            kick = Some(*n);
+                        }
+                    });
+                });
+            }
+            if let Some(n) = kick {
+                kick_seat(n);
+            }
+            if !log.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Recent seat actions").color(p.text).strong());
+                ui.label(theme::muted(p, "Actions only; typed text is never recorded. Full log: %LOCALAPPDATA%\\KeyMate\\logs\\seat-actions.log"));
+                for l in &log {
+                    ui.label(RichText::new(l).small().monospace().color(p.muted));
+                }
+            }
+        });
+    }
+
+    /// Removes a seat now: restarts the server, which drops every connection, then lets others reconnect.
+    /// (The pipe layer has no per-connection kick; seats are expected to reconnect and ask again.)
+    pub fn kick_seat(n: u8) {
+        let name = with(|s| s.seats.get(&n).map(|x| x.info.name.clone()));
+        if let Some(name) = name {
+            with(|s| {
+                s.remembered
+                    .retain(|k| !k.ends_with(&format!(":{}", name.to_lowercase())));
+                save_settings(s);
+                log(s, &name, "removed by the person at the PC");
+            });
+        }
+        let server = with(|s| s.server.take());
+        if let Some(server) = server {
+            server.stop();
+        }
+        if allowed() {
+            set_allowed(true);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn test_reset() {
+        *state() = None;
+        PAUSED.store(false, Ordering::SeqCst);
+        *OWNERS.write().unwrap() = None;
+        *LOOKS.write().unwrap() = None;
+    }
+
+    #[cfg(test)]
+    pub fn test_add_seat(n: u8, name: &str) {
+        with(|s| {
+            s.seats.insert(
+                n,
+                Seat {
+                    info: SeatInfo {
+                        seat: n,
+                        user_id: user_id(n),
+                        name: name.into(),
+                        kind: SeatKind::Agent,
+                        color: COLORS[0].into(),
+                    },
+                    peer: SeatPeer {
+                        pid: 1,
+                        process: "test.exe".into(),
+                    },
+                    limiter: RateLimiter::new(1.0, 1.0),
+                    x: 0,
+                    y: 0,
+                    held_keys: HashSet::new(),
+                    held_buttons: HashSet::new(),
+                    actions: 0,
+                    since: Instant::now(),
+                },
+            );
+            publish_maps(s);
+        });
+    }
+
+    #[cfg(test)]
+    pub fn test_log() -> Vec<String> {
+        with(|s| s.log.iter().cloned().collect())
+    }
+
+    #[cfg(test)]
+    pub fn test_log_line(who: &str, req: &SeatRequest) {
+        with(|s| log(s, who, &req.log_line()));
+    }
+}
+
+#[cfg(all(feature = "router", feature = "sdk"))]
+mod capture {
+    //! GDI screen capture for seats.
+    use keymate_ipc::seat::SeatRect;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT,
+        DIB_RGB_COLORS, SRCCOPY,
+    };
+
+    /// Intersects `r` with the virtual screen.
+    pub fn clip(r: SeatRect, vx: i32, vy: i32, vw: i32, vh: i32) -> Option<SeatRect> {
+        let l = r.x.max(vx);
+        let t = r.y.max(vy);
+        let rr = (r.x + r.width).min(vx + vw);
+        let b = (r.y + r.height).min(vy + vh);
+        (rr > l && b > t).then_some(SeatRect {
+            x: l,
+            y: t,
+            width: rr - l,
+            height: b - t,
+        })
+    }
+
+    /// Box-filter downscale of BGRA rows to RGB at `ow` × `oh`.
+    pub fn scale_to_rgb(bgra: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
+        let mut out = vec![0u8; ow * oh * 3];
+        for oy in 0..oh {
+            let y0 = oy * h / oh;
+            let y1 = ((oy + 1) * h / oh).max(y0 + 1).min(h);
+            for ox in 0..ow {
+                let x0 = ox * w / ow;
+                let x1 = ((ox + 1) * w / ow).max(x0 + 1).min(w);
+                let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+                for y in y0..y1 {
+                    let row = &bgra[y * w * 4..];
+                    for x in x0..x1 {
+                        b += u32::from(row[x * 4]);
+                        g += u32::from(row[x * 4 + 1]);
+                        r += u32::from(row[x * 4 + 2]);
+                        n += 1;
+                    }
+                }
+                let o = (oy * ow + ox) * 3;
+                out[o] = (r / n) as u8;
+                out[o + 1] = (g / n) as u8;
+                out[o + 2] = (b / n) as u8;
+            }
+        }
+        out
+    }
+
+    pub fn encode_png(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, w, h);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_compression(png::Compression::Fast);
+            let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+            wr.write_image_data(rgb).map_err(|e| e.to_string())?;
+        }
+        Ok(out)
+    }
+
+    /// PNG of `rect` (whole virtual screen when None), at most `max_width` wide.
+    pub fn screenshot(
+        rect: Option<SeatRect>,
+        max_width: u32,
+    ) -> Result<(Vec<u8>, SeatRect, u32, u32), String> {
+        let (vx, vy, vw, vh) = keymate_win32::router::seat::virtual_screen();
+        let r = clip(
+            rect.unwrap_or(SeatRect {
+                x: vx,
+                y: vy,
+                width: vw,
+                height: vh,
+            }),
+            vx,
+            vy,
+            vw,
+            vh,
+        )
+        .ok_or("the rectangle is outside the screen")?;
+        let (w, h) = (r.width as usize, r.height as usize);
+        let mut bgra = vec![0u8; w * h * 4];
+        // SAFETY: standard GDI capture; every handle is checked and released, and GetDIBits writes at most
+        // w*h*4 bytes into `bgra` (32 bpp, top-down, `h` rows).
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return Err("the screen could not be captured".into());
+            }
+            let mem = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, r.width, r.height);
+            let ok = !mem.is_null() && !bmp.is_null() && {
+                let old = SelectObject(mem, bmp);
+                let blt = BitBlt(
+                    mem,
+                    0,
+                    0,
+                    r.width,
+                    r.height,
+                    screen,
+                    r.x,
+                    r.y,
+                    SRCCOPY | CAPTUREBLT,
+                );
+                SelectObject(mem, old);
+                let mut bi: BITMAPINFO = std::mem::zeroed();
+                bi.bmiHeader = BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: r.width,
+                    biHeight: -r.height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..std::mem::zeroed()
+                };
+                blt != 0
+                    && GetDIBits(
+                        mem,
+                        bmp,
+                        0,
+                        r.height as u32,
+                        bgra.as_mut_ptr().cast(),
+                        &mut bi,
+                        DIB_RGB_COLORS,
+                    ) != 0
+            };
+            if !bmp.is_null() {
+                DeleteObject(bmp);
+            }
+            if !mem.is_null() {
+                DeleteDC(mem);
+            }
+            ReleaseDC(std::ptr::null_mut(), screen);
+            if !ok {
+                return Err("the screen could not be captured".into());
+            }
+        }
+        let max_w = (max_width as usize).clamp(64, 8192);
+        let (ow, oh) = if w > max_w {
+            (max_w, (h * max_w / w).max(1))
+        } else {
+            (w, h)
+        };
+        let rgb = scale_to_rgb(&bgra, w, h, ow, oh);
+        let png = encode_png(&rgb, ow as u32, oh as u32)?;
+        Ok((png, r, ow as u32, oh as u32))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn clip_and_scale() {
+            let r = SeatRect {
+                x: -10,
+                y: 5,
+                width: 50,
+                height: 2000,
+            };
+            assert_eq!(
+                clip(r, 0, 0, 1920, 1080),
+                Some(SeatRect {
+                    x: 0,
+                    y: 5,
+                    width: 40,
+                    height: 1075
+                })
+            );
+            assert_eq!(
+                clip(
+                    SeatRect {
+                        x: 3000,
+                        y: 0,
+                        width: 5,
+                        height: 5
+                    },
+                    0,
+                    0,
+                    1920,
+                    1080
+                ),
+                None
+            );
+            // 2x2 BGRA → 1x1 averages
+            let px = [
+                0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+            ];
+            assert_eq!(scale_to_rgb(&px, 2, 2, 1, 1), vec![127, 0, 127]);
+            assert_eq!(scale_to_rgb(&px, 2, 2, 2, 2).len(), 12);
+            let png = encode_png(&[1, 2, 3], 1, 1).unwrap();
+            assert_eq!(&png[1..4], b"PNG");
+        }
+
+        #[test]
+        fn live_screenshot_is_a_png() {
+            let (png, r, w, h) = screenshot(None, 320).unwrap();
+            assert_eq!(&png[1..4], b"PNG");
+            assert!(w <= 320 && h > 0 && r.width > 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "router", feature = "sdk"))]
+pub use imp::*;
+
+#[cfg(not(all(feature = "router", feature = "sdk")))]
+mod stub {
+    use super::PointerLook;
+    use std::sync::Arc;
+    pub fn owner_of(_d: &str) -> Option<Arc<str>> {
+        None
+    }
+    pub fn look_for(_u: &str) -> Option<PointerLook> {
+        None
+    }
+    pub fn is_seat_user(_u: &str) -> bool {
+        false
+    }
+    pub fn on_emergency() {}
+    pub fn paused() -> bool {
+        false
+    }
+    pub fn set_paused(_on: bool) {}
+    pub fn shutdown() {}
+    pub fn tray_state() -> Option<bool> {
+        None
+    }
+    pub fn take_tray_dirty() -> bool {
+        false
+    }
+    pub fn set_people(_n: std::collections::HashMap<String, String>) {}
+    pub fn init_app(_h: &crate::host::Host, _c: &eframe::egui::Context, _s: bool) {}
+    pub fn approval_window(_c: &eframe::egui::Context, _p: &crate::theme::Palette) {}
+    pub fn section(_u: &mut eframe::egui::Ui, _p: &crate::theme::Palette, _s: bool) {}
+}
+
+#[cfg(not(all(feature = "router", feature = "sdk")))]
+pub use stub::*;
+
+#[cfg(all(test, feature = "router", feature = "sdk"))]
+mod tests {
+    use super::*;
+    use keymate_ipc::seat::SeatRequest;
+    use std::sync::Mutex;
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn seat_devices_map_to_seat_people() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        test_reset();
+        assert!(owner_of("seat-1").is_none());
+        test_add_seat(1, "Claude");
+        assert_eq!(owner_of("SEAT-1").as_deref(), Some("seat-1"));
+        assert!(owner_of("seat-2").is_none());
+        let look = look_for("seat-1").unwrap();
+        assert_eq!(look.style.label, "Claude (AI)");
+        assert!(is_seat_user("seat-1"));
+        assert!(!is_seat_user("user-1"));
+        assert!(!is_seat_user("seat-x"));
+        assert!(look_for("user-1").is_none());
+        test_reset();
+    }
+
+    #[test]
+    fn emergency_pauses_seats_and_logs_without_text() {
+        let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+        test_reset();
+        assert!(!paused());
+        on_emergency();
+        assert!(paused());
+        test_log_line(
+            "Claude",
+            &SeatRequest::Type {
+                text: "my secret".into(),
+            },
+        );
+        let log = test_log();
+        assert!(log.iter().any(|l| l.contains("emergency")));
+        assert!(log.iter().any(|l| l.ends_with("typed 9 chars")));
+        assert!(!log.iter().any(|l| l.contains("secret")));
+        test_reset();
+    }
+}

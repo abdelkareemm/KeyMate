@@ -12,7 +12,11 @@ mod logic;
 mod pages;
 mod platform;
 mod power;
+mod remote;
 mod sdk;
+mod seats;
+#[cfg(all(feature = "router", feature = "sdk"))]
+mod seats_selftest;
 mod selftest;
 mod theme;
 mod tray;
@@ -22,6 +26,7 @@ use std::path::PathBuf;
 
 struct Args {
     selftest: Option<PathBuf>,
+    seat_selftest: Option<(PathBuf, Option<PathBuf>)>,
     theme: Option<config::Theme>,
     safe: bool,
     capture: Option<PathBuf>,
@@ -30,6 +35,7 @@ struct Args {
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args {
         selftest: None,
+        seat_selftest: None,
         theme: None,
         safe: false,
         capture: None,
@@ -43,6 +49,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     next.map(PathBuf::from)
                         .unwrap_or_else(|| PathBuf::from("keymate-selftest.json")),
                 );
+            }
+            "--selftest-seats" => {
+                let report = it
+                    .next_if(|n| !n.starts_with("--"))
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("keymate-seat-selftest.json"));
+                let e2e = it.next_if(|n| !n.starts_with("--")).map(PathBuf::from);
+                a.seat_selftest = Some((report, e2e));
             }
             "--theme" => {
                 let v = it.next().ok_or("--theme needs Light, Dark or System")?;
@@ -72,13 +86,26 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             platform::attach_console();
-            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--capture <folder>]");
+            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>]");
             std::process::exit(2);
         }
     };
     if let Some(report) = args.selftest {
         platform::attach_console();
         std::process::exit(selftest::run(&report));
+    }
+    if let Some((report, _e2e)) = args.seat_selftest {
+        platform::attach_console();
+        #[cfg(all(feature = "router", feature = "sdk"))]
+        std::process::exit(seats_selftest::run(&report, _e2e));
+        #[cfg(not(all(feature = "router", feature = "sdk")))]
+        {
+            eprintln!(
+                "KeyMate: this build has no seat support ({})",
+                report.display()
+            );
+            std::process::exit(2);
+        }
     }
     let _instance = if args.capture.is_none() {
         match platform::SingleInstance::acquire() {

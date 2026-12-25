@@ -51,7 +51,9 @@ static STATE: Mutex<(usize, Option<HookThread>)> = Mutex::new((0, None));
 #[inline]
 fn is_marked(extra: usize) -> bool {
     let e = extra as u32 as usize;
-    e == ROUTER_MARKER || (e & VIRTUAL_DEVICE_MASK) == VIRTUAL_DEVICE_MARKER
+    e == ROUTER_MARKER
+        || (e & VIRTUAL_DEVICE_MASK) == VIRTUAL_DEVICE_MARKER
+        || crate::seat_number(e).is_some()
 }
 
 #[inline]
@@ -72,7 +74,9 @@ pub(crate) fn should_block(
     }
     let e = extra as u32 as usize;
     let test_device = virtual_test && (e & VIRTUAL_DEVICE_MASK) == VIRTUAL_DEVICE_MARKER;
-    (!injected || test_device) && !is_touch(e) && e != ROUTER_MARKER
+    // External seats (AI agents, remote participants) are routed like physical mice of their person.
+    let seat = crate::seat_number(e).is_some();
+    (!injected || test_device || seat) && !is_touch(e) && e != ROUTER_MARKER
 }
 
 unsafe extern "system" fn proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -245,5 +249,10 @@ mod tests {
         assert!(!should_block(true, false, true, 0x4B4D_0001));
         // pen / touch promoted input stays native
         assert!(!should_block(true, false, false, 0xFF51_5701));
+        // external seats are blocked (and routed) whenever routing, never otherwise
+        assert!(should_block(true, false, true, 0x4B53_0001));
+        assert!(!should_block(false, false, true, 0x4B53_0001));
+        assert!(is_marked(0x4B53_0007));
+        assert!(!is_marked(0x4B53_0000));
     }
 }

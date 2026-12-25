@@ -116,6 +116,14 @@ sdk.Dispose();
 
 All `Set*`/`Publish*` calls only enqueue frames; each app has its own writer task.
 
+## Seats: agents and remote participants
+
+The SDK pipe above is for KeyMate-aware *applications* that want to know which person sent an input. Programs
+that want to **be** a participant — an AI agent with its own cursor and keyboard, or a person on another
+computer — use the separate seat pipe `\\.\pipe\KeyMate.Seats.<session>` through
+`keymate_ipc::SeatClient`, or the ready-made MCP server `KeyMate.Mcp.exe`. Seats are off by default and every
+new seat needs approval at the PC. See [AGENTS-SEATS.md](AGENTS-SEATS.md).
+
 ## Limitations
 
 * No dead-key/IME composition (text is per key via `ToUnicodeEx` with the user's own key state).

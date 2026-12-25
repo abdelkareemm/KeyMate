@@ -28,6 +28,8 @@ pub enum TrayCmd {
     Preset(WorkspacePreset),
     ToggleUser(String),
     ClearInk,
+    /// Pause or resume AI agent and remote seats.
+    PauseSeats(bool),
     Emergency,
     Exit,
 }
@@ -39,6 +41,8 @@ pub struct TrayState {
     pub mode: OperatingMode,
     /// (id, name, input enabled)
     pub users: Vec<(String, String, bool)>,
+    /// Seats allowed: Some(paused) shows the pause item.
+    pub seats: Option<bool>,
 }
 
 impl Default for TrayState {
@@ -48,6 +52,7 @@ impl Default for TrayState {
             can_start: false,
             mode: OperatingMode::SharedDesktop,
             users: Vec::new(),
+            seats: None,
         }
     }
 }
@@ -60,6 +65,7 @@ const ID_STOP: usize = 3;
 const ID_CLEAR: usize = 4;
 const ID_EMERGENCY: usize = 5;
 const ID_EXIT: usize = 6;
+const ID_SEATS: usize = 7;
 const ID_MODE: usize = 100;
 const ID_PRESET: usize = 200;
 const ID_USER: usize = 300;
@@ -338,6 +344,19 @@ fn show_menu(hwnd: HWND, c: &Ctx) {
             wide("People with input").as_ptr(),
         );
         append(menu, ID_CLEAR, "Clear annotations", false, true);
+        if let Some(paused) = s.seats {
+            append(
+                menu,
+                ID_SEATS,
+                if paused {
+                    "Resume agents"
+                } else {
+                    "Pause agents"
+                },
+                false,
+                true,
+            );
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         append(
             menu,
@@ -368,6 +387,7 @@ fn show_menu(hwnd: HWND, c: &Ctx) {
             ID_STOP => TrayCmd::Stop,
             ID_CLEAR => TrayCmd::ClearInk,
             ID_EMERGENCY => TrayCmd::Emergency,
+            ID_SEATS => TrayCmd::PauseSeats(!s.seats.unwrap_or(true)),
             ID_EXIT => TrayCmd::Exit,
             n if (ID_MODE..ID_PRESET).contains(&n) => match OperatingMode::ALL.get(n - ID_MODE) {
                 Some(m) => TrayCmd::Mode(*m),

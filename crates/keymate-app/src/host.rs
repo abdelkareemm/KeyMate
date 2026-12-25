@@ -235,6 +235,7 @@ impl Shared {
         self.backend.stop_router();
         self.sharing.store(false, Ordering::SeqCst);
         crate::sdk::set_routing(false);
+        crate::seats::on_emergency();
         if let Some(o) = &self.overlay {
             o.set_presentation(None);
             o.hide_all();
@@ -267,7 +268,14 @@ impl Shared {
         let frames = snapshot
             .into_iter()
             .filter_map(|p| {
-                let look = looks.get(&p.user_id).or(unassigned.as_ref())?;
+                let seat_look = crate::seats::look_for(&p.user_id);
+                if crate::seats::is_seat_user(&p.user_id) && seat_look.is_none() {
+                    return None; // a seat that has left
+                }
+                let look = seat_look
+                    .as_ref()
+                    .or_else(|| looks.get(&p.user_id))
+                    .or(unassigned.as_ref())?;
                 Some(PointerFrame {
                     visible: look.visible && (hide || !p.holds_system_pointer),
                     id: p.user_id,
@@ -508,7 +516,12 @@ impl Host {
         let speeds = s.clone();
         s.backend.start_router(
             cfg,
-            Arc::new(move |d: &str| read(&owners.owners).get(&d.to_ascii_uppercase()).cloned()),
+            Arc::new(move |d: &str| {
+                read(&owners.owners)
+                    .get(&d.to_ascii_uppercase())
+                    .cloned()
+                    .or_else(|| crate::seats::owner_of(d))
+            }),
             Arc::new(move |u: &str| read(&speeds.sensitivity).get(u).copied().unwrap_or(1.0)),
         )?;
         s.hide_system_cursor
@@ -551,6 +564,14 @@ impl Host {
     }
     pub fn release_user(&self, user: &str) {
         self.shared.backend.release_user(user);
+    }
+    /// Makes `hwnd` the keyboard target of `user` (external seats).
+    pub fn set_keyboard_target(&self, user: &str, hwnd: isize) {
+        self.shared.backend.set_keyboard_target(user, hwnd);
+    }
+    /// Posts text to `user`'s keyboard target (characters the layout cannot type); false without a target.
+    pub fn post_text(&self, user: &str, text: &str) -> bool {
+        self.shared.backend.post_text(user, text)
     }
     /// Per-person clipboards while sharing with a per-person clipboard mode (empty otherwise).
     pub fn clipboard_slots(&self) -> Vec<ClipSlot> {
@@ -917,6 +938,16 @@ mod adapter {
                 r.release_user(user);
             }
         }
+        pub fn set_keyboard_target(&self, user: &str, hwnd: isize) {
+            if let Some(r) = lock(&self.router).as_ref() {
+                r.set_keyboard_target(user, hwnd);
+            }
+        }
+        pub fn post_text(&self, user: &str, text: &str) -> bool {
+            lock(&self.router)
+                .as_ref()
+                .is_some_and(|r| r.post_text(user, text))
+        }
     }
 
     pub fn restore_cursor() {
@@ -1048,6 +1079,10 @@ mod adapter {
         pub fn place_user(&self, _u: &str, _x: f64, _y: f64) {}
         pub fn set_user_bounds(&self, _u: &str, _b: Option<crate::config::RectD>) {}
         pub fn release_user(&self, _u: &str) {}
+        pub fn set_keyboard_target(&self, _u: &str, _h: isize) {}
+        pub fn post_text(&self, _u: &str, _t: &str) -> bool {
+            false
+        }
         pub fn clipboard_slots(&self) -> Vec<ClipSlot> {
             Vec::new()
         }

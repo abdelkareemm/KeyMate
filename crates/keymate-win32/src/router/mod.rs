@@ -17,6 +17,7 @@ mod hookdll;
 mod keyboard;
 mod latency;
 mod mover;
+pub mod seat;
 mod win;
 
 use std::collections::{HashMap, HashSet};
@@ -547,6 +548,25 @@ impl RouterHandle {
     pub fn place_user(&self, user: &str, x: f64, y: f64) {
         let user: Arc<str> = Arc::from(user);
         self.with(move |r, _| r.place_user(&user, x, y));
+    }
+
+    /// Makes `hwnd` the keyboard target of `user` (external seats claiming a window). Windows of KeyMate itself are
+    /// ignored.
+    pub fn set_keyboard_target(&self, user: &str, hwnd: isize) {
+        let user: Arc<str> = Arc::from(user);
+        self.post(move |r, _| {
+            let u = r.user(&user);
+            r.set_key_target(u, hwnd);
+        });
+    }
+
+    /// Posts `text` as WM_CHAR messages to the keyboard target of `user` (characters the keyboard layout cannot
+    /// type). Returns false when the user has no target or the router is gone.
+    pub fn post_text(&self, user: &str, text: &str) -> bool {
+        let user: Arc<str> = Arc::from(user);
+        let text = text.to_string();
+        self.with(move |r, core| r.post_text(core, &user, &text))
+            .unwrap_or(false)
     }
 
     /// Confines a user's pointer to `bounds` (None or an empty rectangle = whole desktop).

@@ -382,6 +382,7 @@ impl App {
         };
         app.devices = app.host.devices();
         app.sync_host();
+        crate::seats::init_app(&app.host, &cc.egui_ctx, app.capture.is_none() && !app.safe);
         if !app.config.setup_verified && app.capture.is_none() && !app.safe {
             app.open_setup();
         }
@@ -495,6 +496,13 @@ impl App {
                 visible: true,
             }
         });
+        crate::seats::set_people(
+            self.config
+                .profiles
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone()))
+                .collect(),
+        );
         self.host.set_maps(owners, sens);
         self.host
             .set_looks(looks, unassigned, self.routing.hide_system_cursor);
@@ -524,6 +532,7 @@ impl App {
                     .iter()
                     .map(|p| (p.id.clone(), p.name.clone(), p.allow_input))
                     .collect(),
+                seats: crate::seats::tray_state(),
             });
         }
     }
@@ -614,6 +623,9 @@ impl App {
         self.host.identify(None);
         self.host.stop_routing();
         self.host.set_presentation(None);
+        if was {
+            crate::remote::stop_all("Sharing stopped at the host");
+        }
         if was || !reason.is_empty() {
             self.set_status(
                 if reason.is_empty() {
@@ -674,6 +686,7 @@ impl App {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 UiEvent::Emergency(reason) => {
+                    crate::remote::stop_all("Emergency stop at the host (Ctrl+Alt+F11)");
                     self.host.set_collaboration(false);
                     self.collab_on = false;
                     self.last_emergency = Some(reason.clone());
@@ -722,6 +735,7 @@ impl App {
                         self.changed();
                     }
                 }
+                TrayCmd::PauseSeats(on) => crate::seats::set_paused(on),
                 TrayCmd::ClearInk => {
                     self.host.clear_ink();
                     self.set_status("Annotations cleared.", Tone::Muted);
@@ -1241,12 +1255,19 @@ impl eframe::App for App {
         }
         self.setup_window(ctx);
         self.power_events(ctx);
+        crate::seats::approval_window(ctx, &self.p);
+        crate::remote::approval_window(ctx, &self.p);
+        if crate::seats::take_tray_dirty() {
+            self.publish_tray();
+        }
         self.run_capture(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.flush_saves(true);
         crate::sdk::set_enabled(false);
+        crate::remote::shutdown();
+        crate::seats::shutdown();
         self.host.shutdown();
         if let Ok(child) = &mut self.watchdog {
             let _ = child.kill();
