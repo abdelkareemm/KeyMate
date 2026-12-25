@@ -64,6 +64,12 @@
       <Component Id="AutomationHostExe" Guid="*">
         <File Id="AutomationHostExe" Source="$(var.SourceDir)\KeyMate.AutomationHost.exe" />
       </Component>
+      <Component Id="RemoteExe" Guid="*">
+        <File Id="RemoteExe" Source="$(var.SourceDir)\KeyMate.Remote.exe" />
+      </Component>
+      <Component Id="McpExe" Guid="*">
+        <File Id="McpExe" Source="$(var.SourceDir)\KeyMate.Mcp.exe" />
+      </Component>
       <Component Id="Hook64Dll" Guid="*">
         <File Id="Hook64Dll" Source="$(var.SourceDir)\KeyMate.Hook64.dll" />
       </Component>
@@ -91,6 +97,7 @@
       <Shortcut Id="AppShortcut" Name="KeyMate" Description="Several people, one desktop" Target="[INSTALLFOLDER]KeyMate.exe" WorkingDirectory="INSTALLFOLDER" Icon="KeyMateIcon" />
 <?endif?>
       <Shortcut Id="RestoreShortcut" Name="Restore normal input" Description="Stop KeyMate and restore the normal cursor, keyboard and mouse" Target="[INSTALLFOLDER]KeyMate.Recovery.exe" Arguments="--recover" WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut Id="RemoteShortcut" Name="KeyMate Remote" Description="Join a KeyMate desktop on another computer" Target="[INSTALLFOLDER]KeyMate.Remote.exe" WorkingDirectory="INSTALLFOLDER" />
       <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\KeyMate\Installer" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
     </Component>

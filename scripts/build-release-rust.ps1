@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Output (default dist/):
-    portable/                  KeyMate.exe, KeyMate.Recovery.exe, KeyMate.AutomationHost.exe,
+    portable/                  KeyMate.exe, KeyMate.Recovery.exe, KeyMate.AutomationHost.exe, KeyMate.Remote.exe, KeyMate.Mcp.exe,
                                KeyMate.Hook64.dll, KeyMate.Hook32.dll, KeyMate.Hook32Host.exe, README.md, docs/*.md
     KeyMate-Setup-x64.msi      WiX 5, per-user, UpgradeCode DC7BF24D-... (upgrades the 0.2.0 C# package)
     KeyMate-Portable-x64.zip
@@ -75,6 +75,8 @@ try {
         'KeyMate.exe'                = Join-Path $x64 'KeyMate.exe'
         'KeyMate.Recovery.exe'       = Join-Path $x64 'keymate-recovery.exe'
         'KeyMate.AutomationHost.exe' = Join-Path $x64 'keymate-automation-host.exe'
+        'KeyMate.Remote.exe'         = Join-Path $x64 'keymate-remote.exe'
+        'KeyMate.Mcp.exe'            = Join-Path $x64 'keymate-mcp.exe'
         'KeyMate.Hook64.dll'         = Join-Path $x64 'keymate_hook.dll'
         'KeyMate.Hook32.dll'         = Join-Path $x86 'keymate_hook.dll'
         'KeyMate.Hook32Host.exe'     = Join-Path $x86 'keymate-hook32host.exe'
@@ -95,7 +97,7 @@ try {
     Copy-Item README.md $portable -Force
 
     # Sanity: every shipped PE carries the release version (the installer test checks KeyMate.exe's).
-    foreach ($exe in 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe') {
+    foreach ($exe in 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe', 'KeyMate.Remote.exe', 'KeyMate.Mcp.exe') {
         $f = Join-Path $portable $exe
         if ((Test-Path $f) -and (Get-Item $f).VersionInfo.ProductVersion -ne $Version) {
             Write-Warning "$exe ProductVersion '$((Get-Item $f).VersionInfo.ProductVersion)' != $Version"

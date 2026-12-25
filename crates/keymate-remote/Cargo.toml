@@ -1,0 +1,37 @@
+[package]
+name = "keymate-remote"
+description = "KeyMate remote participants: encrypted LAN screen stream and remote input seats (host library + KeyMate.Remote.exe viewer)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "keymate_remote"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keymate-remote"
+path = "src/bin/viewer.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+spake2 = "0.4"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+jpeg-encoder = "0.6"
+zune-jpeg = "0.5"
+zune-core = "0.5"
+eframe = { version = "0.33", default-features = false, features = ["glow", "accesskit", "default_fonts"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }
+
+[build-dependencies]
+embed-resource = "3"
