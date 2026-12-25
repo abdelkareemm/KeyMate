@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DevKind {
@@ -198,6 +199,11 @@ pub struct Shared {
     shortcuts: RwLock<HashMap<String, Vec<(Chord, String)>>>,
     identify: Mutex<Option<(String, IdentifyKind)>>,
     held_keys: Mutex<HashMap<String, HashSet<u32>>>,
+    /// Find my pointer: double-Ctrl detector, on/off, display names and pulses played.
+    find_tap: Mutex<crate::findpointer::DoubleTap>,
+    find_enabled: AtomicBool,
+    names: RwLock<HashMap<String, String>>,
+    locates: AtomicU64,
     hide_system_cursor: AtomicBool,
     sharing: AtomicBool,
     collab: AtomicBool,
@@ -294,13 +300,20 @@ impl Shared {
         let set = held.entry(device.to_string()).or_default();
         if !down {
             set.remove(&vk);
+            let others = !set.is_empty();
+            drop(held);
+            self.find_key(device, vk, false, false, others);
             return;
         }
         if !set.insert(vk) {
+            let others = set.len() > 1;
+            drop(held);
+            self.find_key(device, vk, true, true, others);
             return; // auto-repeat
         }
         let others: Vec<u32> = set.iter().copied().filter(|&k| k != vk).collect();
         drop(held);
+        self.find_key(device, vk, true, false, !others.is_empty());
         let Some(user) = read(&self.owners)
             .get(&device.to_ascii_uppercase())
             .cloned()
@@ -334,6 +347,45 @@ impl Shared {
                 user: user.to_string(),
                 action,
             });
+        }
+    }
+
+    fn owner(&self, device: &str) -> Option<Arc<str>> {
+        read(&self.owners)
+            .get(&device.to_ascii_uppercase())
+            .cloned()
+    }
+
+    /// Feeds the find-my-pointer detector; a double Ctrl tap pulses that person's pointer.
+    fn find_key(&self, device: &str, vk: u32, down: bool, repeat: bool, others: bool) {
+        if !self.find_enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(user) = self.owner(device) else {
+            return;
+        };
+        let fire = lock(&self.find_tap).key(&user, vk, down, repeat, others, Instant::now());
+        if fire {
+            self.locate(&user);
+        }
+    }
+
+    /// A mouse button cancels a double tap in progress (Ctrl+click is not a tap).
+    fn find_button(&self, device: &str) {
+        if let Some(user) = self.owner(device) {
+            lock(&self.find_tap).cancel(&user);
+        }
+    }
+
+    /// Pulses one person's pointer. Only drawn while sharing, when overlays are running.
+    fn locate(&self, user: &str) {
+        self.locates.fetch_add(1, Ordering::Relaxed);
+        if !self.sharing.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(o) = &self.overlay {
+            let name = read(&self.names).get(user).cloned().unwrap_or_default();
+            o.locate(user, &name);
         }
     }
 
@@ -424,6 +476,10 @@ impl Host {
             shortcuts: RwLock::default(),
             identify: Mutex::default(),
             held_keys: Mutex::default(),
+            find_tap: Mutex::default(),
+            find_enabled: AtomicBool::new(true),
+            names: RwLock::default(),
+            locates: AtomicU64::new(0),
             hide_system_cursor: AtomicBool::new(true),
             sharing: AtomicBool::new(false),
             collab: AtomicBool::new(false),
@@ -501,6 +557,38 @@ impl Host {
 
     pub fn set_shortcuts(&self, map: HashMap<String, Vec<(Chord, String)>>) {
         *write(&self.shared.shortcuts) = map;
+    }
+
+    /// Turns the double-Ctrl gesture on or off and sets the names shown by the pulse.
+    pub fn set_find_pointer(&self, double_ctrl: bool, names: HashMap<String, String>) {
+        self.shared
+            .find_enabled
+            .store(double_ctrl, Ordering::Relaxed);
+        *write(&self.shared.names) = names;
+    }
+
+    /// Pulses one person's pointer (Find buttons, shortcut action, SDK).
+    pub fn locate(&self, user: &str) {
+        self.shared.locate(user);
+    }
+
+    /// Pulses everyone's pointer.
+    pub fn locate_all(&self) {
+        let users: Vec<String> = self
+            .shared
+            .backend
+            .snapshot()
+            .into_iter()
+            .map(|p| p.user_id)
+            .collect();
+        for u in users {
+            self.shared.locate(&u);
+        }
+    }
+
+    /// Pulses requested so far (gesture, buttons and shortcut), for the self-test and diagnostics.
+    pub fn locate_count(&self) -> u64 {
+        self.shared.locates.load(Ordering::Relaxed)
     }
 
     pub fn identify(&self, target: Option<(String, IdentifyKind)>) {
@@ -1014,6 +1102,9 @@ mod adapter {
                                         ..
                                     } => {
                                         c.pointer.fetch_add(1, Ordering::Relaxed);
+                                        if button_flags & 0x3FF != 0 {
+                                            shared.find_button(&p.device_id);
+                                        }
                                         if watching {
                                             let significant = button_flags != 0
                                                 || dx.unsigned_abs() + dy.unsigned_abs() > 2

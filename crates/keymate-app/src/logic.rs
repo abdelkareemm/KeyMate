@@ -121,13 +121,14 @@ pub fn initials_for(name: &str) -> String {
 
 // ---- shortcuts --------------------------------------------------------------------------------
 
-pub const SHORTCUT_ACTIONS: [&str; 6] = [
+pub const SHORTCUT_ACTIONS: [&str; 7] = [
     "Toggle cursor",
     "Toggle label",
     "Toggle boundaries",
     "Collaboration",
     "Clear annotations",
     "Next presentation tool",
+    "Find my pointer",
 ];
 
 const MOD_CTRL: u8 = 1;

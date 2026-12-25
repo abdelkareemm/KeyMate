@@ -413,11 +413,12 @@ pub fn chord_for(vk: i32, held: impl Fn(i32) -> bool) -> Option<ShortcutChord> {
 }
 
 /// Action names offered for per-user shortcuts (`ShortcutNames.Actions`).
-pub const ACTIONS: [&str; 6] = [
+pub const ACTIONS: [&str; 7] = [
     "Toggle cursor",
     "Toggle label",
     "Toggle boundaries",
     "Collaboration",
     "Clear annotations",
     "Next presentation tool",
+    "Find my pointer",
 ];

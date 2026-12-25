@@ -6,6 +6,7 @@ mod app;
 mod automation;
 mod collab;
 mod config;
+mod findpointer;
 mod host;
 mod icon;
 mod logic;

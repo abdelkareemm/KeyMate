@@ -28,6 +28,8 @@ pub enum TrayCmd {
     Preset(WorkspacePreset),
     ToggleUser(String),
     ClearInk,
+    /// Pulse every pointer so people can find theirs.
+    LocateAll,
     /// Pause or resume AI agent and remote seats.
     PauseSeats(bool),
     Emergency,
@@ -66,6 +68,7 @@ const ID_CLEAR: usize = 4;
 const ID_EMERGENCY: usize = 5;
 const ID_EXIT: usize = 6;
 const ID_SEATS: usize = 7;
+const ID_LOCATE: usize = 8;
 const ID_MODE: usize = 100;
 const ID_PRESET: usize = 200;
 const ID_USER: usize = 300;
@@ -343,6 +346,9 @@ fn show_menu(hwnd: HWND, c: &Ctx) {
             users as usize,
             wide("People with input").as_ptr(),
         );
+        if s.sharing {
+            append(menu, ID_LOCATE, "Show everyone's pointer", false, true);
+        }
         append(menu, ID_CLEAR, "Clear annotations", false, true);
         if let Some(paused) = s.seats {
             append(
@@ -386,6 +392,7 @@ fn show_menu(hwnd: HWND, c: &Ctx) {
             ID_START => TrayCmd::Start,
             ID_STOP => TrayCmd::Stop,
             ID_CLEAR => TrayCmd::ClearInk,
+            ID_LOCATE => TrayCmd::LocateAll,
             ID_EMERGENCY => TrayCmd::Emergency,
             ID_SEATS => TrayCmd::PauseSeats(!s.seats.unwrap_or(true)),
             ID_EXIT => TrayCmd::Exit,

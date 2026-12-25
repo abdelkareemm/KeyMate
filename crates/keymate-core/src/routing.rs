@@ -46,6 +46,9 @@ pub struct RoutingSettings {
     pub presentation_tool: String,
     /// Local SDK pipe for KeyMate-aware apps. Off by default.
     pub sdk_enabled: bool,
+    /// Find my pointer: tapping Ctrl twice on a person's own keyboard pulses their pointer.
+    /// Missing in older files, so it defaults to on.
+    pub find_pointer_double_ctrl: bool,
 }
 
 impl Default for RoutingSettings {
@@ -62,6 +65,7 @@ impl Default for RoutingSettings {
             presentation_click_through: Vec::new(),
             presentation_tool: "Pen".into(),
             sdk_enabled: false,
+            find_pointer_double_ctrl: true,
         }
     }
 }

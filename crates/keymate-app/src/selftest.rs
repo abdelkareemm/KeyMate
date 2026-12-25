@@ -1,5 +1,5 @@
 //! `KeyMate.exe --selftest-routing <report.json>`: drives the real input host and router with tagged
-//! virtual test devices (`virtual-1`, `virtual-2`) and writes a JSON report with the 12 legacy checks.
+//! virtual test devices (`virtual-1`, `virtual-2`) and writes a JSON report with the 12 legacy checks plus the find-my-pointer gesture.
 //!
 //! The injected packets carry `0x4B4D0000 | n` in `dwExtraInfo`; with `virtual_test_devices` the router
 //! attributes them to `virtual-<n>` and consumes them, so the test never clicks into other programs.
@@ -12,9 +12,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEINPUT,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -81,6 +81,35 @@ fn send(flags: u32, x: i32, y: i32, extra: usize) {
     // SAFETY: one fully initialised INPUT.
     unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
     std::thread::sleep(Duration::from_millis(40));
+}
+
+/// One key event from a tagged virtual keyboard.
+fn key(dev: u8, vk: u16, up: bool) {
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                time: 0,
+                dwExtraInfo: VIRTUAL_MARKER | dev as usize,
+            },
+        },
+    };
+    // SAFETY: one fully initialised INPUT.
+    unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
+    std::thread::sleep(Duration::from_millis(30));
+}
+
+/// Taps left Ctrl `times` times on virtual keyboard `dev`, then waits past the double-tap window.
+fn tap_ctrl(dev: u8, times: usize) {
+    for _ in 0..times {
+        key(dev, 0xA2, false);
+        key(dev, 0xA2, true);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 fn move_to(dev: u8, x: i32, y: i32) {
@@ -190,6 +219,7 @@ pub fn run(report_path: &Path) -> i32 {
         for name in [
             "Independent pointers",
             "Packets forwarded",
+            "Find my pointer gesture",
             "Router stats",
             "Live reassignment",
             "Workspace confinement",
@@ -228,6 +258,32 @@ pub fn run(report_path: &Path) -> i32 {
             format!(
                 "{} packets reached the host during the moves",
                 after - before
+            ),
+        );
+        // Find my pointer: a double Ctrl tap on alice's keyboard pulses only alice's pointer; a single
+        // tap on bob's keyboard does nothing, and the setting turns the gesture off.
+        let names: HashMap<String, String> = [("alice", "Alice"), ("bob", "Bob")]
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        host.set_find_pointer(true, names.clone());
+        let n0 = host.locate_count();
+        tap_ctrl(1, 2);
+        let n1 = host.locate_count();
+        tap_ctrl(2, 1);
+        let n2 = host.locate_count();
+        host.set_find_pointer(false, names.clone());
+        tap_ctrl(1, 2);
+        let n3 = host.locate_count();
+        host.set_find_pointer(true, names);
+        add(
+            "Find my pointer gesture",
+            n1 == n0 + 1 && n2 == n1 && n3 == n2,
+            format!(
+                "double tap on alice's keyboard: {} pulse(s); single tap on bob's: {}; with the setting off: {}",
+                n1 - n0,
+                n2 - n1,
+                n3 - n2
             ),
         );
         let st = host.stats();

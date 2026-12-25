@@ -59,6 +59,8 @@ pub struct OverlayStats {
     pub sprite_renders: u64,
     pub moves: u64,
     pub ink_redraws: u64,
+    /// Find-my-pointer pulses started.
+    pub locates: u64,
     pub latency_p50_us: u64,
     pub latency_p95_us: u64,
     pub latency_p99_us: u64,
@@ -71,6 +73,11 @@ enum Command {
     Presentation(Option<Tool>),
     ClearInk,
     HideAll,
+    /// Pulse one person's pointer; `name` is shown even when their label is turned off.
+    Locate {
+        id: String,
+        name: String,
+    },
 }
 
 #[derive(Default)]
@@ -174,6 +181,15 @@ impl Handle {
         self.command(Command::ClearInk);
     }
 
+    /// Plays the "find my pointer" pulse (shrinking rings and name) on one person's pointer.
+    /// Pointers that are hidden or not on screen are ignored.
+    pub fn locate(&self, id: &str, name: &str) {
+        self.command(Command::Locate {
+            id: id.to_string(),
+            name: name.to_string(),
+        });
+    }
+
     pub fn hide_all(&self) {
         {
             let mut slot = lock(&self.shared.slot);
@@ -253,6 +269,7 @@ mod render {
     const WM_WAKE: u32 = WM_APP + 0x4B;
     const RIPPLE: Duration = Duration::from_millis(360);
     const TRAIL: Duration = Duration::from_millis(180);
+    pub(crate) const LOCATE: Duration = Duration::from_millis(1100);
     const ANIMATION_TICK_MS: u32 = 8;
 
     pub fn post_wake(tid: u32) {
@@ -280,6 +297,14 @@ mod render {
         hot: (i32, i32),
         last: (f64, f64),
         seen: bool,
+        locate_from: Option<Instant>,
+        locate_name: String,
+    }
+
+    impl UserOverlay {
+        fn effects_running(&self) -> bool {
+            self.ripple_from.is_some() || !self.trail.is_empty() || self.locate_from.is_some()
+        }
     }
 
     struct InkLayer {
@@ -380,11 +405,19 @@ mod render {
                     self.pending_ink = self.pending_ink.merge(self.ink.clear());
                     self.draw_ink(Instant::now());
                 }
+                Command::Locate { id, name } => {
+                    if let Some(u) = self.users.get_mut(&id).filter(|u| u.win.visible) {
+                        u.locate_from = Some(Instant::now());
+                        u.locate_name = name;
+                        self.shared.record(|s| s.locates += 1, None);
+                    }
+                }
                 Command::HideAll => {
                     for u in self.users.values_mut() {
                         u.win.hide();
                         u.trail.clear();
                         u.ripple_from = None;
+                        u.locate_from = None;
                     }
                     self.ink.clear();
                     self.layer = None;
@@ -429,6 +462,8 @@ mod render {
                             hot: (0, 0),
                             last: (f.x, f.y),
                             seen: false,
+                            locate_from: None,
+                            locate_name: String::new(),
                         }),
                         None => continue,
                     },
@@ -437,6 +472,7 @@ mod render {
                 if !f.visible {
                     entry.win.hide();
                     entry.trail.clear();
+                    entry.locate_from = None;
                     continue;
                 }
                 Self::draw_user(&self.shared, entry, f, now);
@@ -457,12 +493,12 @@ mod render {
                 || self
                     .users
                     .values()
-                    .any(|u| u.win.visible && (u.ripple_from.is_some() || !u.trail.is_empty()))
+                    .any(|u| u.win.visible && u.effects_running())
         }
 
         fn animate(&mut self, now: Instant) -> bool {
             for u in self.users.values_mut() {
-                if !u.win.visible || (u.ripple_from.is_none() && u.trail.is_empty()) {
+                if !u.win.visible || !u.effects_running() {
                     continue;
                 }
                 if let Some(style) = u.style.clone() {
@@ -507,6 +543,13 @@ mod render {
                 dirty = true;
             }
             dirty |= u.ripple_from.is_some();
+            if u.locate_from
+                .is_some_and(|t| now.duration_since(t) >= LOCATE)
+            {
+                u.locate_from = None;
+                dirty = true;
+            }
+            dirty |= u.locate_from.is_some();
             let moved = (f.x, f.y) != u.last;
             if style.trail {
                 if moved {
@@ -539,13 +582,18 @@ mod render {
                 return;
             }
             let label_px = ((style.size * 0.46).clamp(11.0, 22.0) * scale).round() as i32;
-            if !style.label.is_empty()
+            // While locating, the name shows even if this person's label is turned off.
+            let text = if style.label.is_empty() && u.locate_from.is_some() {
+                u.locate_name.clone()
+            } else {
+                style.label.clone()
+            };
+            if !text.is_empty()
                 && u.label
                     .as_ref()
-                    .is_none_or(|(t, p, _)| *t != style.label || *p != label_px)
+                    .is_none_or(|(t, p, _)| *t != text || *p != label_px)
             {
-                u.label = native::text_mask(&style.label, label_px)
-                    .map(|m| (style.label.clone(), label_px, m));
+                u.label = native::text_mask(&text, label_px).map(|m| (text.clone(), label_px, m));
             }
             let state = SpriteState {
                 pressed,
@@ -563,8 +611,11 @@ mod render {
                         )
                     })
                     .collect(),
+                locate: u
+                    .locate_from
+                    .map(|t| now.duration_since(t).as_secs_f32() / LOCATE.as_secs_f32()),
             };
-            let label = if style.label.is_empty() {
+            let label = if text.is_empty() {
                 None
             } else {
                 u.label.as_ref().map(|l| &l.2)
@@ -754,6 +805,18 @@ mod tests {
             s.sprite_renders < 5,
             "sprite re-rendered on every move: {s:?}"
         );
+        let renders = s.sprite_renders;
+        h.locate("t", "Test");
+        h.locate("nobody", "Nobody");
+        // The pulse keeps re-rendering for its whole length; debug builds on a busy machine are slow.
+        let until = std::time::Instant::now() + Duration::from_millis(900);
+        while h.stats().sprite_renders <= renders + 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(h.flush(Duration::from_secs(2)));
+        let s = h.stats();
+        assert_eq!(s.locates, 1, "only the visible pointer pulses: {s:?}");
+        assert!(s.sprite_renders > renders + 2, "pulse must animate: {s:?}");
         h.update(vec![PointerFrame {
             id: "t".into(),
             x: -30000.0,

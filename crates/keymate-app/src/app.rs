@@ -507,6 +507,14 @@ impl App {
         self.host
             .set_looks(looks, unassigned, self.routing.hide_system_cursor);
         self.host.set_shortcuts(shortcuts);
+        self.host.set_find_pointer(
+            self.routing.find_pointer_double_ctrl,
+            self.config
+                .profiles
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone()))
+                .collect(),
+        );
         if self.host.sharing() {
             self.host.configure(&self.route_config());
             self.apply_workspace_bounds();
@@ -736,6 +744,7 @@ impl App {
                     }
                 }
                 TrayCmd::PauseSeats(on) => crate::seats::set_paused(on),
+                TrayCmd::LocateAll => self.find_pointer(None),
                 TrayCmd::ClearInk => {
                     self.host.clear_ink();
                     self.set_status("Annotations cleared.", Tone::Muted);
@@ -781,7 +790,27 @@ impl App {
                     Tone::Muted,
                 );
             }
+            "Find my pointer" => self.find_pointer(Some(user)),
             _ => {}
+        }
+    }
+
+    /// Pulses one person's pointer (`Some`) or everyone's (`None`) so they can spot it.
+    pub(crate) fn find_pointer(&mut self, user: Option<&str>) {
+        if !self.host.sharing() {
+            self.set_status(
+                "Pointers are shown while sharing is on. Start sharing first.",
+                Tone::Muted,
+            );
+            return;
+        }
+        match user {
+            Some(u) => {
+                self.host.locate(u);
+            }
+            None => {
+                self.host.locate_all();
+            }
         }
     }
 

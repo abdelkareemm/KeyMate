@@ -254,6 +254,13 @@ impl App {
                     if theme::button(ui, &p, Kind::Secondary, "Edit people", true).clicked() {
                         self.page = Page::Users;
                     }
+                    if sharing
+                        && theme::button(ui, &p, Kind::Secondary, "Find pointers", true)
+                            .on_hover_text("Pulses every pointer for a second. Each person can also tap Ctrl twice on their own keyboard.")
+                            .clicked()
+                    {
+                        self.find_pointer(None);
+                    }
                     if theme::button(ui, &p, Kind::Link, "Run setup", !sharing)
                         .on_disabled_hover_text("Stop sharing first")
                         .clicked()
@@ -780,6 +787,13 @@ impl App {
                         self.identify_user = prof.id.clone();
                         self.host.identify(Some((prof.id.clone(), IdentifyKind::Any)));
                         self.page = Page::Devices;
+                    }
+                    if self.host.sharing()
+                        && theme::button(ui, &p, Kind::Secondary, "Find pointer", true)
+                            .on_hover_text(format!("Pulses {}'s pointer for a second.", prof.name))
+                            .clicked()
+                    {
+                        self.find_pointer(Some(&prof.id));
                     }
                     if theme::button(ui, &p, Kind::Secondary, "Export…", true).clicked() {
                         let def = format!("{}.keymate-profile.json", prof.name.replace(|c: char| !c.is_alphanumeric(), "-"));
@@ -2496,6 +2510,26 @@ impl App {
                     self.set_status("Defaults restored.", Tone::Muted);
                 }
             });
+        });
+        theme::section(ui, &p, "Find my pointer", None);
+        theme::card(ui, &p, |ui| {
+            let mut on = self.routing.find_pointer_double_ctrl;
+            if theme::switch(
+                ui,
+                &p,
+                &mut on,
+                "Tap Ctrl twice on your own keyboard to pulse your pointer",
+            )
+            .changed()
+            {
+                self.routing.find_pointer_double_ctrl = on;
+                self.routing_changed();
+            }
+            ui.label(
+                RichText::new("Only the person who tapped sees their pointer pulse, with their name. Ctrl used in shortcuts or with a click never triggers it. \"Find my pointer\" can also be a personal shortcut, and the tray has \"Show everyone's pointer\".")
+                    .size(12.5)
+                    .color(p.muted),
+            );
         });
         theme::section(ui, &p, "Privacy", None);
         theme::card(ui, &p, |ui| {

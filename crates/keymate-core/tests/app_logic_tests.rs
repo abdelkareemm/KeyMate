@@ -38,7 +38,30 @@ fn routing_settings_missing_file_gives_defaults() {
             && s.presentation_pointer_only
             && s.presentation_tool == "Pen"
             && !s.sdk_enabled
+            && s.find_pointer_double_ctrl
     );
+}
+
+#[test]
+fn routing_settings_from_older_file_turn_find_pointer_on() {
+    let t = TempDir::new();
+    let path = t.0.join("old.json");
+    fs::write(
+        &path,
+        r#"{"Version":1,"RouteMouse":true,"SdkEnabled":false}"#,
+    )
+    .unwrap();
+    let (s, problem) = RoutingSettings::load(&path);
+    assert!(problem.is_none() && s.find_pointer_double_ctrl);
+    let off = RoutingSettings {
+        find_pointer_double_ctrl: false,
+        ..Default::default()
+    };
+    off.save(&path).unwrap();
+    assert!(fs::read_to_string(&path)
+        .unwrap()
+        .contains("\"FindPointerDoubleCtrl\": false"));
+    assert!(!RoutingSettings::load(&path).0.find_pointer_double_ctrl);
 }
 
 #[test]

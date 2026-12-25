@@ -62,7 +62,8 @@ While sharing:
 - **Typing.** Your keys go to the window you last clicked, even when someone else's window is in front.
 - **Dragging.** While one person drags, others can still click (Settings → *Allow clicks while someone else drags*).
 - **Hover.** The Windows pointer stays with whoever moved last for a short *hover hand-off delay*, so menus and tooltips do not flicker.
-- **Personal shortcuts.** On Settings, each person can bind shortcuts such as *Toggle label*, *Toggle cursor*, *Clear annotations* or *Next presentation tool* that only their own keyboard triggers.
+- **Personal shortcuts.** On Settings, each person can bind shortcuts such as *Toggle label*, *Toggle cursor*, *Clear annotations* *Next presentation tool* or *Find my pointer* that only their own keyboard triggers.
+- **Find my pointer.** Lost your pointer among the others? Tap **Ctrl twice** quickly on your own keyboard: your pointer pulses with shrinking rings and shows your name for about a second. Nobody else's pointer changes. Ctrl used in a shortcut (Ctrl+C), held down or with a click never triggers it. **Find pointer** on the People page pulses one person, **Find pointers** on Overview and **Show everyone's pointer** in the tray pulse everyone. Turn the gesture off under Settings → *Find my pointer*.
 
 Sharing pauses by itself when the screen layout changes, a device disconnects, the session locks or Windows goes to sleep.
 

@@ -100,6 +100,16 @@ pub struct SpriteState {
     pub ripple: Option<f32>,
     /// Trail points relative to the hotspot with their age in 0..1 (1 = expired).
     pub trail: Vec<(f32, f32, f32)>,
+    /// 0..1 progress of the "find my pointer" pulse, if one is animating.
+    pub locate: Option<f32>,
+}
+
+/// Outer radius of the find-my-pointer pulse at its start, in multiples of the cursor size.
+pub const LOCATE_REACH: f32 = 3.4;
+
+/// Ring radius at progress `k` (0..1): from `LOCATE_REACH` down to just around the cursor.
+fn locate_radius(s: f32, k: f32) -> f32 {
+    s * (LOCATE_REACH - 0.15 - (LOCATE_REACH - 0.85) * k)
 }
 
 pub fn outline_color(fill: Rgba) -> Rgba {
@@ -136,7 +146,11 @@ pub fn render(
         0.0
     };
     let effect = if style.click_indicator { s * 0.95 } else { 0.0 };
-    let pad = (3.0 * scale + ow).ceil().max(effect);
+    // The canvas only needs to hold the current (shrinking) outer ring.
+    let reach = state.locate.map_or(0.0, |t| {
+        locate_radius(s, t.clamp(0.0, 1.0)) + 6.0 * scale + 2.0
+    });
+    let pad = (3.0 * scale + ow).ceil().max(effect).max(reach);
     // Extent of the trail relative to the hotspot.
     let (mut tx0, mut ty0, mut tx1, mut ty1) = (0f32, 0f32, 0f32, 0f32);
     for &(x, y, _) in &state.trail {
@@ -182,6 +196,29 @@ pub fn render(
                 r * (0.45 + 0.55 * fade),
                 color.with_alpha(0.55 * fade),
             );
+        }
+    }
+
+    // Find-my-pointer: a soft halo plus two rings that shrink onto the hotspot.
+    if let Some(t) = state.locate {
+        let t = t.clamp(0.0, 1.0);
+        let fade = if t > 0.8 { (1.0 - t) / 0.2 } else { 1.0 };
+        canvas.fill_circle(hx, hy, s * 0.9, color.with_alpha(0.18 * fade));
+        for (lag, alpha) in [(0.0f32, 0.95f32), (0.22, 0.6)] {
+            if t < lag {
+                continue;
+            }
+            let k = ((t - lag) / (1.0 - lag)).clamp(0.0, 1.0);
+            let r = locate_radius(s, k);
+            let w = (3.5 * scale) * (1.0 - 0.5 * k);
+            canvas.ring(
+                hx,
+                hy,
+                r + w,
+                w + 2.0 * scale,
+                oc.with_alpha(0.55 * alpha * fade),
+            );
+            canvas.ring(hx, hy, r, w, color.with_alpha(alpha * fade));
         }
     }
 
@@ -442,6 +479,40 @@ mod tests {
             sp.canvas
                 .alpha_at((sp.hot_x - 3) as usize, (sp.hot_y - 3) as usize),
             0
+        );
+    }
+
+    #[test]
+    fn locate_pulse_grows_sprite_and_keeps_hotspot() {
+        let st = CursorStyle::default();
+        let idle = render(&st, 1.0, &SpriteState::default(), None);
+        let start = render(
+            &st,
+            1.0,
+            &SpriteState {
+                locate: Some(0.0),
+                ..Default::default()
+            },
+            None,
+        );
+        let end = render(
+            &st,
+            1.0,
+            &SpriteState {
+                locate: Some(0.7),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(start.canvas.width > idle.canvas.width * 2);
+        assert_ne!(start.canvas.px, end.canvas.px, "rings must move");
+        // The outer ring at the start sits near the sprite edge; the shape stays at the hotspot.
+        assert!(start.hot_x > (st.size * 2.5) as i32);
+        assert!(
+            start
+                .canvas
+                .alpha_at(start.hot_x as usize + 1, start.hot_y as usize + 4)
+                > 0
         );
     }
 
