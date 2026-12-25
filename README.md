@@ -1,8 +1,45 @@
 # KeyMate
 
-KeyMate lets two or more people use **one Windows 11 desktop at the same time**, each with their own keyboard, mouse, touchpad or touchscreen. Every person gets a coloured, labelled cursor of their own, can point, click, drag and type in a different window than the other people, and normal Windows apps keep working — there is no second login, no virtual machine and no screen splitting unless you ask for it.
+**One desktop, many hands.** KeyMate lets two or more people use **one Windows desktop at the same time**, each with their own keyboard, mouse, touchpad or touchscreen. Everyone gets a coloured, labelled pointer of their own and can point, click, drag and type in a different window from everyone else, while ordinary Windows apps keep working. There is no second login, no virtual machine, and no split screen unless you want one.
 
-> Status (2026-12-24): the shared-desktop router is implemented and passes automated end-to-end tests that use **virtual** test devices. It has **not yet been verified on physical multi-device hardware**. See [PROGRESS.md](PROGRESS.md) and [docs/hardware-verification.md](docs/hardware-verification.md).
+<p align="center">
+  <img src="docs/media/keymate-demo.gif" alt="Illustration: three people with their own coloured pointers typing into two windows and drawing at the same time" width="720"><br>
+  <sub>Illustration of the idea (drawn, not a screen recording). <a href="docs/media/keymate-demo.mp4">Watch the 35-second tour (MP4)</a>, which also shows the real app.</sub>
+</p>
+
+> **Status (0.3.x, December 2026):** every automated test passes, including end-to-end routing tests with **virtual** test devices, a 30-minute stress soak, and install, upgrade and uninstall of the MSI. It has **not yet been verified with physical multi-device hardware**. Builds are **unsigned**, so SmartScreen may warn. See [PROGRESS.md](PROGRESS.md) and [docs/hardware-verification.md](docs/hardware-verification.md).
+
+## Highlights
+
+| | |
+|---|---|
+| ![Overview page](docs/media/overview-dark.png) | **See who is sharing.** The Overview shows each person, their devices, whether their pointer is active and which window they are typing into. A large **Start shared desktop** button starts sharing and **Ctrl+Alt+F11** stops it from any keyboard. |
+| ![First-run setup](docs/media/setup-wizard.png) | **Set up in a minute.** The first-run setup asks who is sharing the PC, then has each person move their mouse and press a key to claim their devices, choose a colour and try a live isolation test. Nothing you type is kept. |
+| ![People page](docs/media/people.png) | **Your own pointer.** Each person has a colour (with a contrast check), a name label, pointer size, shape, speed, scroll speed, trails and click ripples. Profiles can be exported and imported. |
+| ![Devices page](docs/media/devices.png) | **Every device belongs to someone.** Assign each mouse, touchpad and keyboard by picking a person and using the device. Hot-plugged and reconnected devices keep their owner. |
+| ![Collaboration page](docs/media/collaboration.png) | **Work together.** A shared note where everyone types at once with their own caret, per-person clipboards, and optional **AI agent seats** (Claude Code, Codex and others via `KeyMate.Mcp.exe`) and **remote seats** on your local network. They are off until you allow them, and each new connection asks you first. |
+| ![Diagnostics in the light theme](docs/media/diagnostics-light.png) | **Light and dark themes, honest diagnostics.** Router and hook counters, input-service health, device counts, memory and CPU are shown live, and you can export a report. Diagnostics never contain typed text. |
+
+### What you can do
+
+- **Shared desktop (default):** anyone can use any window, and two people can type into two different windows at the same time. When one person drags, the others can still click.
+- **Same app together:** two people can work in different parts of the same app where the app allows it. See the [compatibility matrix](docs/compatibility.md).
+- **Workspaces (optional):** layouts include side by side, top and bottom, one monitor each, and presenter and audience. You can also keep a pointer inside its own region.
+- **Presentation mode:** presenters get pointers, a laser and ink, and clicks never reach the apps underneath.
+- **Per-person clipboards:** each person's Ctrl+C and Ctrl+V use their own clipboard, and you can pass a copy to someone else.
+- **Find my pointer:** tap Ctrl twice on your own keyboard and only your pointer pulses and shows your name.
+- **Per-person shortcuts:** shortcuts can be set per person, and KeyMate warns when one clashes with a Windows shortcut.
+- **AI agent seats:** an AI agent gets its own pointer and keyboard, waits while a person is using the same window, is rate-limited and can be paused from the tray. See [docs/AGENTS-SEATS.md](docs/AGENTS-SEATS.md).
+- **Remote participants:** someone on your local network joins with a 6-digit code over an encrypted screen stream, after you approve them. See [docs/REMOTE.md](docs/REMOTE.md).
+- **Safe by design:** emergency stop, a watchdog that restores input after a crash, a Start-menu "Restore normal input" entry, safe mode, and automatic pausing before sleep or lock.
+
+## Install
+
+1. Download `KeyMate-Setup-x64.msi` (or the portable zip) from the latest release, and check it against `SHA256SUMS.txt`.
+2. Run the installer. It installs per user, so you don't need admin rights. It adds the Start-menu entries **KeyMate** and **Restore normal input**.
+3. Start KeyMate and follow the setup. The full guide is in [docs/user-guide.md](docs/user-guide.md).
+
+Uninstalling stops KeyMate and restores normal input first. Your settings in `%LOCALAPPDATA%\KeyMate` are kept.
 
 ## How it works
 
@@ -35,21 +72,22 @@ Default mode is **shared desktop**: anyone can use any window. Window/app owners
 ## Build
 
 KeyMate is written in Rust (the original C#/C version is preserved at git tag `legacy-csharp-0.2.0`).
-Requirements: Windows 11 x64, Rust 1.85+ with the `i686-pc-windows-msvc` target (32-bit hook), Visual Studio 2022 Build Tools (MSVC linker), PowerShell 7.
+Requirements: Windows 11 x64, Rust 1.93 (pinned in rust-toolchain.toml) with the `i686-pc-windows-msvc` target (32-bit hook), Visual Studio 2022 Build Tools (MSVC linker), PowerShell 7.
 
 ```powershell
-cargo test --workspace                                   # unit/integration tests (211)
+cargo test --workspace                                   # unit/integration tests (260+)
 pwsh crates/keymate-hook/stage.ps1 -Profile release      # build + stage 32/64-bit hook next to the binaries
 pwsh scripts/build-release-rust.ps1                      # dist/KeyMate-Setup-x64.msi, portable zip, SHA256SUMS.txt
-target/release/keymate-e2e.exe --json out.json           # router end-to-end (54 checks, virtual devices; needs KeyMate.TestTarget32.exe from the i686 build of keymate-e2e)
+target/release/keymate-e2e.exe --json out.json           # router end-to-end (60 checks, virtual devices; needs KeyMate.TestTarget32.exe from the i686 build of keymate-e2e)
 target/release/keymate-e2e.exe --perf                    # router latency/CPU
 dist/portable/KeyMate.exe --selftest-routing out.json    # app routing self-test (12 checks)
+target/release/keymate-e2e.exe --stress out.json --minutes 1   # stress suite (needs an otherwise idle desktop)
 pwsh scripts/test-recovery-rust.ps1; pwsh scripts/test-installer-rust.ps1
 ```
 
 Architecture and per-component docs: `docs/rust/` (start with `MIGRATION-CONTRACT.md`, `PARITY.md`, `PERFORMANCE.md`).
 
-## Install and run
+## Install and run (details)
 
 - **Installer:** run `dist/KeyMate-Setup-x64.msi` (per-user, installs to `%LOCALAPPDATA%\KeyMate\Application`, no admin rights). It adds Start-menu entries "KeyMate" and "Restore normal input"; uninstalling stops KeyMate and restores input first.
 - **Portable:** unzip `dist/KeyMate-Portable-x64.zip` and run `KeyMate.exe`; run `KeyMate.Recovery.exe --recover` to restore input.
@@ -71,5 +109,10 @@ Then follow the setup wizard: [docs/user-guide.md](docs/user-guide.md).
 | `crates/keymate-uia` | `KeyMate.AutomationHost.exe` UI Automation worker |
 | `crates/keymate-sample-whiteboard` | KeyMate-aware sample app |
 | `crates/keymate-e2e` | Router end-to-end, perf and compatibility harness |
+| `crates/keymate-mcp` | `KeyMate.Mcp.exe` MCP server for AI agent seats |
+| `crates/keymate-remote` | Encrypted LAN screen stream and `KeyMate.Remote.exe` viewer |
 | `installer/`, `scripts/` | WiX MSI and build/test scripts |
+| `docs/media/` | README screenshots and demo video |
 
+
+Changes per release: [CHANGELOG.md](CHANGELOG.md). Testing guide: [docs/TESTING.md](docs/TESTING.md).

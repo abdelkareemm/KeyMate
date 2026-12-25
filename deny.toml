@@ -9,7 +9,12 @@ all-features = true
 yanked = "deny"
 # Unmaintained notices fail only for crates we depend on directly; transitive ones (e.g. ttf-parser via egui) are reported in docs/security-audit.md.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3 (via spake2 in keymate-remote): the AVX-512 scalar-multiplication bug only affects
+    # builds made with a nightly compiler on 4.0.0-4.1.3. KeyMate is built with the pinned stable 1.93.0
+    # toolchain (rust-toolchain.toml), so the AVX-512 backend is never compiled. Remove once spake2 moves to dalek >= 5.1.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in dalek 4.x; KeyMate builds on stable 1.93.0" },
+]
 
 [licenses]
 # Permissive licenses compatible with shipping KeyMate under MIT.
@@ -29,6 +34,8 @@ allow = [
     "OFL-1.1",
     "Ubuntu-font-1.0",
     "LicenseRef-UFL-1.0",
+    # Independent JPEG Group licence (jpeg-encoder, used by keymate-remote): permissive, attribution in docs.
+    "IJG",
 ]
 confidence-threshold = 0.9
 

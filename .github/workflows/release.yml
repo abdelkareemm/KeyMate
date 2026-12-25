@@ -13,6 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history + build-N tags for the release notes
       - name: Rust toolchain (x64 + i686)
         shell: pwsh
         run: |
@@ -31,9 +33,6 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Runner identity (diagnostic)
-        shell: pwsh
-        run: whoami /user /groups /fo list | Select-String -Pattern 'SID|Group Name|Mandatory'
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast
       - name: Dependency audit
@@ -47,12 +46,20 @@ jobs:
       - name: Installer static checks
         shell: pwsh
         run: ./scripts/test-installer-rust.ps1 -StaticOnly
+      - name: Release title and notes
+        id: notes
+        shell: pwsh
+        run: |
+          ./scripts/release-notes.ps1 -Build ${{ github.run_number }} -NotesFile dist/RELEASE-NOTES.md -TitleFile dist/RELEASE-TITLE.txt
+          "title=$(Get-Content dist/RELEASE-TITLE.txt -Raw)" >> $env:GITHUB_OUTPUT
+          Get-Content dist/RELEASE-TITLE.txt; Get-Content dist/RELEASE-NOTES.md
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: KeyMate build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.notes.outputs.title }}
           prerelease: true
-          body: Automated unsigned build of ${{ github.sha }}. Hardware multi-device behaviour is not verified by CI.
+          body_path: dist/RELEASE-NOTES.md
           files: |
             dist/KeyMate-Setup-x64.msi
             dist/KeyMate-Portable-x64.zip
