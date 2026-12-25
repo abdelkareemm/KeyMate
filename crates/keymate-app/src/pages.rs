@@ -160,7 +160,7 @@ fn slider(
 }
 
 impl App {
-    fn person_name(&self, id: &str) -> String {
+    pub(crate) fn person_name(&self, id: &str) -> String {
         self.config
             .profile(id)
             .map(|p| p.name.clone())
@@ -617,6 +617,18 @@ impl App {
                             }
                         });
                         theme::field_row(ui, &p, "Initials", LABEL_W, |ui| {
+                            let r = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut edit.initials)
+                                        .desired_width(60.0)
+                                        .char_limit(3),
+                                )
+                                .on_hover_text("Shown on this person's pointer badge and cards.");
+                            if r.lost_focus() && edit.initials.trim().is_empty() {
+                                edit.initials = logic::initials_for(&edit.name);
+                            }
+                        });
+                        theme::field_row(ui, &p, "Initials", LABEL_W, |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut edit.initials)
                                     .desired_width(80.0)
@@ -712,6 +724,43 @@ impl App {
                             0.05,
                             "×",
                         );
+                        let mut dbl = edit.double_click_milliseconds.clamp(100, 2000) as f64;
+                        // Applies to this person's clicks in background windows; the foreground pointer uses the
+                        // Windows double-click setting.
+                        if slider(
+                            ui,
+                            &p,
+                            "Double-click speed",
+                            &mut dbl,
+                            200.0..=1500.0,
+                            50.0,
+                            " ms",
+                        ) {
+                            edit.double_click_milliseconds = dbl as i32;
+                        }
+                        theme::field_row(ui, &p, "Preferred apps", LABEL_W, |ui| {
+                            let id = egui::Id::new(("preferred-apps", &edit.id));
+                            let mut buf = ui
+                                .data_mut(|d| d.get_temp::<String>(id))
+                                .unwrap_or_else(|| edit.preferred_applications.join(", "));
+                            let r = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut buf)
+                                        .hint_text("e.g. notepad, chrome")
+                                        .desired_width(ui.available_width().min(320.0)),
+                                )
+                                .on_hover_text(
+                                    "With window ownership on, new windows of these programs belong to this person.",
+                                );
+                            if r.changed() {
+                                edit.preferred_applications = logic::parse_app_list(&buf);
+                            }
+                            if r.has_focus() {
+                                ui.data_mut(|d| d.insert_temp(id, buf));
+                            } else {
+                                ui.data_mut(|d| d.remove::<String>(id));
+                            }
+                        });
                         theme::field_row(ui, &p, "Pointer shape", LABEL_W, |ui| {
                             let mut shape = Shape::parse(edit.cursor_shape.as_str());
                             let opts: Vec<(Shape, String)> = Shape::ALL
@@ -1348,6 +1397,38 @@ impl App {
                 self.config.ownership_enabled = on;
                 self.changed();
             }
+            ui.label(
+                RichText::new("While on, only a window's owner can click, scroll or type in it. Anyone else gets a \"request control\" prompt the owner can allow for 2 minutes.")
+                    .size(12.5)
+                    .color(p.muted),
+            );
+            if on {
+                ui.add_space(4.0);
+                let mut borders = self.routing.window_borders;
+                if theme::switch(
+                    ui,
+                    &p,
+                    &mut borders,
+                    "Colour owned window frames (Windows 11)",
+                )
+                .changed()
+                {
+                    self.routing.window_borders = borders;
+                    self.routing_changed();
+                }
+                let mut auto = self.routing.auto_assign_new_windows;
+                if theme::switch(
+                    ui,
+                    &p,
+                    &mut auto,
+                    "New windows belong to the person who used KeyMate last",
+                )
+                .changed()
+                {
+                    self.routing.auto_assign_new_windows = auto;
+                    self.routing_changed();
+                }
+            }
             ui.add_space(6.0);
             theme::field_row(ui, &p, "Act as", LABEL_W, |ui| {
                 let cur = self.act_as.clone();
@@ -1380,17 +1461,21 @@ impl App {
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.set_max_width(ui.available_width() - 330.0);
+                        ui.set_max_width(ui.available_width() - 440.0);
                         ui.add(
                             egui::Label::new(theme::semibold(&w.title, 13.5).color(p.text))
                                 .truncate(),
                         );
                         let exe = w.exe.rsplit('\\').next().unwrap_or(&w.exe).to_string();
                         let rule = logic::match_rule(&self.config.application_rules, &w.exe);
-                        let owner = rule
-                            .and_then(|r| r.owner_id.as_deref())
-                            .map(|o| format!(" · owned by {}", self.person_name(o)))
-                            .unwrap_or_default();
+                        let claim = crate::ownership::snapshot().windows.get(&w.hwnd).cloned();
+                        let owner = match &claim {
+                            Some(o) => format!(" · this window: {}", self.person_name(o)),
+                            None => rule
+                                .and_then(|r| r.owner_id.as_deref())
+                                .map(|o| format!(" · owned by {}", self.person_name(o)))
+                                .unwrap_or_default(),
+                        };
                         ui.label(
                             RichText::new(format!(
                                 "{exe} · {:.0}×{:.0}{owner}",
@@ -1418,10 +1503,32 @@ impl App {
                                 platform::move_window(w.hwnd, r);
                             }
                         }
-                        let owned = logic::match_rule(&self.config.application_rules, &w.exe)
-                            .is_some_and(|r| r.owner_id.is_some());
+                        let rule = logic::match_rule(&self.config.application_rules, &w.exe);
+                        let owned = rule.is_some_and(|r| r.owner_id.is_some());
+                        let locked = rule.is_some_and(|r| {
+                            r.locked && r.owner_id.as_deref().is_some_and(|o| o != self.act_as)
+                        });
+                        let instance = crate::ownership::snapshot().windows.get(&w.hwnd).cloned();
+                        if let Some(o) = instance {
+                            let mine = o == self.act_as;
+                            if theme::button(ui, &p, Kind::Secondary, "Release window", mine)
+                                .on_disabled_hover_text("Only the person who claimed this window can release it")
+                                .clicked()
+                            {
+                                crate::ownership::claim_window(w.hwnd, None);
+                            }
+                        } else if theme::button(ui, &p, Kind::Secondary, "Claim window", self.config.ownership_enabled && !locked)
+                            .on_hover_text("Only this window, not the whole program; kept until KeyMate closes")
+                            .on_disabled_hover_text("Turn on ownership rules first (or the program is locked to its owner)")
+                            .clicked()
+                        {
+                            crate::ownership::claim_window(w.hwnd, Some(&self.act_as));
+                        }
                         if owned {
-                            if theme::button(ui, &p, Kind::Secondary, "Release", true).clicked() {
+                            if theme::button(ui, &p, Kind::Secondary, "Release", !locked)
+                                .on_disabled_hover_text("Locked to its owner; turn off \"Locked to owner\" in Application rules")
+                                .clicked()
+                            {
                                 let key = logic::normalize_executable(&w.exe);
                                 for r in self
                                     .config
@@ -1433,7 +1540,7 @@ impl App {
                                 }
                                 self.changed();
                             }
-                        } else if theme::button(ui, &p, Kind::Primary, "Claim", true).clicked() {
+                        } else if theme::button(ui, &p, Kind::Primary, "Claim", !locked).clicked() {
                             self.save_rule(
                                 &w.exe,
                                 Some(self.act_as.clone()),
@@ -1494,11 +1601,15 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.add_space(186.0);
-                    theme::switch(ui, &p, &mut r.shared, "Shared");
+                    theme::switch(ui, &p, &mut r.shared, "Shared").on_hover_text(
+                        "Everyone may use it; the owner only gets the coloured frame",
+                    );
                     ui.add_space(10.0);
-                    theme::switch(ui, &p, &mut r.locked, "Locked to owner");
+                    theme::switch(ui, &p, &mut r.locked, "Locked to owner")
+                        .on_hover_text("Nobody else can claim or release it from this page");
                     ui.add_space(10.0);
-                    theme::switch(ui, &p, &mut r.restricted, "Restricted");
+                    theme::switch(ui, &p, &mut r.restricted, "Restricted")
+                        .on_hover_text("The owner cannot hand out temporary access");
                 });
                 ui.add_space(4.0);
                 ui.separator();
@@ -1624,11 +1735,44 @@ impl App {
                 )
                 .clicked()
                 {
+                    let before: std::collections::HashSet<isize> =
+                        platform::top_windows().into_iter().map(|w| w.hwnd).collect();
                     match platform::launch(self.launch_path.trim()) {
-                        Ok(()) => self.set_status("Program started.", Tone::Success),
+                        Ok(pid) => {
+                            let who = self.launch_for.clone();
+                            let name = who.as_deref().and_then(|u| self.config.profile(u)).map(|p| p.name.clone());
+                            if let Some(u) = who {
+                                self.launches.push(crate::app::PendingLaunch {
+                                    pid,
+                                    exe: self.launch_path.trim().to_string(),
+                                    user: u,
+                                    before,
+                                    until: std::time::Instant::now()
+                                        + std::time::Duration::from_secs(20),
+                                });
+                            }
+                            match name {
+                                Some(n) => self.set_status(
+                                    format!("Program started for {n}; its window opens in their region."),
+                                    Tone::Success,
+                                ),
+                                None => self.set_status("Program started.", Tone::Success),
+                            }
+                        }
                         Err(e) => self.set_status(format!("Could not start it: {e}"), Tone::Danger),
                     }
                 }
+            });
+            ui.horizontal(|ui| {
+                ui.label(theme::muted(&p, "For"));
+                let cur = self.launch_for.clone().unwrap_or_default();
+                if let Some(v) = self.person_combo(ui, "launch-for", &cur, true, 200.0) {
+                    self.launch_for = v;
+                }
+                ui.label(theme::muted(
+                    &p,
+                    "The first window moves into that person's region and, with ownership on, belongs to them.",
+                ));
             });
         });
     }
@@ -1853,7 +1997,7 @@ impl App {
                         ui,
                         &p,
                         "Conflict policy",
-                        Some("Applies to windows with an owner or a coordinated rule."),
+                        Some("Applies when ownership rules are on and someone uses a window another person owns."),
                     );
                     let opts: Vec<(ConflictPolicy, String)> = ConflictPolicy::ALL
                         .iter()

@@ -47,6 +47,9 @@ pub type SeatFactory =
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub port: u16,
+    /// Address to listen on: every interface by default (remote people join over the LAN); tests use loopback
+    /// so no firewall prompt appears.
+    pub bind: std::net::IpAddr,
     /// Accept only private, link-local and loopback addresses.
     pub lan_only: bool,
     /// Stream width in pixels (aspect kept).
@@ -65,6 +68,7 @@ impl Default for HostConfig {
     fn default() -> Self {
         HostConfig {
             port: crate::DEFAULT_PORT,
+            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             lan_only: true,
             max_width: 1600,
             fps: 15,
@@ -231,7 +235,7 @@ impl Host {
     /// Binds the port (all interfaces; non-LAN peers are refused when `lan_only`) and starts
     /// listening.
     pub fn start(cfg: HostConfig, factory: SeatFactory) -> Result<Host> {
-        let listener = TcpListener::bind(("0.0.0.0", cfg.port))?;
+        let listener = TcpListener::bind((cfg.bind, cfg.port))?;
         let addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
         let shared = Arc::new(Shared {

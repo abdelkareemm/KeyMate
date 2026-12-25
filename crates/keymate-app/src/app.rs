@@ -105,6 +105,16 @@ pub struct Options {
     pub capture: Option<PathBuf>,
 }
 
+/// A program started for one person from the Applications page, waiting for its first window.
+pub(crate) struct PendingLaunch {
+    pub pid: u32,
+    pub exe: String,
+    pub user: String,
+    pub until: Instant,
+    /// Windows that already existed, so an older window of the same program is never taken.
+    pub before: std::collections::HashSet<isize>,
+}
+
 pub struct App {
     pub(crate) host: Host,
     events: Receiver<UiEvent>,
@@ -138,9 +148,16 @@ pub struct App {
     pub(crate) region_text: HashMap<String, String>,
     pub(crate) new_rule: String,
     pub(crate) launch_path: String,
+    pub(crate) launch_for: Option<String>,
+    pub(crate) launches: Vec<PendingLaunch>,
     pub(crate) tool: Tool,
     pub(crate) keep_inside: bool,
     pub(crate) act_as: String,
+    /// Optional ownership upkeep (borders, auto-assign, expired claims), about once a second.
+    own_tick: Instant,
+    own_known: std::collections::HashSet<isize>,
+    /// Refused interactions waiting for the owner's answer ("request control").
+    pub(crate) requests: Vec<crate::ownership::Denial>,
     pub(crate) automation: crate::automation::Automation,
     pub(crate) automation_user: String,
     pub(crate) problems: Vec<String>,
@@ -230,6 +247,7 @@ pub fn route_config(
         virtual_test_devices: false,
         per_user_clipboard: config.clipboard_mode
             != keymate_core::model::ClipboardMode::SharedSystem,
+        window_ownership: config.ownership_enabled,
     }
 }
 
@@ -357,9 +375,14 @@ impl App {
             region_text: HashMap::new(),
             new_rule: String::new(),
             launch_path: String::new(),
+            launch_for: None,
+            launches: Vec::new(),
             tool,
             keep_inside: false,
             act_as: first_user,
+            own_tick: Instant::now(),
+            own_known: std::collections::HashSet::new(),
+            requests: Vec::new(),
             problems,
             watchdog,
             heartbeat_path,
@@ -448,6 +471,11 @@ impl App {
         let mut shortcuts: HashMap<String, Vec<(Chord, String)>> = HashMap::new();
         for p in &self.config.profiles {
             sens.insert(p.id.clone(), p.sensitivity);
+            sens.insert(keymate_core::routing::scroll_key(&p.id), p.scroll_speed);
+            sens.insert(
+                keymate_core::routing::double_click_key(&p.id),
+                p.double_click_milliseconds as f64,
+            );
             looks.insert(
                 p.id.clone(),
                 PointerLook {
@@ -502,6 +530,14 @@ impl App {
                 .iter()
                 .map(|p| (p.id.clone(), p.name.clone()))
                 .collect(),
+        );
+        crate::ownership::set_rules(
+            self.config.ownership_enabled,
+            self.config.application_rules.clone(),
+            self.config.conflict_policy,
+            Duration::from_millis(
+                self.config.conflict_timeout_milliseconds.clamp(100, 60_000) as u64
+            ),
         );
         self.host.set_maps(owners, sens);
         self.host
@@ -564,7 +600,8 @@ impl App {
     pub(crate) fn apply_workspace_bounds(&self) {
         for p in &self.config.profiles {
             let b = if p.restrict_to_workspace {
-                p.workspace.filter(|w| w.is_valid())
+                p.workspace
+                    .and_then(|w| logic::region_on_screen(w, &self.monitors))
             } else {
                 None
             };
@@ -628,6 +665,9 @@ impl App {
 
     pub(crate) fn pause(&mut self, reason: &str) {
         let was = self.host.sharing();
+        crate::ownership::clear_borders();
+        crate::ownership::clear_grants();
+        self.requests.clear();
         self.host.identify(None);
         self.host.stop_routing();
         self.host.set_presentation(None);
@@ -688,12 +728,188 @@ impl App {
         self.set_status(format!("Layout applied: {name}."), Tone::Success);
     }
 
+    /// Optional-ownership upkeep: expired claims, owner-coloured frames, auto-assigning new windows and the
+    /// "request control" prompt. Does nothing while ownership rules are off.
+    fn ownership_tick(&mut self, ctx: &egui::Context) {
+        for d in crate::ownership::take_denials() {
+            if !self
+                .requests
+                .iter()
+                .any(|r| r.user == d.user && r.window == d.window)
+            {
+                self.requests.push(d);
+            }
+        }
+        self.requests.truncate(4);
+        if !self.requests.is_empty() {
+            self.request_window(ctx);
+        }
+        if !self.launches.is_empty() {
+            self.place_launches();
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if !self.config.ownership_enabled {
+            if !self.own_known.is_empty() {
+                crate::ownership::clear_borders();
+                self.own_known.clear();
+            }
+            return;
+        }
+        if self.own_tick.elapsed() < Duration::from_secs(1) {
+            ctx.request_repaint_after(Duration::from_secs(1));
+            return;
+        }
+        self.own_tick = Instant::now();
+        ctx.request_repaint_after(Duration::from_secs(1));
+        crate::ownership::prune(platform::window_exists);
+        let wins: Vec<(isize, String)> = platform::top_windows()
+            .into_iter()
+            .map(|w| (w.hwnd, w.exe))
+            .collect();
+        let sharing = self.host.sharing();
+        if sharing && !self.own_known.is_empty() {
+            let newest = if self.routing.auto_assign_new_windows {
+                self.host
+                    .snapshot()
+                    .into_iter()
+                    .filter(|x| x.last_activity_ms > 0)
+                    .min_by_key(|x| x.last_activity_ms)
+                    .map(|x| x.user_id)
+            } else {
+                None
+            };
+            let policy = crate::ownership::snapshot();
+            for (w, exe) in &wins {
+                if self.own_known.contains(w) || policy.owner_of(*w, exe).is_some() {
+                    continue;
+                }
+                // A person's preferred applications open as theirs; otherwise the most recent person, if asked.
+                let owner = logic::preferred_owner(&self.config.profiles, exe).or(newest.clone());
+                if let Some(user) = owner {
+                    crate::ownership::claim_window(*w, Some(&user));
+                }
+            }
+        }
+        self.own_known = wins.iter().map(|(w, _)| *w).collect();
+        self.own_known.insert(0);
+        let profiles = &self.config.profiles;
+        crate::ownership::paint_borders(
+            &wins,
+            |id| {
+                profiles
+                    .iter()
+                    .find(|p| p.id == id)
+                    .and_then(|p| logic::parse_hex(&p.color))
+            },
+            self.routing.window_borders && sharing,
+        );
+    }
+
+    /// Moves the first window of a program started "for" someone into their region and claims it.
+    fn place_launches(&mut self) {
+        if self.launches.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let wins = platform::top_windows();
+        let mut done = Vec::new();
+        for (i, l) in self.launches.iter().enumerate() {
+            // Programs such as Notepad hand off to another process; fall back to the same program's newest window.
+            let w = wins
+                .iter()
+                .find(|w| platform::window_pid(w.hwnd) == l.pid)
+                .or_else(|| {
+                    let key = logic::process_key(&l.exe);
+                    wins.iter()
+                        .find(|w| logic::process_key(&w.exe) == key && !l.before.contains(&w.hwnd))
+                });
+            if let Some(w) = w {
+                if let Some(r) = self.config.profile(&l.user).and_then(|p| p.workspace) {
+                    if r.is_valid() {
+                        platform::move_window(w.hwnd, r);
+                    }
+                }
+                if self.config.ownership_enabled {
+                    crate::ownership::claim_window(w.hwnd, Some(&l.user));
+                }
+                done.push(i);
+            } else if now > l.until {
+                done.push(i);
+            }
+        }
+        for i in done.into_iter().rev() {
+            self.launches.remove(i);
+        }
+    }
+
+    fn request_window(&mut self, ctx: &egui::Context) {
+        let p = self.p;
+        let Some(d) = self.requests.first().cloned() else {
+            return;
+        };
+        let who = self.person_name(&d.user);
+        let owner = self.person_name(&d.owner);
+        let app = d.exe.rsplit('\\').next().unwrap_or(&d.exe).to_string();
+        let restricted = crate::ownership::snapshot()
+            .owner_of(d.window, &d.exe)
+            .is_some_and(|(_, r)| r);
+        let mut answer = None;
+        egui::Window::new("Request control")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(340.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{who} wants to use {app}, which belongs to {owner}."
+                    ))
+                    .color(p.text),
+                );
+                ui.label(
+                    egui::RichText::new("Allowing lets them use this window for 2 minutes.")
+                        .size(12.5)
+                        .color(p.muted),
+                );
+                if restricted {
+                    ui.label(
+                        egui::RichText::new(
+                            "This program is restricted to its owner, so it cannot be lent out.",
+                        )
+                        .size(12.5)
+                        .color(p.muted),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if !restricted
+                        && theme::button(ui, &p, theme::Kind::Primary, "Allow 2 minutes", true)
+                            .clicked()
+                    {
+                        answer = Some(true);
+                    }
+                    let no = if restricted { "OK" } else { "Not now" };
+                    if theme::button(ui, &p, theme::Kind::Secondary, no, true).clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if let Some(yes) = answer {
+            if yes {
+                crate::ownership::grant(&d.user, d.window, "");
+                self.set_status(format!("{who} may use {app} for 2 minutes."), Tone::Success);
+            }
+            self.requests.remove(0);
+        }
+    }
+
     // ---- events -----------------------------------------------------------------------------
 
     fn handle_events(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 UiEvent::Emergency(reason) => {
+                    crate::ownership::clear_borders();
                     crate::remote::stop_all("Emergency stop at the host (Ctrl+Alt+F11)");
                     self.host.set_collaboration(false);
                     self.collab_on = false;
@@ -791,6 +1007,49 @@ impl App {
                 );
             }
             "Find my pointer" => self.find_pointer(Some(user)),
+            "Claim or release window" | "Move window to my region" => {
+                let at = self.host.snapshot().into_iter().find(|x| x.user_id == user);
+                let w = at.map_or(0, |x| platform::top_window_at(x.x, x.y));
+                if w == 0 || platform::window_pid(w) == std::process::id() {
+                    self.set_status(
+                        format!("{name}: point at a program window first."),
+                        Tone::Muted,
+                    );
+                } else if action == "Move window to my region" {
+                    match self.config.profile(user).and_then(|p| p.workspace) {
+                        Some(r) if r.is_valid() => {
+                            platform::move_window(w, r);
+                        }
+                        _ => self.set_status(
+                            format!("{name} has no region yet (Workspaces page)."),
+                            Tone::Muted,
+                        ),
+                    }
+                } else if !self.config.ownership_enabled {
+                    self.set_status(
+                        "Turn on ownership rules on the Applications page to claim windows.",
+                        Tone::Muted,
+                    );
+                } else {
+                    let policy = crate::ownership::snapshot();
+                    match policy.windows.get(&w).cloned() {
+                        Some(o) if o == user => {
+                            crate::ownership::claim_window(w, None);
+                            self.set_status(format!("{name} released the window."), Tone::Muted);
+                        }
+                        Some(o) => self.set_status(
+                            format!("That window belongs to {}.", self.person_name(&o)),
+                            Tone::Muted,
+                        ),
+                        None => {
+                            crate::ownership::claim_window(w, Some(user));
+                            self.set_status(format!("{name} claimed the window."), Tone::Muted);
+                        }
+                    }
+                }
+            }
+            "Open applications" => self.page = Page::Applications,
+            "Stop sharing" => self.pause(&format!("Stopped by {name}'s shortcut.")),
             _ => {}
         }
     }
@@ -843,7 +1102,13 @@ impl App {
             if now != self.monitors {
                 self.monitors = now;
                 if self.host.sharing() {
-                    self.pause("Sharing paused because the display layout changed. Start again when the screens are ready.");
+                    // The router re-clamps pointers itself on WM_DISPLAYCHANGE; drop regions that left the screen so
+                    // nobody is confined to a monitor that is gone.
+                    self.apply_workspace_bounds();
+                    self.set_status(
+                        "The display layout changed. Pointers were moved onto the screens that remain.",
+                        Tone::Muted,
+                    );
                 }
             }
         }
@@ -1282,6 +1547,7 @@ impl eframe::App for App {
                 },
             ));
         }
+        self.ownership_tick(ctx);
         self.setup_window(ctx);
         self.power_events(ctx);
         crate::seats::approval_window(ctx, &self.p);
@@ -1294,6 +1560,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.flush_saves(true);
+        crate::ownership::clear_borders();
         crate::sdk::set_enabled(false);
         crate::remote::shutdown();
         crate::seats::shutdown();

@@ -365,6 +365,48 @@ pub fn exe_of(pid: u32) -> String {
     }
 }
 
+/// Top-level window under a screen point, or 0.
+pub fn top_window_at(x: f64, y: f64) -> isize {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    // SAFETY: plain value calls; a null result is handled.
+    unsafe {
+        let h = WindowFromPoint(POINT {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        });
+        if h.is_null() {
+            return 0;
+        }
+        GetAncestor(h, GA_ROOT) as isize
+    }
+}
+
+/// True while the handle names an existing window.
+pub fn window_exists(hwnd: isize) -> bool {
+    // SAFETY: IsWindow accepts any value.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd as HWND) != 0 }
+}
+
+/// Process id owning a window (0 for a stale handle).
+pub fn window_pid(hwnd: isize) -> u32 {
+    let mut pid = 0u32;
+    // SAFETY: GetWindowThreadProcessId tolerates stale handles.
+    unsafe { GetWindowThreadProcessId(hwnd as HWND, &mut pid) };
+    pid
+}
+
+/// Tints a window frame (`DWMWA_BORDER_COLOR`, Windows 11) or restores the default with `None`. Best effort.
+pub fn set_border_color(hwnd: isize, rgb: Option<(u8, u8, u8)>) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    let v: u32 = match rgb {
+        Some((r, g, b)) => r as u32 | (g as u32) << 8 | (b as u32) << 16,
+        None => 0xFFFF_FFFF,
+    };
+    // SAFETY: 4-byte COLORREF passed by pointer; DWM validates the handle.
+    unsafe { DwmSetWindowAttribute(hwnd as HWND, 34, &v as *const u32 as *const _, 4) == 0 }
+}
+
 /// Visible, titled, non-tool top-level windows of other processes.
 pub fn top_windows() -> Vec<TopWindow> {
     unsafe extern "system" fn cb(h: HWND, data: LPARAM) -> i32 {
@@ -435,10 +477,11 @@ pub fn move_window(hwnd: isize, r: RectD) -> bool {
     }
 }
 
-pub fn launch(path: &str) -> Result<(), String> {
+/// Starts a program and returns its process id.
+pub fn launch(path: &str) -> Result<u32, String> {
     std::process::Command::new(path)
         .spawn()
-        .map(|_| ())
+        .map(|c| c.id())
         .map_err(|e| e.to_string())
 }
 

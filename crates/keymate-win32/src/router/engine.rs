@@ -25,6 +25,7 @@ pub(super) const ROUTE_COORDINATED: u8 = 2;
 pub(super) const ROUTE_CLAIMED: u8 = 3;
 
 const BUTTON_DOWN_MSG: [u32; 5] = [0x0201, 0x0204, 0x0207, 0x020B, 0x020B];
+const BUTTON_DBLCLK_MSG: [u32; 5] = [0x0203, 0x0206, 0x0209, 0x020D, 0x020D];
 const BUTTON_UP_MSG: [u32; 5] = [0x0202, 0x0205, 0x0208, 0x020C, 0x020C];
 const SPEED_TABLE: [f64; 20] = [
     0.03125, 0.0625, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25,
@@ -67,6 +68,12 @@ pub(super) struct User {
     pub bounds: Option<RectI>,
     pub pointer_only: bool,
     pub sensitivity: f64,
+    /// Wheel multiplier (profile "Scroll speed").
+    pub scroll: f64,
+    /// Double-click time for this person's posted clicks (ms; profile "Double-click speed").
+    pub dbl_ms: u32,
+    /// Last posted button press, to turn a quick second press into a double-click message.
+    pub last_post_down: Option<super::PostDown>,
     /// Keys of this user waiting in the ordered action queue.
     pub queued: u32,
     /// Moved during the current batch (system move / posted move pending until the batch ends).
@@ -336,6 +343,9 @@ impl Router {
         for u in &mut self.users {
             u.pointer_only = self.opts.pointer_only_users.contains(&u.id);
             u.sensitivity = (self.sensitivity_of)(&u.id).clamp(0.1, 5.0);
+            u.scroll = (self.sensitivity_of)(&super::scroll_key(&u.id)).clamp(0.1, 5.0);
+            u.dbl_ms =
+                super::double_click_ms((self.sensitivity_of)(&super::double_click_key(&u.id)));
         }
     }
 
@@ -442,6 +452,9 @@ impl Router {
             bounds: None,
             pointer_only: self.opts.pointer_only_users.contains(id),
             sensitivity: (self.sensitivity_of)(id).clamp(0.1, 5.0),
+            scroll: (self.sensitivity_of)(&super::scroll_key(id)).clamp(0.1, 5.0),
+            dbl_ms: super::double_click_ms((self.sensitivity_of)(&super::double_click_key(id))),
+            last_post_down: None,
             queued: 0,
             moved: false,
         });
@@ -673,6 +686,18 @@ impl Router {
 
     pub(super) fn is_claimed(&self, top: isize) -> bool {
         self.claimed(top)
+    }
+
+    /// False when optional window ownership keeps user `u` out of top-level window `top`.
+    pub(super) fn may_use(&self, u: usize, top: isize) -> bool {
+        let Some(f) = &self.opts.window_access else {
+            return true;
+        };
+        if top == 0 {
+            return true;
+        }
+        let id = self.users[u].id.clone();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&id, top))).unwrap_or(true)
     }
 
     // ------------------------------------------------------------------ mouse
@@ -918,6 +943,15 @@ impl Router {
             if (self.users[u].injected | self.users[u].posted) & bit != 0 {
                 return;
             }
+            if self.opts.window_access.is_some()
+                && self.users[u].injected | self.users[u].posted == 0
+            {
+                let target = self.window_at(self.users[u].x, self.users[u].y);
+                if !self.may_use(u, win::root(target)) {
+                    Shared::inc(&self.shared.c.mouse_denied);
+                    return;
+                }
+            }
             if self.drag.is_none() || self.drag == Some(u) {
                 self.move_system(u);
                 self.hover = Some(u);
@@ -938,7 +972,29 @@ impl Router {
                 self.users[u].posted |= bit;
                 Shared::inc(&self.shared.c.background_clicks);
                 let mk = buttons_to_mk(self.users[u].posted);
-                self.post_mouse(core, u, t, BUTTON_DOWN_MSG[i], mk, xbutton(i));
+                // Each person's own quick second press is a double-click, whatever others clicked between.
+                let here = super::PostDown {
+                    at_ms: tick_ms(),
+                    button: i as u8,
+                    target: t,
+                    x: self.users[u].x.round() as i32,
+                    y: self.users[u].y.round() as i32,
+                };
+                let dbl = self.users[u].last_post_down.is_some_and(|prev| {
+                    super::is_double_click(
+                        &prev,
+                        &here,
+                        self.users[u].dbl_ms,
+                        win::double_click_box(),
+                    )
+                }) && win::wants_double_clicks(t);
+                self.users[u].last_post_down = (!dbl).then_some(here);
+                let msg = if dbl {
+                    BUTTON_DBLCLK_MSG[i]
+                } else {
+                    BUTTON_DOWN_MSG[i]
+                };
+                self.post_mouse(core, u, t, msg, mk, xbutton(i));
                 self.set_key_target(u, t);
             }
         } else if self.users[u].injected & bit != 0 {
@@ -961,6 +1017,17 @@ impl Router {
     }
 
     fn wheel(&mut self, core: &mut ServiceCore, u: usize, delta: i16, horizontal: bool) {
+        let delta = super::scale_wheel(delta, self.users[u].scroll);
+        if delta == 0 {
+            return;
+        }
+        if self.opts.window_access.is_some() {
+            let target = self.window_at(self.users[u].x, self.users[u].y);
+            if !self.may_use(u, win::root(target)) {
+                Shared::inc(&self.shared.c.mouse_denied);
+                return;
+            }
+        }
         if self.drag.is_none() || self.drag == Some(u) {
             self.move_system(u);
             self.hover = Some(u);

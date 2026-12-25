@@ -4,8 +4,8 @@ Checklist mapped to the sections of `masterprompt.md` (the spec; kept locally, n
 **[x]** implemented and tested automatically · **[~]** implemented, needs physical-hardware confirmation or has a
 documented limit · **[ ]** not done · **[n/a]** intentionally not done (reason given).
 
-Evidence commands are in `HANDOFF.md` and `README.md`. "E2E" = `keymate-e2e` (60 functional checks with virtual
-devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
+Evidence commands are in `HANDOFF.md` and `README.md`. "E2E" = `keymate-e2e` (64 functional checks with virtual
+devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audit: docs/LAUNCH-AUDIT.md.
 
 ## §4 Architecture research
 - [x] Approaches compared and chosen (docs/architecture-feasibility.md, docs/rust/ROUTER.md): LL mouse hook blocks
@@ -67,11 +67,13 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
   overrides, watchdog fail-open, hook reinstall, 1 ms wakeup coalescing (docs/rust/ROUTER.md).
 
 ## §14 Window ownership and focus
-- [x] Optional ownership (off by default): claim/release/move windows, claimed windows skipped for others;
-  focus follows each person's own clicks without stealing others' targets.
+- [x] Optional ownership (off by default), enforced by the router for clicks, wheel and keys: program rules
+  (owner, shared, locked, restricted), per-window claims, preferred apps, owner-coloured frames (Windows 11),
+  request-control prompt; focus follows each person's own clicks. E2E ownership checks (launch audit).
 
 ## §15 Conflict resolution
-- [x] Leases and policies (first come, request control, handoff), automatic arbitration of simultaneous drags.
+- [x] Leases and policies (first interaction with timeout, owner priority, explicit hand-off, shared) applied by
+  `ownership::Policy::decide`; automatic arbitration of simultaneous drags.
 
 ## §16 Application compatibility
 - [x] Compatibility classes and per-app rules; measured matrix (docs/compatibility.md): FullyIndependent Win32
@@ -80,7 +82,8 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
 - [x] UI Automation actions at a pointer (Invoke/Toggle/Select/Scroll/SetValue, password fields refused).
 
 ## §17 Workspaces and monitors
-- [x] Monitor map, presets, regions, saved layouts, reconcile on monitor changes.
+- [x] Monitor map, presets, regions, saved layouts, launcher "for" a person, reconcile on monitor changes
+  without stopping sharing.
 
 ## §18 Clipboard
 - [x] Per-person clipboards on the shared desktop (clipboard broker swaps each person's copy in before their paste;
@@ -129,7 +132,7 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (12 checks).
   after wake, asks after unlock (crates/keymate-app/src/power.rs, 5 unit tests). Manual check still to do on hardware.
 - [x] Visual QA via `KeyMate.exe --capture` at 900x560 to 1280x860, 150 % scaling, light/dark, 8 people with long
   names: overflow fixed on all pages.
-- [x] 215 unit/integration tests (`cargo test --workspace`), E2E 60/60, compat 11/11, selftest 12/12, recovery
+- [x] 283 unit/integration tests (`cargo test --workspace`), E2E 64/64, compat 11/11, selftest 13/13, recovery
   12/12, installer 25/25, perf harness.
 - [~] Hardware verification checklist (docs/hardware-verification.md) needs a person with two physical keyboard and
   mouse sets.

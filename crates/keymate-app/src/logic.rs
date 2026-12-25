@@ -121,7 +121,7 @@ pub fn initials_for(name: &str) -> String {
 
 // ---- shortcuts --------------------------------------------------------------------------------
 
-pub const SHORTCUT_ACTIONS: [&str; 7] = [
+pub const SHORTCUT_ACTIONS: [&str; 11] = [
     "Toggle cursor",
     "Toggle label",
     "Toggle boundaries",
@@ -129,6 +129,10 @@ pub const SHORTCUT_ACTIONS: [&str; 7] = [
     "Clear annotations",
     "Next presentation tool",
     "Find my pointer",
+    "Claim or release window",
+    "Move window to my region",
+    "Open applications",
+    "Stop sharing",
 ];
 
 const MOD_CTRL: u8 = 1;
@@ -452,6 +456,38 @@ pub fn match_rule<'a>(
 }
 
 /// Lowercase process name without `.exe`, the router's per-app key.
+/// First person who lists this program among their preferred applications (names like `notepad`,
+/// `notepad.exe` or a full path all match).
+pub fn preferred_owner(profiles: &[keymate_core::model::UserProfile], exe: &str) -> Option<String> {
+    let key = process_key(exe);
+    if key.is_empty() {
+        return None;
+    }
+    profiles
+        .iter()
+        .find(|p| {
+            p.preferred_applications
+                .iter()
+                .any(|a| process_key(a) == key)
+        })
+        .map(|p| p.id.clone())
+}
+
+/// Parses the comma- or line-separated preferred applications field.
+pub fn parse_app_list(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in s
+        .split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    {
+        if !out.iter().any(|x| process_key(x) == process_key(a)) {
+            out.push(a.to_string());
+        }
+    }
+    out
+}
+
 pub fn process_key(executable: &str) -> String {
     let file = executable
         .rsplit(['\\', '/'])
@@ -470,6 +506,24 @@ pub struct Monitor {
     pub id: String,
     pub bounds: RectD,
     pub primary: bool,
+}
+
+/// A region that still overlaps the current screens (half a pixel of area counts), or `None` when the
+/// region now lies entirely off-screen and confining a pointer to it would trap it.
+pub fn region_on_screen(region: RectD, monitors: &[Monitor]) -> Option<RectD> {
+    if !region.is_valid() {
+        return None;
+    }
+    monitors
+        .iter()
+        .any(|m| {
+            let w = (region.x + region.width).min(m.bounds.x + m.bounds.width)
+                - region.x.max(m.bounds.x);
+            let h = (region.y + region.height).min(m.bounds.y + m.bounds.height)
+                - region.y.max(m.bounds.y);
+            w >= 1.0 && h >= 1.0
+        })
+        .then_some(region)
 }
 
 pub fn virtual_bounds(monitors: &[Monitor]) -> RectD {
@@ -763,6 +817,27 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 #[cfg(test)]
+mod region_tests {
+    use super::*;
+
+    #[test]
+    fn regions_off_screen_are_dropped() {
+        let m = vec![Monitor {
+            id: "a".into(),
+            bounds: RectD::new(0.0, 0.0, 1920.0, 1080.0),
+            primary: true,
+        }];
+        let left = RectD::new(0.0, 0.0, 960.0, 1080.0);
+        assert_eq!(region_on_screen(left, &m), Some(left));
+        let gone = RectD::new(1920.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(region_on_screen(gone, &m), None);
+        assert_eq!(region_on_screen(RectD::new(0.0, 0.0, 0.0, 5.0), &m), None);
+        let partial = RectD::new(1800.0, 0.0, 400.0, 400.0);
+        assert_eq!(region_on_screen(partial, &m), Some(partial));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::KeyMateConfig;
@@ -995,5 +1070,33 @@ mod tests {
         assert_eq!(activity_text(Some(90_000)), "used 1 min ago");
         assert_eq!(activity_text(None), "not used since KeyMate started");
         assert_eq!(plural(1, "device", "devices"), "1 device");
+    }
+}
+
+#[cfg(test)]
+mod preferred_tests {
+    use super::*;
+
+    #[test]
+    fn preferred_apps_pick_an_owner() {
+        let a = keymate_core::model::UserProfile {
+            id: "u1".into(),
+            preferred_applications: parse_app_list("Notepad.exe, chrome;; notepad\ncode"),
+            ..Default::default()
+        };
+        assert_eq!(a.preferred_applications, ["Notepad.exe", "chrome", "code"]);
+        let b = keymate_core::model::UserProfile {
+            id: "u2".into(),
+            preferred_applications: vec![r"C:\Tools\calc.exe".into()],
+            ..Default::default()
+        };
+        let ps = [a, b];
+        assert_eq!(
+            preferred_owner(&ps, r"C:\Windows\notepad.exe").as_deref(),
+            Some("u1")
+        );
+        assert_eq!(preferred_owner(&ps, "CALC.EXE").as_deref(), Some("u2"));
+        assert_eq!(preferred_owner(&ps, "explorer.exe"), None);
+        assert_eq!(preferred_owner(&ps, ""), None);
     }
 }

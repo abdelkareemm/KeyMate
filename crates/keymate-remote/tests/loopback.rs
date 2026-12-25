@@ -34,6 +34,7 @@ fn host() -> (Host, Log) {
     let l2 = log.clone();
     let cfg = HostConfig {
         port: 0,
+        bind: std::net::Ipv4Addr::LOCALHOST.into(),
         max_width: 480,
         fps: 30,
         approval_timeout: Duration::from_secs(10),

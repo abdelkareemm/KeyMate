@@ -153,6 +153,35 @@ pub fn set_cursor_pos(x: i32, y: i32) -> bool {
     unsafe { SetCursorPos(x, y) != 0 }
 }
 
+pub fn double_click_time() -> u32 {
+    // SAFETY: plain query.
+    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() }
+        .clamp(100, 5000)
+}
+
+/// Width and height of the rectangle a second click must land in (SM_CXDOUBLECLK / SM_CYDOUBLECLK).
+pub fn double_click_box() -> (i32, i32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    };
+    // SAFETY: plain queries.
+    unsafe {
+        (
+            GetSystemMetrics(SM_CXDOUBLECLK).max(1),
+            GetSystemMetrics(SM_CYDOUBLECLK).max(1),
+        )
+    }
+}
+
+/// Whether the window's class asks for double-click messages (CS_DBLCLKS); others get a plain press,
+/// as Windows itself would deliver.
+pub fn wants_double_clicks(h: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassLongPtrW, CS_DBLCLKS, GCL_STYLE};
+    // SAFETY: plain query; an invalid handle returns 0.
+    let style = unsafe { GetClassLongPtrW(hwnd(h), GCL_STYLE) } as u32;
+    h != 0 && style & CS_DBLCLKS != 0
+}
+
 pub fn window_from_point(x: i32, y: i32) -> isize {
     // SAFETY: plain query.
     unsafe { WindowFromPoint(POINT { x, y }) as isize }

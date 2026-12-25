@@ -46,6 +46,10 @@ pub struct RoutingSettings {
     pub presentation_tool: String,
     /// Local SDK pipe for KeyMate-aware apps. Off by default.
     pub sdk_enabled: bool,
+    /// With ownership rules on: tint the frame of owned windows in the owner's colour (Windows 11).
+    pub window_borders: bool,
+    /// With ownership rules on: a window that opens while sharing belongs to the person who acted last.
+    pub auto_assign_new_windows: bool,
     /// Find my pointer: tapping Ctrl twice on a person's own keyboard pulses their pointer.
     /// Missing in older files, so it defaults to on.
     pub find_pointer_double_ctrl: bool,
@@ -65,6 +69,8 @@ impl Default for RoutingSettings {
             presentation_click_through: Vec::new(),
             presentation_tool: "Pen".into(),
             sdk_enabled: false,
+            window_borders: true,
+            auto_assign_new_windows: false,
             find_pointer_double_ctrl: true,
         }
     }
@@ -188,4 +194,15 @@ impl RoutingSettings {
         }
         r
     }
+}
+
+/// Key under which the router's per-user speed lookup answers a person's wheel multiplier
+/// (the plain user id answers pointer sensitivity).
+pub fn scroll_key(user: &str) -> String {
+    format!("\u{1}wheel:{user}")
+}
+
+/// Key for a person's double-click time (ms) in the same lookup as [`scroll_key`].
+pub fn double_click_key(user: &str) -> String {
+    format!("\u{1}dblclick:{user}")
 }

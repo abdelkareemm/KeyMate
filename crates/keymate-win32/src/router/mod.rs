@@ -58,8 +58,64 @@ pub enum KeyboardDelivery {
 pub type ClaimedWindow = Arc<dyn Fn(isize) -> bool + Send + Sync>;
 /// Device id → user id (None = unassigned).
 pub type OwnerOf = Arc<dyn Fn(&str) -> Option<Arc<str>> + Send + Sync>;
-/// User id → pointer sensitivity multiplier (clamped 0.1..=5).
+/// Key under which [`SensitivityOf`] answers a user's wheel multiplier (missing → 1.0).
+pub fn scroll_key(user: &str) -> String {
+    // Same format as keymate_core::routing::scroll_key (checked by the app's tests).
+    format!("\u{1}wheel:{user}")
+}
+
+/// Key under which [`SensitivityOf`] answers a user's double-click time in ms (missing or out of range →
+/// the Windows setting).
+pub fn double_click_key(user: &str) -> String {
+    // Same format as keymate_core::routing::double_click_key (checked by the app's tests).
+    format!("\u{1}dblclick:{user}")
+}
+
+/// Double-click time for a lookup answer: 100..=2000 ms, else the Windows setting.
+pub fn double_click_ms(v: f64) -> u32 {
+    if v.is_finite() && (100.0..=2000.0).contains(&v) {
+        v.round() as u32
+    } else {
+        win::double_click_time()
+    }
+}
+
+/// A posted button press remembered for double-click detection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PostDown {
+    pub at_ms: u64,
+    pub button: u8,
+    pub target: isize,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Same button, same window, within the time and the Windows double-click rectangle.
+pub fn is_double_click(prev: &PostDown, now: &PostDown, ms: u32, (bw, bh): (i32, i32)) -> bool {
+    prev.button == now.button
+        && prev.target == now.target
+        && now.at_ms.saturating_sub(prev.at_ms) <= ms as u64
+        && (prev.x - now.x).abs() <= bw / 2
+        && (prev.y - now.y).abs() <= bh / 2
+}
+
+/// Scales one wheel notch by a person's scroll speed (0 when it rounds away).
+pub fn scale_wheel(delta: i16, speed: f64) -> i16 {
+    let s = if speed.is_finite() {
+        speed.clamp(0.1, 5.0)
+    } else {
+        1.0
+    };
+    (delta as f64 * s)
+        .round()
+        .clamp(i16::MIN as f64, i16::MAX as f64) as i16
+}
+
+/// User id → pointer sensitivity multiplier (clamped 0.1..=5); also answers [`scroll_key`] lookups.
 pub type SensitivityOf = Arc<dyn Fn(&str) -> f64 + Send + Sync>;
+/// (user id, top-level window) → may this user click, scroll or type there? Used for optional window ownership;
+/// a panic counts as allowed (fail open).
+pub type WindowAccess = Arc<dyn Fn(&str, isize) -> bool + Send + Sync>;
 
 /// Router configuration; see [`RouterHandle::configure`].
 #[derive(Clone)]
@@ -87,6 +143,8 @@ pub struct RouterOptions {
     /// Users whose pointer is logical only (presentation / annotation); nothing reaches applications.
     pub pointer_only_users: HashSet<Arc<str>>,
     pub claimed_window: Option<ClaimedWindow>,
+    /// Optional window-ownership check; `None` = every user may use every window.
+    pub window_access: Option<WindowAccess>,
     pub system_pointer_interval_ms: u32,
     pub drag_pointer_interval_ms: u32,
     /// Give each user their own clipboard (see [`crate::clipboard`]); needs keyboard routing.
@@ -120,6 +178,7 @@ impl Default for RouterOptions {
             isolate_foreground_modifiers: true,
             pointer_only_users: HashSet::new(),
             claimed_window: None,
+            window_access: None,
             system_pointer_interval_ms: 8,
             drag_pointer_interval_ms: 2,
             per_user_clipboard: false,
@@ -145,6 +204,7 @@ impl std::fmt::Debug for RouterOptions {
             )
             .field("pointer_only_users", &self.pointer_only_users)
             .field("claimed_window", &self.claimed_window.is_some())
+            .field("window_access", &self.window_access.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -187,6 +247,8 @@ pub struct RouterStats {
     pub system_pointer_moves: u64,
     pub coalesced_pointer_moves: u64,
     pub mouse_claimed: u64,
+    /// Clicks and wheel turns refused because another person owns the window.
+    pub mouse_denied: u64,
     pub post_failures: u64,
     pub key_queries: u64,
     pub keys_native: u64,
@@ -195,6 +257,8 @@ pub struct RouterStats {
     pub keys_coordinated_immersive: u64,
     pub keys_modifier_isolated: u64,
     pub keys_claimed: u64,
+    /// Keys refused because another person owns the window.
+    pub keys_denied: u64,
     /// Paste shortcuts held until the user's clipboard was swapped in.
     pub paste_waits: u64,
     pub keys_redirected: u64,
@@ -224,6 +288,7 @@ pub(crate) struct Counters {
     pub system_pointer_moves: AtomicU64,
     pub coalesced_pointer_moves: AtomicU64,
     pub mouse_claimed: AtomicU64,
+    pub mouse_denied: AtomicU64,
     pub post_failures: AtomicU64,
     pub key_queries: AtomicU64,
     pub keys_native: AtomicU64,
@@ -232,6 +297,7 @@ pub(crate) struct Counters {
     pub keys_coordinated_immersive: AtomicU64,
     pub keys_modifier_isolated: AtomicU64,
     pub keys_claimed: AtomicU64,
+    pub keys_denied: AtomicU64,
     pub paste_waits: AtomicU64,
     pub keys_redirected: AtomicU64,
     pub stale_queries: AtomicU64,
@@ -494,6 +560,7 @@ impl RouterHandle {
             system_pointer_moves: c.system_pointer_moves.load(Relaxed),
             coalesced_pointer_moves: c.coalesced_pointer_moves.load(Relaxed),
             mouse_claimed: c.mouse_claimed.load(Relaxed),
+            mouse_denied: c.mouse_denied.load(Relaxed),
             post_failures: c.post_failures.load(Relaxed),
             key_queries: c.key_queries.load(Relaxed),
             keys_native: c.keys_native.load(Relaxed),
@@ -502,6 +569,7 @@ impl RouterHandle {
             keys_coordinated_immersive: c.keys_coordinated_immersive.load(Relaxed),
             keys_modifier_isolated: c.keys_modifier_isolated.load(Relaxed),
             keys_claimed: c.keys_claimed.load(Relaxed),
+            keys_denied: c.keys_denied.load(Relaxed),
             paste_waits: c.paste_waits.load(Relaxed),
             keys_redirected: c.keys_redirected.load(Relaxed),
             stale_queries: c.stale_queries.load(Relaxed),
@@ -636,5 +704,67 @@ impl RouterHandle {
 impl Drop for RouterHandle {
     fn drop(&mut self) {
         self.detach();
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+
+    #[test]
+    fn scroll_speed_scales_notches() {
+        assert_eq!(scale_wheel(120, 1.0), 120);
+        assert_eq!(scale_wheel(-120, 2.0), -240);
+        assert_eq!(scale_wheel(120, 0.25), 30);
+        assert_eq!(scale_wheel(120, 99.0), 600);
+        assert_eq!(scale_wheel(120, f64::NAN), 120);
+        assert_eq!(scale_wheel(30000, 5.0), i16::MAX);
+        assert_ne!(scroll_key("u1"), "u1");
+        assert_ne!(double_click_key("u1"), scroll_key("u1"));
+    }
+
+    #[test]
+    fn posted_double_clicks_are_per_person() {
+        let a = PostDown {
+            at_ms: 1000,
+            button: 0,
+            target: 7,
+            x: 10,
+            y: 10,
+        };
+        let quick = PostDown { at_ms: 1300, ..a };
+        assert!(is_double_click(&a, &quick, 500, (4, 4)));
+        assert!(!is_double_click(
+            &a,
+            &PostDown { at_ms: 1600, ..a },
+            500,
+            (4, 4)
+        ));
+        assert!(!is_double_click(
+            &a,
+            &PostDown { button: 1, ..quick },
+            500,
+            (4, 4)
+        ));
+        assert!(!is_double_click(
+            &a,
+            &PostDown { target: 8, ..quick },
+            500,
+            (4, 4)
+        ));
+        assert!(!is_double_click(
+            &a,
+            &PostDown { x: 14, ..quick },
+            500,
+            (4, 4)
+        ));
+        assert!(is_double_click(
+            &a,
+            &PostDown { x: 12, ..quick },
+            500,
+            (4, 4)
+        ));
+        assert_eq!(double_click_ms(700.0), 700);
+        assert!(double_click_ms(f64::NAN) >= 100);
     }
 }

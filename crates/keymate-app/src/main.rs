@@ -10,6 +10,7 @@ mod findpointer;
 mod host;
 mod icon;
 mod logic;
+mod ownership;
 mod pages;
 mod platform;
 mod power;

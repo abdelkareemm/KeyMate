@@ -100,6 +100,8 @@ pub struct RouteConfig {
     pub virtual_test_devices: bool,
     /// Keep one clipboard per person (router swaps it in before their paste).
     pub per_user_clipboard: bool,
+    /// Optional window ownership is on: the router asks `ownership::may_use` before delivering.
+    pub window_ownership: bool,
 }
 
 impl Default for RouteConfig {
@@ -114,6 +116,7 @@ impl Default for RouteConfig {
             delivery_by_process: Vec::new(),
             virtual_test_devices: false,
             per_user_clipboard: false,
+            window_ownership: false,
         }
     }
 }
@@ -810,6 +813,9 @@ mod adapter {
             virtual_test_devices: cfg.virtual_test_devices,
             per_user_clipboard: cfg.per_user_clipboard,
             claimed_window: Some(Arc::new(crate::sdk::is_claimed)),
+            window_access: cfg
+                .window_ownership
+                .then(|| Arc::new(crate::ownership::may_use) as kw::router::WindowAccess),
             pointer_only_users: cfg
                 .pointer_only_users
                 .iter()
@@ -966,6 +972,10 @@ mod adapter {
                 (
                     "Post failures (elevated windows)",
                     s.post_failures.to_string(),
+                ),
+                (
+                    "Refused by window ownership (clicks / keys)",
+                    format!("{} / {}", s.mouse_denied, s.keys_denied),
                 ),
                 (
                     "Router thread CPU",

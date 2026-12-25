@@ -393,6 +393,18 @@ impl Router {
 
     fn route(&mut self, u: usize, vk: u32) -> u8 {
         let fg_top = win::root(win::foreground());
+        if self.opts.window_access.is_some() && !is_locking_or_system(vk) {
+            let t = self.users[u].key_target;
+            let check = if t != 0 && win::is_window(t) {
+                self.users[u].key_top
+            } else {
+                fg_top
+            };
+            if !self.may_use(u, check) {
+                Shared::inc(&self.shared.c.keys_denied);
+                return ROUTE_CLAIMED;
+            }
+        }
         if self.users[u].key_target == 0 || !win::is_window(self.users[u].key_target) {
             self.users[u].key_target = 0;
             return ROUTE_NATIVE;

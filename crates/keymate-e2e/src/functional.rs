@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use keymate_win32::cursors;
 use keymate_win32::desktop::{monitors, RectI};
-use keymate_win32::router::{ClaimedWindow, RouterOptions};
+use keymate_win32::router::{ClaimedWindow, RouterOptions, WindowAccess};
 
 use crate::inp::*;
 use crate::{exe_dir, owners, spawn_target, Checks, Host};
@@ -379,6 +379,29 @@ fn body(
         "",
     );
 
+    // ---- background double-click: alice's quick second click (posted, during bob's drag) selects a word
+    set_text(ea, "alpha beta gamma");
+    send_msg(ea, 0xB1, 0, 0);
+    let reb = rect(eb);
+    move_to(2, (reb.l + 12) as f64, (reb.t + 12) as f64);
+    down(2);
+    let (wx, wy) = char_pos(ea, 7);
+    move_to(1, wx, wy);
+    down(1);
+    up(1);
+    ms(40);
+    down(1);
+    up(1);
+    ms(200);
+    up(2);
+    ms(150);
+    let (d0, d1) = get_sel(ea);
+    c.check(
+        "background double-click selects a word",
+        d0 == 6 && (d1 == 10 || d1 == 11),
+        format!("sel {d0}-{d1}"),
+    );
+
     // ---- device disconnect: release_user releases keys and buttons held on the user's behalf
     move_to(2, bx, by);
     click(2);
@@ -636,6 +659,58 @@ fn body(
     );
     let mut o = r.options();
     o.claimed_window = None;
+    r.configure(o);
+    set_text(ea, "");
+    set_text(eb, "");
+
+    // ---- optional window ownership (WindowAccess)
+    let owned_top = wa;
+    let mut o = r.options();
+    o.window_access =
+        Some(Arc::new(move |u: &str, h: isize| !(u == "alice" && h == owned_top)) as WindowAccess);
+    r.configure(o);
+    let d0 = r.stats();
+    type_char(1, 'q', false);
+    type_char(2, 'r', false);
+    move_to(1, ax, ay);
+    click(1);
+    wheel(1, -120);
+    ms(250);
+    let d1 = r.stats();
+    c.check(
+        "window ownership: refused user's keys, clicks and wheel are held back",
+        text(ea).is_empty()
+            && d1.keys_denied - d0.keys_denied >= 1
+            && d1.mouse_denied - d0.mouse_denied >= 2,
+        format!(
+            "alice='{}' keys +{} mouse +{}",
+            text(ea),
+            d1.keys_denied - d0.keys_denied,
+            d1.mouse_denied - d0.mouse_denied
+        ),
+    );
+    c.check(
+        "window ownership: the allowed user keeps typing",
+        text(eb) == "r",
+        format!("bob='{}'", text(eb)),
+    );
+    let mut o = r.options();
+    o.window_access = Some(
+        Arc::new(|_u: &str, _h: isize| -> bool { panic!("faulty access check") }) as WindowAccess,
+    );
+    r.configure(o);
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    type_char(1, 's', false);
+    ms(200);
+    std::panic::set_hook(prev_hook);
+    c.check(
+        "window ownership: a panicking check fails open",
+        text(ea) == "s",
+        format!("alice='{}'", text(ea)),
+    );
+    let mut o = r.options();
+    o.window_access = None;
     r.configure(o);
     set_text(ea, "");
     set_text(eb, "");

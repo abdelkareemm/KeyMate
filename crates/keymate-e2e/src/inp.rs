@@ -268,6 +268,18 @@ pub fn set_text(w: isize, s: &str) {
     send_msg(w, 0x0C, 0, t.as_ptr() as isize);
 }
 
+/// Screen position of the middle of character `i` in an Edit control (EM_POSFROMCHAR + ClientToScreen).
+pub fn char_pos(w: isize, i: usize) -> (f64, f64) {
+    let r = send_msg(w, 0xD6, i, 0) as u32;
+    let mut p = POINT {
+        x: (r & 0xFFFF) as i16 as i32 + 3,
+        y: (r >> 16) as i16 as i32 + 6,
+    };
+    // SAFETY: valid out pointer; an invalid handle leaves the point unchanged.
+    unsafe { windows_sys::Win32::Graphics::Gdi::ClientToScreen(h(w), &mut p) };
+    (p.x as f64, p.y as f64)
+}
+
 pub fn get_sel(w: isize) -> (u32, u32) {
     // EM_GETSEL also returns start | end << 16 (no pointers needed across processes).
     let r = send_msg(w, 0xB0, 0, 0) as u32;
