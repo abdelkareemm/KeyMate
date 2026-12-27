@@ -18,13 +18,37 @@ pub mod capture;
 pub mod client;
 pub mod crypto;
 pub mod host;
+pub mod keys;
 pub mod proto;
+pub mod relay;
+pub mod viewer;
 
 /// Default TCP port of the remote host.
 pub const DEFAULT_PORT: u16 = 47411;
 
-/// Protocol version exchanged in the encrypted hello.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// Newest protocol version this build speaks (sent in the encrypted hello).
+///
+/// * 1: 0.3.0 builds up to 28 (Windows only).
+/// * 2: adds the OS names in `Hello`/`Welcome` (shortcut-key matching between Windows and macOS), the
+///   negotiated version in `Welcome`, and ⌘ Command (VK_LWIN) as an allowed key on Mac hosts.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// Oldest protocol version this build still accepts.
+pub const MIN_PROTOCOL_VERSION: u32 = 1;
+
+/// Picks the version both sides speak: the newest version in both `[client_min, client_max]` and
+/// `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]`, or `None` if the ranges do not overlap (the host then
+/// refuses with a message telling the person which side to update). `client_min` 0 means a version 1
+/// client that only speaks `client_max`.
+pub fn negotiate(client_max: u32, client_min: u32) -> Option<u32> {
+    let client_min = if client_min == 0 {
+        client_max
+    } else {
+        client_min
+    };
+    let v = client_max.min(PROTOCOL_VERSION);
+    (v >= client_min.max(MIN_PROTOCOL_VERSION) && client_min <= client_max).then_some(v)
+}
 
 /// Errors of the remote subsystem.
 #[derive(Debug)]
@@ -39,7 +63,7 @@ pub enum Error {
     Protocol(String),
     /// The host refused the connection.
     Denied(String),
-    /// A Windows API failed.
+    /// An OS API failed (Windows or macOS; the name is kept for compatibility).
     Win32(&'static str),
 }
 
@@ -66,3 +90,29 @@ impl From<std::io::Error> for Error {
 
 /// Result alias.
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_negotiation() {
+        assert_eq!(
+            negotiate(PROTOCOL_VERSION, MIN_PROTOCOL_VERSION),
+            Some(PROTOCOL_VERSION)
+        );
+        assert_eq!(negotiate(1, 0), Some(1), "build 28 viewers keep working");
+        assert_eq!(
+            negotiate(PROTOCOL_VERSION + 5, 1),
+            Some(PROTOCOL_VERSION),
+            "newer viewer"
+        );
+        assert_eq!(
+            negotiate(PROTOCOL_VERSION + 5, PROTOCOL_VERSION + 1),
+            None,
+            "too new"
+        );
+        assert_eq!(negotiate(0, 0), None);
+        assert_eq!(negotiate(3, 5), None, "nonsense range");
+    }
+}

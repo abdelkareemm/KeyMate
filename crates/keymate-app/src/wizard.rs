@@ -238,6 +238,8 @@ impl App {
                     .inner_margin(egui::Margin::same(22)),
             )
             .show(ctx, |ui| {
+                #[cfg(target_os = "macos")]
+                crate::permissions::panel(ui);
                 ui.label(theme::muted(&p, format!("Step {n} of {total}")));
                 ui.add_space(6.0);
                 match step {

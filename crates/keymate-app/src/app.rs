@@ -26,12 +26,13 @@ pub enum Page {
     Workspaces,
     Applications,
     Collaboration,
+    RemoteDesktop,
     Diagnostics,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Overview,
         Page::Users,
         Page::Devices,
@@ -40,6 +41,18 @@ impl Page {
         Page::Collaboration,
         Page::Diagnostics,
         Page::Settings,
+        Page::RemoteDesktop,
+    ];
+    pub const SHORTCUT_KEYS: [egui::Key; 9] = [
+        egui::Key::Num1,
+        egui::Key::Num2,
+        egui::Key::Num3,
+        egui::Key::Num4,
+        egui::Key::Num5,
+        egui::Key::Num6,
+        egui::Key::Num7,
+        egui::Key::Num8,
+        egui::Key::Num9,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -49,6 +62,7 @@ impl Page {
             Page::Workspaces => "Workspaces",
             Page::Applications => "Applications",
             Page::Collaboration => "Collaboration",
+            Page::RemoteDesktop => "Remote Desktop",
             Page::Diagnostics => "Diagnostics",
             Page::Settings => "Settings",
         }
@@ -61,6 +75,7 @@ impl Page {
             Page::Workspaces => "workspaces",
             Page::Applications => "applications",
             Page::Collaboration => "collaboration",
+            Page::RemoteDesktop => "remote-desktop",
             Page::Diagnostics => "diagnostics",
             Page::Settings => "settings",
         }
@@ -73,6 +88,7 @@ impl Page {
             Page::Workspaces => icon::MONITOR,
             Page::Applications => icon::APPS,
             Page::Collaboration => icon::PEN,
+            Page::RemoteDesktop => icon::MONITOR,
             Page::Diagnostics => icon::PULSE,
             Page::Settings => icon::SETTINGS,
         }
@@ -85,6 +101,7 @@ impl Page {
             Page::Workspaces => "Optional screen regions for each person",
             Page::Applications => "Who owns which window, and how keys reach each app",
             Page::Collaboration => "Type together with every keyboard at once",
+            Page::RemoteDesktop => "Connect to another computer",
             Page::Diagnostics => "Live routing state, counters and reports",
             Page::Settings => "Appearance, behaviour, startup and backups",
         }
@@ -174,6 +191,8 @@ pub struct App {
     pub(crate) shortcut_draft: HashMap<String, (String, String)>,
     pub(crate) safe: bool,
     pub(crate) setup: Option<crate::wizard::Setup>,
+    #[cfg(feature = "sdk")]
+    remote_viewer: keymate_remote::viewer::Viewer,
 }
 
 pub fn user_color(p: &UserProfile) -> Color32 {
@@ -237,6 +256,8 @@ pub fn route_config(
         }
     }
     RouteConfig {
+        #[cfg(target_os = "macos")]
+        primary_user: config.profiles.first().map(|p| p.id.clone()),
         route_mouse: routing.route_mouse,
         route_keyboard: routing.route_keyboard && !local_suppression,
         hide_system_cursor: routing.hide_system_cursor,
@@ -402,6 +423,8 @@ impl App {
             shortcut_draft: HashMap::new(),
             safe: opts.safe,
             setup: None,
+            #[cfg(feature = "sdk")]
+            remote_viewer: keymate_remote::viewer::Viewer::load(),
         };
         app.devices = app.host.devices();
         app.sync_host();
@@ -1394,18 +1417,8 @@ impl App {
     }
 
     fn keyboard_nav(&mut self, ctx: &egui::Context) {
-        let keys = [
-            egui::Key::Num1,
-            egui::Key::Num2,
-            egui::Key::Num3,
-            egui::Key::Num4,
-            egui::Key::Num5,
-            egui::Key::Num6,
-            egui::Key::Num7,
-            egui::Key::Num8,
-        ];
         ctx.input_mut(|i| {
-            for (n, k) in keys.iter().enumerate() {
+            for (n, k) in Page::SHORTCUT_KEYS.iter().enumerate() {
                 if i.consume_key(egui::Modifiers::CTRL, *k) {
                     self.page = Page::ALL[n];
                 }
@@ -1479,6 +1492,8 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        self.host.pump_overlay();
         if self.startup_ms.is_none() {
             self.startup_ms = Some(self.started.elapsed().as_millis());
         }
@@ -1500,33 +1515,46 @@ impl eframe::App for App {
         self.header(ctx);
         self.status_bar(ctx);
         let p = self.p;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(p.background).inner_margin(Margin {
-                left: 36,
-                right: 24,
-                top: 6,
-                bottom: 0,
-            }))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .id_salt(self.page)
-                    .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width().min(1040.0));
-                        ui.add_space(4.0);
-                        match self.page {
-                            Page::Overview => self.page_overview(ui),
-                            Page::Users => self.page_users(ui),
-                            Page::Devices => self.page_devices(ui),
-                            Page::Workspaces => self.page_workspaces(ui),
-                            Page::Applications => self.page_applications(ui),
-                            Page::Collaboration => self.page_collaboration(ui),
-                            Page::Diagnostics => self.page_diagnostics(ui),
-                            Page::Settings => self.page_settings(ui),
-                        }
-                        ui.add_space(28.0);
-                    });
-            });
+        #[cfg(feature = "sdk")]
+        if self.page == Page::RemoteDesktop {
+            self.remote_viewer.show(ctx);
+        }
+        #[cfg(feature = "sdk")]
+        if self.page != Page::RemoteDesktop {
+            self.remote_viewer.background_tick(ctx);
+        }
+        if self.page != Page::RemoteDesktop || !cfg!(feature = "sdk") {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.background).inner_margin(Margin {
+                    left: 36,
+                    right: 24,
+                    top: 6,
+                    bottom: 0,
+                }))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .id_salt(self.page)
+                        .show(ui, |ui| {
+                            ui.set_max_width(ui.available_width().min(1040.0));
+                            ui.add_space(4.0);
+                            match self.page {
+                                Page::Overview => self.page_overview(ui),
+                                Page::Users => self.page_users(ui),
+                                Page::Devices => self.page_devices(ui),
+                                Page::Workspaces => self.page_workspaces(ui),
+                                Page::Applications => self.page_applications(ui),
+                                Page::Collaboration => self.page_collaboration(ui),
+                                Page::RemoteDesktop => {
+                                    ui.label("Remote support is unavailable in this build.");
+                                }
+                                Page::Diagnostics => self.page_diagnostics(ui),
+                                Page::Settings => self.page_settings(ui),
+                            }
+                            ui.add_space(28.0);
+                        });
+                });
+        }
         if self.host_stale {
             self.sync_host();
         }
@@ -1562,6 +1590,8 @@ impl eframe::App for App {
         self.flush_saves(true);
         crate::ownership::clear_borders();
         crate::sdk::set_enabled(false);
+        #[cfg(feature = "sdk")]
+        self.remote_viewer.disconnect();
         crate::remote::shutdown();
         crate::seats::shutdown();
         self.host.shutdown();
@@ -1676,7 +1706,11 @@ mod tests {
     #[test]
     fn every_page_has_title_slug_and_unique_shortcut() {
         let slugs: std::collections::HashSet<_> = Page::ALL.iter().map(|p| p.slug()).collect();
-        assert_eq!(slugs.len(), 8);
+        assert_eq!(slugs.len(), Page::ALL.len());
+        let shortcuts: std::collections::HashSet<_> = Page::SHORTCUT_KEYS.iter().collect();
+        assert_eq!(shortcuts.len(), Page::ALL.len());
+        assert_eq!(Page::ALL[7], Page::Settings);
+        assert_eq!(Page::ALL[8], Page::RemoteDesktop);
         assert!(Page::ALL
             .iter()
             .all(|p| !p.title().is_empty() && !p.subtitle().is_empty()));

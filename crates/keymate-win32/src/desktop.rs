@@ -16,62 +16,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::util::{window_pid, window_title};
 
-/// Integer rectangle in physical pixels; `right`/`bottom` exclusive.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RectI {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
+pub use keymate_platform::geom::{DesktopWindow, Monitor, RectI};
 
-impl RectI {
-    pub fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
-        Self {
-            left,
-            top,
-            right,
-            bottom,
-        }
-    }
-    pub fn width(&self) -> i32 {
-        self.right - self.left
-    }
-    pub fn height(&self) -> i32 {
-        self.bottom - self.top
-    }
-    pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.left && x < self.right && y >= self.top && y < self.bottom
-    }
-    pub fn is_empty(&self) -> bool {
-        self.right <= self.left || self.bottom <= self.top
-    }
-}
-
-impl From<RECT> for RectI {
-    fn from(r: RECT) -> Self {
-        Self {
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Monitor {
-    pub bounds: RectI,
-    pub work: RectI,
-    pub primary: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct DesktopWindow {
-    pub handle: isize,
-    pub pid: u32,
-    pub title: String,
-    pub bounds: RectI,
+/// RECT → RectI.
+pub fn rect(r: RECT) -> RectI {
+    RectI::new(r.left, r.top, r.right, r.bottom)
 }
 
 /// Makes the process Per-Monitor-V2 DPI aware (call before creating windows). Returns success.
@@ -106,8 +55,8 @@ pub fn monitors() -> Vec<Monitor> {
         // SAFETY: valid monitor handle from the enumeration and an initialized MONITORINFO.
         if unsafe { GetMonitorInfoW(mon, &mut info) } != 0 {
             list.push(Monitor {
-                bounds: info.rcMonitor.into(),
-                work: info.rcWork.into(),
+                bounds: rect(info.rcMonitor),
+                work: rect(info.rcWork),
                 primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
             });
         }
@@ -146,7 +95,7 @@ pub fn enumerate_windows() -> Vec<DesktopWindow> {
                 handle: hwnd as isize,
                 pid: window_pid(hwnd as isize),
                 title,
-                bounds: r.into(),
+                bounds: rect(r),
             });
         }
         1

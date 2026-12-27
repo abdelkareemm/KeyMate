@@ -1,0 +1,17 @@
+[package]
+name = "keymate-macos"
+description = "KeyMate macOS input layer: IOHID attribution, event-tap router, overlays, desktop helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+keymate-platform = { path = "../keymate-platform" }
+keymate-core = { path = "../keymate-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keymate-overlay = { path = "../keymate-overlay" }
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", features = ["libc"] }

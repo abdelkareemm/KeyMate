@@ -2,7 +2,12 @@
 //! Exit code 0 on success, 2 otherwise. KeyMate.exe kills this process if it does not answer in time.
 
 use keymate_uia::protocol::{parse_request, WorkerResponse};
+#[cfg(windows)]
 use keymate_uia::worker::{Automation, MSG_INVALID_REQUEST, MSG_PROVIDER_FAILED};
+#[cfg(not(windows))]
+const MSG_INVALID_REQUEST: &str = "Invalid automation request.";
+#[cfg(not(windows))]
+const MSG_PROVIDER_FAILED: &str = "UI Automation is not available on this operating system.";
 use keymate_uia::MAX_REQUEST_CHARS;
 use std::io::{BufRead, Read, Write};
 use std::process::ExitCode;
@@ -19,6 +24,9 @@ fn read_line() -> Option<String> {
 fn main() -> ExitCode {
     let response = match read_line().as_deref().and_then(parse_request) {
         None => WorkerResponse::fail(MSG_INVALID_REQUEST),
+        #[cfg(not(windows))]
+        Some(_) => WorkerResponse::fail(MSG_PROVIDER_FAILED),
+        #[cfg(windows)]
         Some(req) => match std::panic::catch_unwind(|| Automation::new().map(|a| a.handle(&req))) {
             Ok(Ok(r)) => r,
             _ => WorkerResponse::fail(MSG_PROVIDER_FAILED),

@@ -44,53 +44,7 @@ pub(crate) const WM_KM_COMMAND: u32 = WM_APP + 0x4E;
 /// Ctrl+Alt+F11 hot key id.
 const HOTKEY_ID: i32 = 0x4B4D;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RawPayload {
-    /// `flags` = RAWMOUSE.usFlags (MOUSE_MOVE_ABSOLUTE = 1, MOUSE_VIRTUAL_DESKTOP = 2), `button_flags` =
-    /// usButtonFlags (RI_MOUSE_*), `button_data` = wheel delta.
-    Mouse {
-        flags: u16,
-        button_flags: u16,
-        button_data: i16,
-        dx: i32,
-        dy: i32,
-        extra: u32,
-    },
-    /// RAWKEYBOARD fields; `flags` RI_KEY_BREAK = 1, RI_KEY_E0 = 2, RI_KEY_E1 = 4.
-    Keyboard {
-        make_code: u16,
-        flags: u16,
-        vkey: u16,
-        message: u32,
-        extra: u32,
-    },
-    Hid {
-        size: u32,
-        count: u32,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub struct RawPacket {
-    /// Stable device id; `virtual-<n>` for tagged virtual test devices; `UNATTRIBUTED_POINTER_ID` for handle-less pointers.
-    pub device_id: Arc<str>,
-    pub kind: DeviceKind,
-    pub payload: RawPayload,
-    pub tick_ms: u64,
-    /// Virtual test device number (extra = 0x4B4D00nn) when the packet is tagged, else None.
-    pub virtual_device: Option<u8>,
-    /// QPC time the packet was read (latency accounting).
-    pub qpc: i64,
-}
-
-#[derive(Debug)]
-pub enum ServiceEvent {
-    Packets(Vec<RawPacket>),
-    DevicesChanged,
-    /// Ctrl+Alt+F11. The router has already failed open by the time this is received.
-    EmergencyStop,
-    Status(String),
-}
+pub use keymate_platform::input::{RawPacket, RawPayload, ServiceEvent};
 
 /// Code that runs on the input thread, attached with [`RawInputService::attach`] (the router).
 pub(crate) trait InputHandler {
@@ -1128,5 +1082,23 @@ fn coalesce_wait(timer: HANDLE, us: u32, running: &AtomicBool) {
                 PM_NOREMOVE | PM_QS_SENDMESSAGE,
             )
         };
+    }
+}
+
+impl keymate_platform::InputServiceApi for RawInputService {
+    fn devices(&self) -> Vec<InputDevice> {
+        RawInputService::devices(self)
+    }
+    fn refresh_devices(&self) {
+        RawInputService::refresh_devices(self)
+    }
+    fn set_suppress_local(&self, on: bool) {
+        RawInputService::set_suppress_local(self, on)
+    }
+    fn packets_read(&self) -> u64 {
+        RawInputService::packets_read(self)
+    }
+    fn dropped_packets(&self) -> u64 {
+        RawInputService::dropped_packets(self)
     }
 }

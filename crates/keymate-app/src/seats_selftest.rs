@@ -143,9 +143,9 @@ fn open_target(exe: &Path, title: &str, x: i32, y: i32) -> Result<Target, String
         .args(["target", title, &x.to_string(), &y.to_string()])
         .spawn()
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-    let cls = keymate_win32::util::wide("KeyMateTestTarget");
-    let t = keymate_win32::util::wide(title);
-    let edit_cls = keymate_win32::util::wide("Edit");
+    let cls = crate::os::util::wide("KeyMateTestTarget");
+    let t = crate::os::util::wide(title);
+    let edit_cls = crate::os::util::wide("Edit");
     let mut found = (std::ptr::null_mut(), std::ptr::null_mut());
     wait_until(5000, || {
         // SAFETY: lookups with valid NUL-terminated strings.
@@ -332,14 +332,14 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
     let ht = pointer(&host, "human")
         .map(|p| p.keyboard_target)
         .unwrap_or(0);
-    let root = |h: isize| keymate_win32::util::root(h);
+    let root = |h: isize| crate::os::util::root(h);
     add(
         "Independent keyboard targets",
         c1.is_ok() && root(at) == a.hwnd as isize && root(ht) == b.hwnd as isize,
         format!(
             "click {c1:?}; seat → {at:#x} {:?}, human → {ht:#x} {:?} (A {:#x}, B {:#x})",
-            keymate_win32::util::window_title(root(at)),
-            keymate_win32::util::window_title(root(ht)),
+            crate::os::util::window_title(root(at)),
+            crate::os::util::window_title(root(ht)),
             a.hwnd as isize,
             b.hwnd as isize
         ),

@@ -450,11 +450,11 @@ mod tests {
     fn scroll_key_matches_router() {
         assert_eq!(
             keymate_core::routing::scroll_key("u1"),
-            keymate_win32::router::scroll_key("u1")
+            crate::os::router::scroll_key("u1")
         );
         assert_eq!(
             keymate_core::routing::double_click_key("u1"),
-            keymate_win32::router::double_click_key("u1")
+            crate::os::router::double_click_key("u1")
         );
     }
 

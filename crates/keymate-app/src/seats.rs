@@ -13,6 +13,8 @@ use crate::host::PointerLook;
 mod imp {
     use super::PointerLook;
     use crate::host::Host;
+    use crate::os::router::seat as inj;
+    use crate::os::util;
     use crate::theme::{self, Kind, Palette};
     use eframe::egui::{self, RichText};
     use keymate_ipc::seat::{
@@ -21,8 +23,6 @@ mod imp {
     };
     use keymate_ipc::{SeatHandler, SeatPeer, SeatServer};
     use keymate_overlay::{CursorStyle, Rgba};
-    use keymate_win32::router::seat as inj;
-    use keymate_win32::util;
     use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
     use std::io::Write as _;
     use std::path::PathBuf;
@@ -134,7 +134,7 @@ mod imp {
         for (n, seat) in &s.seats {
             let uid = user_id(*n);
             owners.insert(
-                keymate_win32::seat_device_id(*n),
+                crate::os::seat_device_id(*n),
                 Arc::<str>::from(uid.as_str()),
             );
             let label = match seat.info.kind {
@@ -158,6 +158,17 @@ mod imp {
         *LOOKS.write().unwrap_or_else(|p| p.into_inner()) = Some(looks);
     }
 
+    #[cfg(not(windows))]
+    fn timestamp() -> String {
+        // UTC "YYYY-MM-DD HH:MM:SS".
+        crate::platform::now_rfc3339()
+            .replace('T', " ")
+            .chars()
+            .take(19)
+            .collect()
+    }
+
+    #[cfg(windows)]
     fn timestamp() -> String {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
         // SAFETY: GetLocalTime fills the out structure.
@@ -595,6 +606,16 @@ mod imp {
         with(|s| s.seats.get(&i.seat).map_or(0.0, |x| x.y as f64))
     }
 
+    #[cfg(not(windows))]
+    fn util_cursor() -> (i32, i32) {
+        let b = crate::platform::primary_bounds();
+        (
+            (b.x + b.width / 2.0) as i32 + 60,
+            (b.y + b.height / 2.0) as i32 + 60,
+        )
+    }
+
+    #[cfg(windows)]
     fn util_cursor() -> (i32, i32) {
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -605,6 +626,12 @@ mod imp {
         (p.x + 60, p.y + 60)
     }
 
+    #[cfg(not(windows))]
+    fn root_at(x: i32, y: i32) -> isize {
+        crate::platform::top_window_at(f64::from(x), f64::from(y))
+    }
+
+    #[cfg(windows)]
     fn root_at(x: i32, y: i32) -> isize {
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::UI::WindowsAndMessaging::WindowFromPoint;
@@ -798,8 +825,7 @@ mod imp {
                 if !is_window(h) {
                     return Err("no such window".into());
                 }
-                // SAFETY: plain query.
-                let own = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+                let own = std::process::id();
                 if util::window_pid(h) == own {
                     return Err("KeyMate's own windows cannot be claimed".into());
                 }
@@ -830,12 +856,45 @@ mod imp {
         }
     }
 
+    #[cfg(not(windows))]
+    fn is_window(h: isize) -> bool {
+        crate::platform::window_exists(h)
+    }
+
+    #[cfg(windows)]
     fn is_window(h: isize) -> bool {
         // SAFETY: plain query.
         h != 0
             && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(util::hwnd(h)) } != 0
     }
 
+    #[cfg(not(windows))]
+    fn list_windows(host: &Host) -> Vec<SeatWindow> {
+        let typing: HashMap<isize, String> = host
+            .snapshot()
+            .into_iter()
+            .filter(|p| p.keyboard_target != 0)
+            .map(|p| (util::root(p.keyboard_target), person_name(&p.user_id)))
+            .collect();
+        crate::platform::top_windows()
+            .into_iter()
+            .take(100)
+            .map(|w| SeatWindow {
+                hwnd: w.hwnd as i64,
+                process: util::process_name(w.pid),
+                rect: SeatRect {
+                    x: w.bounds.x as i32,
+                    y: w.bounds.y as i32,
+                    width: w.bounds.width as i32,
+                    height: w.bounds.height as i32,
+                },
+                typing: typing.get(&w.hwnd).cloned(),
+                title: w.title,
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
     fn list_windows(host: &Host) -> Vec<SeatWindow> {
         use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
         use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -851,8 +910,7 @@ mod imp {
         let mut all: Vec<isize> = Vec::new();
         // SAFETY: the callback only pushes into `all`, which outlives the call.
         unsafe { EnumWindows(Some(cb), &mut all as *mut Vec<isize> as LPARAM) };
-        // SAFETY: plain query.
-        let own = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcessId() };
+        let own = std::process::id();
         let typing: HashMap<isize, String> = host
             .snapshot()
             .into_iter()
@@ -1220,6 +1278,7 @@ mod imp {
 mod capture {
     //! GDI screen capture for seats.
     use keymate_ipc::seat::SeatRect;
+    #[cfg(windows)]
     use windows_sys::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT,
@@ -1286,7 +1345,7 @@ mod capture {
         rect: Option<SeatRect>,
         max_width: u32,
     ) -> Result<(Vec<u8>, SeatRect, u32, u32), String> {
-        let (vx, vy, vw, vh) = keymate_win32::router::seat::virtual_screen();
+        let (vx, vy, vw, vh) = crate::os::router::seat::virtual_screen();
         let r = clip(
             rect.unwrap_or(SeatRect {
                 x: vx,
@@ -1301,7 +1360,17 @@ mod capture {
         )
         .ok_or("the rectangle is outside the screen")?;
         let (w, h) = (r.width as usize, r.height as usize);
+        #[cfg(not(windows))]
+        let bgra = crate::os::capture::screen_bgra(crate::os::desktop::RectI {
+            left: r.x,
+            top: r.y,
+            right: r.x + r.width,
+            bottom: r.y + r.height,
+        })
+        .map_err(|e| e.to_string())?;
+        #[cfg(windows)]
         let mut bgra = vec![0u8; w * h * 4];
+        #[cfg(windows)]
         // SAFETY: standard GDI capture; every handle is checked and released, and GetDIBits writes at most
         // w*h*4 bytes into `bgra` (32 bpp, top-down, `h` rows).
         unsafe {

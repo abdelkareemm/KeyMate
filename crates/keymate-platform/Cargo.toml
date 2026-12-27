@@ -1,0 +1,11 @@
+[package]
+name = "keymate-platform"
+description = "KeyMate portable platform types and backend contract (Windows and macOS)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+keymate-core = { path = "../keymate-core" }
+sha2.workspace = true

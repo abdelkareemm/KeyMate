@@ -20,6 +20,9 @@ mod imp {
     #[derive(Default)]
     struct State {
         host: Option<Host>,
+        internet: bool,
+        relay_endpoint: String,
+        relay_address: Option<String>,
         error: String,
         permission: Option<Permission>,
         log: Vec<String>,
@@ -94,7 +97,23 @@ mod imp {
 
     fn ensure_host(s: &mut State) -> Option<&Host> {
         if s.host.is_none() {
+            let relay = if s.relay_endpoint.trim().is_empty() {
+                None
+            } else {
+                match keymate_remote::relay::RelayConfig::new(s.relay_endpoint.trim()) {
+                    Ok(config) => {
+                        s.relay_address = Some(config.address());
+                        Some(config)
+                    }
+                    Err(error) => {
+                        s.error = error.to_string();
+                        return None;
+                    }
+                }
+            };
             let cfg = HostConfig {
+                lan_only: !s.internet,
+                relay,
                 host_name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "KeyMate".into()),
                 ..HostConfig::default()
             };
@@ -256,9 +275,32 @@ mod imp {
             ui,
             p,
             "Remote people",
-            Some("Someone on another computer on this network can join with KeyMate.Remote.exe: they see this screen and get their own pointer and keyboard."),
+            Some("Invite someone over your network, Internet/VPN, or a self-hosted relay. They connect from Remote Desktop in KeyMate."),
         );
         theme::card(ui, p, |ui| {
+            with(|s| {
+                ui.add_enabled_ui(s.host.is_none(), |ui| {
+                    ui.checkbox(&mut s.internet, "Accept direct Internet/VPN connections");
+                    ui.horizontal(|ui| {
+                        ui.label("Optional relay server");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.relay_endpoint)
+                                .hint_text("relay.example.com:47412"),
+                        );
+                    });
+                });
+                if s.host.is_some() && ui.button("Stop remote hosting").clicked() {
+                    s.host = None;
+                    s.relay_address = None;
+                }
+                if let Some(address) = &s.relay_address {
+                    ui.label("Relay invite address");
+                    ui.code(address);
+                }
+                if let Some(status) = s.host.as_ref().and_then(|h| h.relay_status()) {
+                    ui.small(status);
+                }
+            });
             let mut new_invite: Option<Permission> = None;
             let mut cancel = false;
             let mut actions: Vec<(u64, Option<Permission>)> = Vec::new();
@@ -329,7 +371,7 @@ mod imp {
                             new_invite = Some(perm);
                         }
                     });
-                    ui.label(theme::muted(p, "Local network only. The code works once, the connection is encrypted, and you approve the person before they see anything."));
+                    ui.label(theme::muted(p, "The code works once. You approve the person before they see anything. Direct Internet access requires a reachable address and firewall/router configuration; a relay uses outbound connections."));
                 }
             }
             if !error.is_empty() {

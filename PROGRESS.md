@@ -174,3 +174,16 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
 ## Open items
 - Hardware verification on the target MacBook (Boot Camp keyboard + trackpad) and with external USB devices.
 - Per-person touchpad gesture separation is not possible from user mode with the inbox driver.
+
+## macOS port audit (2026-12-26)
+
+- Preserved the existing uncommitted cross-platform refactor. Initial Windows `cargo check --workspace` and `cargo build --workspace` passed; core tests passed (82 tests across unit/integration suites), and the macOS portable logic tests passed (19).
+- Initial Apple app check used an empty platform stub and concealed six missing native backend modules. Added the HID service, background input router/injection, AppKit overlays, pasteboard broker and clock module; wired the app to the native backend with TCC status and Setup/Diagnostics links.
+- Added Apple-target checks and native universal packaging workflow in `.github/workflows/macos.yml`, plus ignored non-intercepting native smoke checks. Native device capture, TCC, Secure Input, wake/display changes, crash recovery, and application acceptance still require a Mac; see `docs/MACOS.md`.
+- The current host is Windows. No macOS DMG has been generated or runtime-verified here. Developer ID signing/notarization remains unavailable. Full Apple workspace checking includes Windows-only E2E/sample binaries; production Apple targets are checked separately.
+
+## Driverless isolation and Internet remoting update (2026-12-27)
+
+- Windows package unit tests and strict Clippy passed; live separate-process isolation probe passed all five checks (virtual APIs, expiry, real cursor, foreground and competing topmost recovery).
+- Main-app Remote Desktop viewer and opt-in Internet/VPN/relay hosting integrated. Relay interoperability testing and final release validation are in progress.
+- ARM64 and Intel macOS metadata checks and 19 portable tests passed; native hardware/TCC validation remains outstanding.

@@ -811,6 +811,11 @@ impl Router {
         if target == 0 {
             return;
         }
+        self.publish_virtual(
+            u,
+            target,
+            keymate_ipc::virtual_input::FOCUS | keymate_ipc::virtual_input::MODIFIERS,
+        );
         let lp = key_lparam(scan, ext, up, repeat);
         if up {
             // Text keys only produced WM_CHAR: the target never saw a key-down, so no key-up either.
@@ -900,6 +905,12 @@ impl Router {
     }
 
     fn coordinated(&mut self, core: &mut ServiceCore, a: &KeyAction) {
+        if self.drag.is_some() {
+            // A focus swap would cancel another person's physical drag. Keep this action
+            // process-local, even when the target's compatibility rule prefers coordination.
+            self.post_key(core, a.user, a.vk, a.scan, a.ext, a.up, a.repeat);
+            return;
+        }
         let u = a.user;
         if trace_on() {
             trace(format!(
@@ -1098,6 +1109,13 @@ impl Router {
     }
 
     pub(super) fn restore_step(&mut self, core: &mut ServiceCore) {
+        if self.drag.is_some() {
+            let due = qpc() + self.ms(50);
+            if let Some(restore) = &mut self.restore {
+                restore.due = due;
+            }
+            return;
+        }
         let Some(r) = &self.restore else { return };
         if qpc() < r.due {
             return;

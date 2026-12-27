@@ -8,6 +8,17 @@ Builds are unsigned. None of these releases has been verified with physical mult
 
 ## [Unreleased]
 
+### Driverless input and remote desktop preview
+
+- Added shared capture, semantic routing and overlay contracts, drag ownership and timeout release.
+- Added x64/x86 Windows cursor, focus and modifier API detours with per-thread shared snapshots, 100 ms stale-state passthrough, panic/SEH containment and alias-aware trampolines.
+- Added background semantic click routing and RangeValue automation while preserving physical drags.
+- Added overlay foreground/reorder monitoring, a 300 ms recovery watchdog, and display/session surface recovery.
+- Added opt-in signed UIAccess packaging and development certificate instructions.
+- Added the native macOS backend preview, permission diagnostics, selective external-device capture, AX/PID routing, overlays and verification tooling. Native hardware validation remains required.
+- Added remote connections inside the main app, opt-in direct Internet/VPN hosting and an optional self-hosted relay. Pairing and host approval remain required.
+- Documented helper executables and standalone tools.
+
 ### Added
 - **Find my pointer.** If you lose your pointer among the others, tap **Ctrl** twice quickly on your own keyboard. Your pointer pulses with rings and shows your name for about a second, and nobody else's pointer changes.
   - Ctrl used in a shortcut, held down or pressed with a click never triggers it.

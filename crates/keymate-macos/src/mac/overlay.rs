@@ -1,0 +1,184 @@
+//! Main-thread AppKit pointer overlays. Producers publish into a latest-frame slot.
+pub use keymate_overlay::{OverlayStats, PointerFrame, Tool};
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, ClassType, MainThreadMarker};
+use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+objc2::define_class!(
+    #[unsafe(super(objc2_app_kit::NSWindow))]
+    #[thread_kind = objc2::MainThreadOnly]
+    struct PointerWindow;
+    unsafe impl NSObjectProtocol for PointerWindow {}
+    impl PointerWindow {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key(&self)->bool {false}
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main(&self)->bool {false}
+        #[unsafe(method(keymateReassert:))]
+        fn reassert(&self,_note:&AnyObject) { unsafe {
+            let _:()=msg_send![self,setLevel:super::ffi::CGWindowLevelForKey(14) as isize];
+            let _:()=msg_send![self,orderFrontRegardless];
+        } }
+    }
+);
+#[derive(Default)]
+struct Shared {
+    frames: Option<Vec<PointerFrame>>,
+    last_frames: Vec<PointerFrame>,
+    stats: OverlayStats,
+    located: HashMap<String, Instant>,
+    released: HashMap<String, Instant>,
+    buttons: HashMap<String, u32>,
+}
+#[derive(Clone)]
+pub struct Handle(Arc<Mutex<Shared>>);
+pub struct OverlayHost;
+impl keymate_core::backend::OverlayBackend for Handle {
+    type Error = super::Error;
+    fn present(&mut self, pointers: &[keymate_core::backend::OverlayPointer]) -> super::Result<()> {
+        self.update(keymate_overlay::backend_frames(pointers));
+        Ok(())
+    }
+    fn hide(&mut self) -> super::Result<()> {
+        self.hide_all();
+        Ok(())
+    }
+}
+thread_local! { static WINDOWS:RefCell<HashMap<String,Retained<AnyObject>>>=RefCell::default(); }
+impl OverlayHost {
+    pub fn start() -> super::Result<Handle> {
+        if MainThreadMarker::new().is_none() {
+            return Err(super::Error::Unsupported(
+                "overlay creation outside main thread",
+            ));
+        }
+        Ok(Handle(Arc::default()))
+    }
+}
+impl Handle {
+    pub fn update(&self, frames: Vec<PointerFrame>) {
+        let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if s.frames.is_some() {
+            s.stats.skipped_frames += 1;
+        }
+        s.frames = Some(frames);
+    }
+    pub fn stats(&self) -> OverlayStats {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .stats
+            .clone()
+    }
+    pub fn hide_all(&self) {
+        self.update(Vec::new());
+    }
+    /// Desktop ink has no macOS renderer yet; report the capability instead of silently succeeding.
+    pub fn set_presentation(&self, tool: Option<Tool>) -> super::Result<()> {
+        if tool.is_none() {
+            Ok(())
+        } else {
+            Err(super::Error::Unsupported("desktop presentation ink"))
+        }
+    }
+    pub fn clear_ink(&self) -> super::Result<()> {
+        Err(super::Error::Unsupported("desktop presentation ink"))
+    }
+    pub fn locate(&self, id: &str, _name: &str) {
+        let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        s.stats.locates += 1;
+        s.located.insert(id.to_owned(), Instant::now());
+    }
+    /// Call from egui's main-thread update; never send AppKit objects to the input thread.
+    pub fn pump(&self) {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        let frames = {
+            let mut shared = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            match shared.frames.take() {
+                Some(frames) => {
+                    shared.last_frames = frames.clone();
+                    frames
+                }
+                None if !shared.located.is_empty() || !shared.released.is_empty() => {
+                    shared.last_frames.clone()
+                }
+                None => return,
+            }
+        };
+        let located = {
+            let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            s.located
+                .retain(|_, t| t.elapsed() < Duration::from_secs(1));
+            for f in &frames {
+                if s.buttons.insert(f.id.clone(), f.buttons).unwrap_or(0) != 0 && f.buttons == 0 {
+                    s.released.insert(f.id.clone(), Instant::now());
+                }
+            }
+            s.released
+                .retain(|_, t| t.elapsed() < Duration::from_millis(360));
+            (s.located.clone(), s.released.clone())
+        };
+        objc2::rc::autoreleasepool(|_| {
+            WINDOWS.with(|windows| unsafe {
+            let mut windows=windows.borrow_mut();
+            windows.retain(|id,w|{let keep=frames.iter().any(|f|f.id==*id&&f.visible);if !keep{let _:()=msg_send![&**w,orderOut:std::ptr::null::<AnyObject>()];}keep});
+            let screen:*mut AnyObject=msg_send![class!(NSScreen),mainScreen];
+            if screen.is_null(){return;}
+            let main:NSRect=msg_send![screen,frame];
+            for f in frames.iter().filter(|f|f.visible){
+                let sprite=keymate_overlay::sprite::render(&f.style,1.0,&keymate_overlay::SpriteState{pressed:f.buttons!=0,ripple:located.1.get(&f.id).map(|t|(t.elapsed().as_secs_f32()/0.36).min(1.0)),locate:located.0.get(&f.id).map(|t|t.elapsed().as_secs_f32().min(1.0)),..Default::default()},None);
+                let label_width=if f.style.label.is_empty(){0.0}else{(f.style.label.chars().count().min(64) as f64*8.0+16.0).min(528.0)};
+                let rect=NSRect::new(NSPoint::new(f.x-sprite.hot_x as f64,main.size.height-f.y-sprite.canvas.height as f64+sprite.hot_y as f64),NSSize::new(sprite.canvas.width as f64+label_width,sprite.canvas.height as f64));
+                let w=windows.entry(f.id.clone()).or_insert_with(||{
+                    let alloc:objc2::rc::Allocated<AnyObject>=msg_send![PointerWindow::class(),alloc];
+                    let w:Retained<AnyObject>=msg_send![alloc,initWithContentRect:rect,styleMask:0usize,backing:2usize,defer:false];
+                    let _:()=msg_send![&*w,setReleasedWhenClosed:false];let _:()=msg_send![&*w,setOpaque:false];let _:()=msg_send![&*w,setIgnoresMouseEvents:true];let _:()=msg_send![&*w,setHasShadow:false];
+                    let color:*mut AnyObject=msg_send![class!(NSColor),clearColor];let _:()=msg_send![&*w,setBackgroundColor:color];
+                    // Public maximumWindow level; all Spaces, stationary, ignored by Cmd-`, full-screen auxiliary.
+                    let _:()=msg_send![&*w,setLevel:super::ffi::CGWindowLevelForKey(14) as isize];let _:()=msg_send![&*w,setCollectionBehavior:(1usize|16|64|256)];
+                    let center:*mut AnyObject=msg_send![class!(NSNotificationCenter),defaultCenter];
+                    let name=NSString::from_str("NSApplicationDidChangeScreenParametersNotification");
+                    let _:()=msg_send![center,addObserver:&*w,selector:objc2::sel!(keymateReassert:),name:&*name,object:std::ptr::null::<AnyObject>()];
+                    let workspace:*mut AnyObject=msg_send![class!(NSWorkspace),sharedWorkspace];
+                    let center:*mut AnyObject=msg_send![workspace,notificationCenter];
+                    let name=NSString::from_str("NSWorkspaceDidWakeNotification");
+                    let _:()=msg_send![center,addObserver:&*w,selector:objc2::sel!(keymateReassert:),name:&*name,object:std::ptr::null::<AnyObject>()];
+                    w
+                });
+                let alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSBitmapImageRep),alloc];
+                let color=NSString::from_str("NSDeviceRGBColorSpace");
+                let rep:Retained<AnyObject>=msg_send![alloc,initWithBitmapDataPlanes:std::ptr::null_mut::<*mut u8>(),pixelsWide:sprite.canvas.width as isize,pixelsHigh:sprite.canvas.height as isize,bitsPerSample:8isize,samplesPerPixel:4isize,hasAlpha:true,isPlanar:false,colorSpaceName:&*color,bitmapFormat:0usize,bytesPerRow:(sprite.canvas.width*4) as isize,bitsPerPixel:32isize];
+                let dst:*mut u8=msg_send![&*rep,bitmapData];
+                if dst.is_null(){continue;}
+                for (i,p) in sprite.canvas.px.iter().enumerate(){let b=p.to_le_bytes();std::ptr::copy_nonoverlapping([b[2],b[1],b[0],b[3]].as_ptr(),dst.add(i*4),4);}
+                let image_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSImage),alloc];let image:Retained<AnyObject>=msg_send![image_alloc,initWithSize:NSSize::new(sprite.canvas.width as f64,sprite.canvas.height as f64)];let _:()=msg_send![&*image,addRepresentation:&*rep];
+                let view_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSImageView),alloc];let view:Retained<AnyObject>=msg_send![view_alloc,initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(sprite.canvas.width as f64,sprite.canvas.height as f64))];let _:()=msg_send![&*view,setImage:&*image];
+                let container_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSView),alloc];
+                let container:Retained<AnyObject>=msg_send![container_alloc,initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),rect.size)];
+                let _:()=msg_send![&*container,addSubview:&*view];
+                if label_width>0.0 {
+                    let text=NSString::from_str(&f.style.label.chars().take(64).collect::<String>());
+                    let label:Retained<AnyObject>=msg_send![class!(NSTextField),labelWithString:&*text];
+                    let color:*mut AnyObject=msg_send![class!(NSColor),whiteColor];
+                    let background:*mut AnyObject=msg_send![class!(NSColor),blackColor];
+                    let _:()=msg_send![&*label,setTextColor:color];let _:()=msg_send![&*label,setBackgroundColor:background];let _:()=msg_send![&*label,setDrawsBackground:true];
+                    let _:()=msg_send![&*label,setFrame:NSRect::new(NSPoint::new(sprite.canvas.width as f64-4.0,(sprite.canvas.height as f64/2.0-9.0).max(0.0)),NSSize::new(label_width,20.0))];
+                    let _:()=msg_send![&*container,addSubview:&*label];
+                }
+                let _:()=msg_send![&**w,setContentView:&*container];let _:()=msg_send![&**w,setFrame:rect,display:true];let _:()=msg_send![&**w,orderFrontRegardless];
+            }
+        })
+        });
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .stats
+            .frames += 1;
+    }
+}

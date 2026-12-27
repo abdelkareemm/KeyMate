@@ -1,0 +1,27 @@
+name: macOS validation
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo test -p keymate-core -p keymate-macos --locked
+      - run: cargo check -p keymate-core -p keymate-macos -p keymate-app -p keymate-recovery -p keymate-mcp -p keymate-remote --locked --target aarch64-apple-darwin
+      - run: cargo check -p keymate-core -p keymate-macos -p keymate-app -p keymate-recovery -p keymate-mcp -p keymate-remote --locked --target x86_64-apple-darwin
+      - run: bash scripts/build-release-macos.sh --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyMate-macOS
+          path: |
+            dist/KeyMate-macOS-universal.dmg
+            dist/KeyMate-macOS-universal.zip
+            dist/SHA256SUMS-macOS.txt

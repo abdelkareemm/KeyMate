@@ -29,6 +29,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const WINDOW_TITLE: &str = "KeyMate";
+/// Tray / menu-bar emergency item.
+pub const EMERGENCY_MENU_LABEL: &str = "Emergency restore (Ctrl+Alt+F11)";
+/// Reason logged when the tray emergency item is picked.
+pub const EMERGENCY_TRAY_REASON: &str =
+    "Emergency restore from the notification area. Normal Windows input is restored.";
 
 pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()

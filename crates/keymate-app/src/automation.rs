@@ -23,6 +23,7 @@ pub fn action_label(a: Action) -> &'static str {
         Action::ScrollUp => "Scroll up",
         Action::ScrollDown => "Scroll down",
         Action::SetValue => "Set value",
+        Action::SetRangeValue => "Set slider value",
     }
 }
 

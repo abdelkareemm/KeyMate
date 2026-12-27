@@ -19,6 +19,8 @@ path = "src/main.rs"
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -31,7 +33,7 @@ windows = { version = "0.62", features = [
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-[dev-dependencies]
+[target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]

@@ -265,3 +265,177 @@ fn no_invite_means_no_entry() {
     assert!(client::connect(&addr, "123456", "Eve", Duration::from_secs(5)).is_err());
     assert!(h.pending().is_empty());
 }
+
+#[test]
+fn welcome_names_the_host_os() {
+    let (h, _log) = host();
+    let inv = h.invite(Permission::PointerOnly);
+    let addr = format!("127.0.0.1:{}", h.port());
+    let c = client::connect(&addr, &inv.code, "Mac viewer", Duration::from_secs(5)).unwrap();
+    let p = wait("pending", || h.pending().into_iter().next());
+    h.approve(p.id, Permission::PointerOnly);
+    match next_event(&c, |e| matches!(e, ClientEvent::Welcome { .. })) {
+        ClientEvent::Welcome { os, .. } => assert_eq!(os, keymate_remote::keys::Os::current()),
+        _ => unreachable!(),
+    }
+    drop(h);
+}
+
+#[test]
+fn a_version_1_viewer_is_still_accepted() {
+    let (h, _log) = host();
+    let inv = h.invite(Permission::ViewOnly);
+    let addr = format!("127.0.0.1:{}", h.port());
+    let c =
+        client::connect_speaking(&addr, &inv.code, "Old", Duration::from_secs(5), (0, 1)).unwrap();
+    assert!(matches!(next_event(&c, |_| true), ClientEvent::Waiting));
+    drop(h);
+}
+
+#[test]
+fn a_viewer_from_the_future_is_refused_with_a_clear_reason() {
+    let (h, _log) = host();
+    let inv = h.invite(Permission::FullInput);
+    let addr = format!("127.0.0.1:{}", h.port());
+    let v = keymate_remote::PROTOCOL_VERSION;
+    let err = match client::connect_speaking(
+        &addr,
+        &inv.code,
+        "Future",
+        Duration::from_secs(5),
+        (v + 1, v + 3),
+    ) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("a viewer that only speaks newer versions must be refused"),
+    };
+    assert!(err.contains("update KeyMate on the host"), "{err}");
+    assert!(h.pending().is_empty(), "never reaches the approval prompt");
+    drop(h);
+}
+
+#[test]
+fn relay_session_preserves_pairing_approval_and_emergency_stop() {
+    use keymate_remote::relay::{RelayConfig, RelayServer, RelayServerConfig};
+    let server = RelayServer::start(RelayServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let relay = RelayConfig::new(server.local_addr().to_string()).unwrap();
+    let log: Log = Arc::default();
+    let recording = log.clone();
+    let host = Host::start(
+        HostConfig {
+            port: 0,
+            bind: std::net::Ipv4Addr::LOCALHOST.into(),
+            relay: Some(relay.clone()),
+            ..Default::default()
+        },
+        Arc::new(move |_| {
+            Ok(Box::new(Recorder {
+                log: recording.clone(),
+            }))
+        }),
+    )
+    .unwrap();
+    let invite = host.invite(Permission::ViewOnly);
+    wait("outbound relay registration", || {
+        host.relay_status().filter(|s| s.starts_with("Relay ready"))
+    });
+    let client = client::connect(
+        &relay.address(),
+        &invite.code,
+        "Relay viewer",
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(matches!(
+        next_event(&client, |_| true),
+        ClientEvent::Waiting
+    ));
+    assert!(
+        host.sessions().is_empty(),
+        "approval remains required through relay"
+    );
+    let pending = wait("relay approval", || host.pending().into_iter().next());
+    host.approve(pending.id, Permission::ViewOnly);
+    assert!(matches!(
+        next_event(&client, |e| matches!(e, ClientEvent::Welcome { .. })),
+        ClientEvent::Welcome {
+            permission: Permission::ViewOnly,
+            ..
+        }
+    ));
+    host.stop_all("relay emergency stop");
+    assert!(matches!(
+        next_event(&client, |e| matches!(e, ClientEvent::Closed(_))),
+        ClientEvent::Closed(_)
+    ));
+    wait("relay sockets close", || {
+        (server.connections() == 0).then_some(())
+    });
+}
+
+#[test]
+fn relay_rejects_invalid_rooms_and_missing_hosts() {
+    use keymate_remote::relay::{RelayConfig, RelayServer, RelayServerConfig};
+    assert!(RelayConfig::parse("relay://localhost:47412/short").is_err());
+    assert!(RelayConfig::parse("relay://localhost:47412/../../path").is_err());
+    let server = RelayServer::start(RelayServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let config = RelayConfig::new(server.local_addr().to_string()).unwrap();
+    assert!(client::connect(
+        &config.address(),
+        "123456",
+        "No host",
+        Duration::from_secs(2)
+    )
+    .is_err());
+    assert!(RelayServer::start(RelayServerConfig {
+        max_connections: 0,
+        ..Default::default()
+    })
+    .is_err());
+}
+
+#[test]
+fn relay_bounds_waiting_rooms_and_drop_closes_registrations() {
+    use keymate_remote::relay::{RelayServer, RelayServerConfig};
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let relay = RelayServer::start(RelayServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        max_waiting_rooms: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let register = |room: u8| {
+        let mut socket = TcpStream::connect(relay.local_addr()).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        socket.write_all(b"KMRLY001H").unwrap();
+        socket.write_all(&[room; 64]).unwrap();
+        let mut status = [0];
+        socket.read_exact(&mut status).unwrap();
+        (socket, status)
+    };
+    let (mut first, status) = register(b'a');
+    assert_eq!(status, [1]);
+    let (_, status) = register(b'b');
+    assert_eq!(
+        status,
+        [0],
+        "second waiting room refused at configured limit"
+    );
+    drop(relay);
+    let mut status = [0];
+    assert_ne!(
+        first.read(&mut status).unwrap_or(0),
+        1,
+        "relay shutdown closes waiting socket"
+    );
+}

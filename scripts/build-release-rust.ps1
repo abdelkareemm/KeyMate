@@ -25,13 +25,24 @@ param(
     [switch]$SkipMsi,
     [switch]$Locked,
     [switch]$AllowMissingApp,
-    [switch]$NoHardening
+    [switch]$NoHardening,
+    [switch]$UiAccess,
+    [string]$SigningCertificateThumbprint
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    $previousUiAccess = $env:KEYMATE_UIACCESS
+    if ($UiAccess) {
+        if ($SkipBuild) { throw '-UiAccess requires a fresh build to embed the correct manifest.' }
+        if (-not $SkipMsi) { throw '-UiAccess requires -SkipMsi: the per-user MSI is not a trusted installation path. Install the signed folder under Program Files.' }
+        if (-not $SigningCertificateThumbprint) { throw '-UiAccess requires -SigningCertificateThumbprint.' }
+        $signingCert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningCertificateThumbprint"
+        if (-not $signingCert.HasPrivateKey) { throw 'The signing certificate has no private key.' }
+        $env:KEYMATE_UIACCESS = '1'
+    } else { $env:KEYMATE_UIACCESS = '0' }
     if (-not $Version) {
         $Version = (Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
     }
@@ -76,6 +87,7 @@ try {
         'KeyMate.Recovery.exe'       = Join-Path $x64 'keymate-recovery.exe'
         'KeyMate.AutomationHost.exe' = Join-Path $x64 'keymate-automation-host.exe'
         'KeyMate.Remote.exe'         = Join-Path $x64 'keymate-remote.exe'
+        'KeyMate.Relay.exe'          = Join-Path $x64 'keymate-relay.exe'
         'KeyMate.Mcp.exe'            = Join-Path $x64 'keymate-mcp.exe'
         'KeyMate.Hook64.dll'         = Join-Path $x64 'keymate_hook.dll'
         'KeyMate.Hook32.dll'         = Join-Path $x86 'keymate_hook.dll'
@@ -95,6 +107,13 @@ try {
     }
     Get-ChildItem docs -File -Filter *.md | Copy-Item -Destination (Join-Path $portable 'docs') -Force
     Copy-Item README.md $portable -Force
+    if ($UiAccess) {
+        foreach ($pe in Get-ChildItem -LiteralPath $portable -File | Where-Object { $_.Extension -in '.exe', '.dll' }) {
+            $signature = Set-AuthenticodeSignature -LiteralPath $pe.FullName -Certificate $signingCert -HashAlgorithm SHA256
+            if ($signature.Status -ne 'Valid') { throw "Signature validation failed for $($pe.Name): $($signature.Status)" }
+        }
+        Set-Content -LiteralPath (Join-Path $portable 'UIACCESS-INSTALL.txt') -Value 'Signed UIAccess build. Install the entire folder under Program Files before launching. Do not use the per-user MSI. UIAccess does not grant access to the secure desktop.'
+    }
 
     # Sanity: every shipped PE carries the release version (the installer test checks KeyMate.exe's).
     foreach ($exe in 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe', 'KeyMate.Remote.exe', 'KeyMate.Mcp.exe') {
@@ -155,5 +174,6 @@ try {
     if (-not $hasApp) { exit 3 }
 }
 finally {
+    $env:KEYMATE_UIACCESS = $previousUiAccess
     Pop-Location
 }

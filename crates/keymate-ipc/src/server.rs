@@ -1172,6 +1172,7 @@ fn mods_of(u: &UserState) -> i32 {
     m
 }
 
+#[cfg(windows)]
 mod native {
     use windows_sys::Win32::Foundation::{HWND, POINT};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, ToUnicodeEx};
@@ -1239,5 +1240,131 @@ mod native {
             )
         };
         (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+    }
+}
+
+/// Non-Windows: window queries go through the app's platform backend (it registers a [`WindowSystem`]);
+/// these defaults only map plain US keys so typed text still reaches KeyMate-aware apps.
+#[cfg(not(windows))]
+mod native {
+    pub(super) fn window_from_point(_x: f64, _y: f64) -> isize {
+        0
+    }
+
+    pub(super) fn process_of_window(_h: isize) -> u32 {
+        0
+    }
+
+    pub(super) fn foreground_window() -> isize {
+        0
+    }
+
+    pub(super) fn to_unicode(
+        vk: i32,
+        _scan: i32,
+        state: &[u8; 256],
+        _target: isize,
+    ) -> Option<String> {
+        let shift = (state[0x10] | state[0xA0] | state[0xA1]) & 0x80 != 0;
+        let caps = state[0x14] & 1 != 0;
+        let ctrl = (state[0x11] | state[0xA2] | state[0xA3]) & 0x80 != 0;
+        if ctrl {
+            return None;
+        }
+        let c = match vk {
+            0x41..=0x5A => {
+                let c = vk as u8 as char;
+                if shift ^ caps {
+                    c
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            }
+            0x30..=0x39 if shift => b")!@#$%^&*("[(vk - 0x30) as usize] as char,
+            0x30..=0x39 => vk as u8 as char,
+            0x20 => ' ',
+            0x0D => '\r',
+            0x09 => '\t',
+            0x08 => '\u{8}',
+            0xBA => {
+                if shift {
+                    ':'
+                } else {
+                    ';'
+                }
+            }
+            0xBB => {
+                if shift {
+                    '+'
+                } else {
+                    '='
+                }
+            }
+            0xBC => {
+                if shift {
+                    '<'
+                } else {
+                    ','
+                }
+            }
+            0xBD => {
+                if shift {
+                    '_'
+                } else {
+                    '-'
+                }
+            }
+            0xBE => {
+                if shift {
+                    '>'
+                } else {
+                    '.'
+                }
+            }
+            0xBF => {
+                if shift {
+                    '?'
+                } else {
+                    '/'
+                }
+            }
+            0xC0 => {
+                if shift {
+                    '~'
+                } else {
+                    '`'
+                }
+            }
+            0xDB => {
+                if shift {
+                    '{'
+                } else {
+                    '['
+                }
+            }
+            0xDC => {
+                if shift {
+                    '|'
+                } else {
+                    '\\'
+                }
+            }
+            0xDD => {
+                if shift {
+                    '}'
+                } else {
+                    ']'
+                }
+            }
+            0xDE => {
+                if shift {
+                    '"'
+                } else {
+                    '\''
+                }
+            }
+            _ => return None,
+        };
+        Some(c.to_string())
     }
 }

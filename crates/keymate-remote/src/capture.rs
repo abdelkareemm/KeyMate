@@ -4,10 +4,15 @@
 //! GDI is used rather than DXGI Desktop Duplication: it works in every session type (RDP, basic display
 //! adapter, multiple GPUs) without per-output handling, and at the stream's reduced resolution a full
 //! capture costs a few milliseconds. Unchanged frames are detected with a cheap hash and not resent.
+//!
+//! On macOS every active display is captured with CoreGraphics (`CGDisplayCreateImage`) and drawn, scaled,
+//! into one BGRA bitmap laid out like the global display space. Coordinates there are *points* (what
+//! `CGEventPost` expects), not Retina pixels. macOS only shows other apps' windows once the person has
+//! allowed KeyMate under System Settings → Privacy & Security → Screen Recording ([`screen_capture_allowed`]).
 
 use crate::{Error, Result};
 
-/// A screen rectangle in physical virtual-screen pixels.
+/// A screen rectangle in physical virtual-screen pixels (Windows) or global display points (macOS).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScreenRect {
     pub x: i32,
@@ -65,9 +70,39 @@ pub fn virtual_screen() -> ScreenRect {
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::virtual_screen()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         ScreenRect::default()
+    }
+}
+
+/// Whether the OS lets KeyMate see other apps' windows. Always true on Windows; on macOS this is the
+/// Screen Recording permission (without it the stream shows only the wallpaper and menu bar).
+pub fn screen_capture_allowed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::preflight()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Asks for the Screen Recording permission (macOS shows its prompt once, then only System Settings can
+/// change it). Returns whether it is granted now. No-op elsewhere.
+pub fn request_screen_capture() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::request()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
     }
 }
 
@@ -132,6 +167,8 @@ pub fn decode_jpeg(jpeg: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
 pub struct Capturer {
     #[cfg(windows)]
     gdi: Option<gdi::Surface>,
+    #[cfg(target_os = "macos")]
+    cg: Option<mac::Surface>,
 }
 
 impl Default for Capturer {
@@ -145,6 +182,8 @@ impl Capturer {
         Capturer {
             #[cfg(windows)]
             gdi: None,
+            #[cfg(target_os = "macos")]
+            cg: None,
         }
     }
 
@@ -173,10 +212,32 @@ impl Capturer {
                 source,
             })
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            if self
+                .cg
+                .as_ref()
+                .is_none_or(|s| s.width != w || s.height != h)
+            {
+                self.cg = None;
+                self.cg = Some(mac::Surface::new(w, h)?);
+            }
+            let s = self
+                .cg
+                .as_mut()
+                .ok_or(Error::Win32("CGBitmapContextCreate"))?;
+            let bgra = s.grab(source)?;
+            Ok(Frame {
+                width: w,
+                height: h,
+                bgra,
+                source,
+            })
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (w, h);
-            Err(Error::Win32("capture is Windows only"))
+            Err(Error::Win32("screen capture is not available on this OS"))
         }
     }
 }
@@ -287,6 +348,208 @@ mod gdi {
                 DeleteObject(self.bmp);
                 DeleteDC(self.dc);
             }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    //! CoreGraphics capture. Hand-written bindings: a handful of C functions from the system frameworks.
+
+    use super::ScreenRect;
+    use crate::{Error, Result};
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    type Ref = *mut c_void;
+    const ALPHA_PREMULTIPLIED_FIRST: u32 = 2;
+    const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
+    const INTERPOLATION_MEDIUM: i32 = 4;
+    const MAX_DISPLAYS: usize = 16;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+        fn CGDisplayBounds(display: u32) -> CGRect;
+        fn CGDisplayCreateImage(display: u32) -> Ref;
+        fn CGImageRelease(image: Ref);
+        fn CGColorSpaceCreateDeviceRGB() -> Ref;
+        fn CGColorSpaceRelease(space: Ref);
+        fn CGBitmapContextCreate(
+            data: *mut c_void,
+            width: usize,
+            height: usize,
+            bits_per_component: usize,
+            bytes_per_row: usize,
+            space: Ref,
+            bitmap_info: u32,
+        ) -> Ref;
+        fn CGContextRelease(ctx: Ref);
+        fn CGContextDrawImage(ctx: Ref, rect: CGRect, image: Ref);
+        fn CGContextClearRect(ctx: Ref, rect: CGRect);
+        fn CGContextSetInterpolationQuality(ctx: Ref, quality: i32);
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    pub fn preflight() -> bool {
+        // SAFETY: no arguments; available since macOS 10.15 (the minimum KeyMate supports).
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
+    pub fn request() -> bool {
+        // SAFETY: as above.
+        unsafe { CGRequestScreenCaptureAccess() }
+    }
+
+    fn displays() -> Vec<(u32, CGRect)> {
+        let mut ids = [0u32; MAX_DISPLAYS];
+        let mut n = 0u32;
+        // SAFETY: `ids` holds MAX_DISPLAYS entries and `n` receives how many were written.
+        let err = unsafe { CGGetActiveDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut n) };
+        if err != 0 {
+            return Vec::new();
+        }
+        ids[..(n as usize).min(MAX_DISPLAYS)]
+            .iter()
+            // SAFETY: plain query on an id the system just returned.
+            .map(|&d| (d, unsafe { CGDisplayBounds(d) }))
+            .collect()
+    }
+
+    /// Union of all active displays, in global display points (origin: top-left of the main display).
+    pub fn virtual_screen() -> ScreenRect {
+        let ds = displays();
+        if ds.is_empty() {
+            return ScreenRect::default();
+        }
+        let (mut l, mut t, mut r, mut b) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for (_, rc) in &ds {
+            l = l.min(rc.origin.x);
+            t = t.min(rc.origin.y);
+            r = r.max(rc.origin.x + rc.size.width);
+            b = b.max(rc.origin.y + rc.size.height);
+        }
+        ScreenRect {
+            x: l.floor() as i32,
+            y: t.floor() as i32,
+            width: (r - l).ceil() as i32,
+            height: (b - t).ceil() as i32,
+        }
+    }
+
+    /// A BGRA bitmap context reused between frames.
+    pub struct Surface {
+        pub width: i32,
+        pub height: i32,
+        ctx: Ref,
+        pixels: Vec<u8>,
+    }
+
+    // SAFETY: the context is only used by the thread that owns the Surface.
+    unsafe impl Send for Surface {}
+
+    impl Surface {
+        pub fn new(width: i32, height: i32) -> Result<Surface> {
+            let (w, h) = (width.max(2) as usize, height.max(2) as usize);
+            let mut pixels = vec![0u8; w * h * 4];
+            // SAFETY: `pixels` outlives the context (both are owned by the Surface, the context is
+            // released first in Drop) and is exactly w*h*4 bytes with a w*4 stride.
+            let ctx = unsafe {
+                let space = CGColorSpaceCreateDeviceRGB();
+                let ctx = CGBitmapContextCreate(
+                    pixels.as_mut_ptr().cast(),
+                    w,
+                    h,
+                    8,
+                    w * 4,
+                    space,
+                    ALPHA_PREMULTIPLIED_FIRST | BYTE_ORDER_32_LITTLE,
+                );
+                CGColorSpaceRelease(space);
+                ctx
+            };
+            if ctx.is_null() {
+                return Err(Error::Win32("CGBitmapContextCreate"));
+            }
+            // SAFETY: valid context.
+            unsafe { CGContextSetInterpolationQuality(ctx, INTERPOLATION_MEDIUM) };
+            Ok(Surface {
+                width,
+                height,
+                ctx,
+                pixels,
+            })
+        }
+
+        /// Draws every display that intersects `src`, scaled to the surface, and returns the pixels
+        /// (top-down BGRA, like the Windows path).
+        pub fn grab(&mut self, src: ScreenRect) -> Result<Vec<u8>> {
+            let (w, h) = (self.width as f64, self.height as f64);
+            let sx = w / src.width.max(1) as f64;
+            let sy = h / src.height.max(1) as f64;
+            let full = CGRect {
+                origin: CGPoint::default(),
+                size: CGSize {
+                    width: w,
+                    height: h,
+                },
+            };
+            let mut drawn = 0;
+            // SAFETY: valid context; each image is released after drawing.
+            unsafe {
+                CGContextClearRect(self.ctx, full);
+                for (id, b) in displays() {
+                    let img = CGDisplayCreateImage(id);
+                    if img.is_null() {
+                        continue;
+                    }
+                    // CoreGraphics contexts have their origin at the bottom-left; the bitmap's first
+                    // row is the top of the picture.
+                    let x = (b.origin.x - src.x as f64) * sx;
+                    let top = (b.origin.y - src.y as f64) * sy;
+                    let dh = b.size.height * sy;
+                    let rect = CGRect {
+                        origin: CGPoint { x, y: h - top - dh },
+                        size: CGSize {
+                            width: b.size.width * sx,
+                            height: dh,
+                        },
+                    };
+                    CGContextDrawImage(self.ctx, rect, img);
+                    CGImageRelease(img);
+                    drawn += 1;
+                }
+            }
+            if drawn == 0 {
+                return Err(Error::Win32("CGDisplayCreateImage"));
+            }
+            Ok(self.pixels.clone())
+        }
+    }
+
+    impl Drop for Surface {
+        fn drop(&mut self) {
+            // SAFETY: created in `new`, released once.
+            unsafe { CGContextRelease(self.ctx) };
         }
     }
 }

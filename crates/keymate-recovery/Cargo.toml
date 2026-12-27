@@ -23,6 +23,10 @@ path = "examples/recovery_fixture.rs"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+keymate-platform = { path = "../keymate-platform" }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

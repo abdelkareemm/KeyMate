@@ -9,6 +9,13 @@ description = "KeyMate global WH_KEYBOARD hook DLL (KeyMate.Hook64.dll / KeyMate
 name = "keymate_hook"
 crate-type = ["cdylib"]
 
+[target.'cfg(windows)'.dependencies]
+keymate-ipc = { path = "../keymate-ipc" }
+minhook = "0.9"
+
+[build-dependencies]
+cc = "1"
+
 [dependencies.windows-sys]
 workspace = true
 features = [

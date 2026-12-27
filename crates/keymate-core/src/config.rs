@@ -101,15 +101,21 @@ pub fn default_path() -> PathBuf {
     data_dir().join("config.json")
 }
 
-/// `%LOCALAPPDATA%\KeyMate`.
+/// `%LOCALAPPDATA%\KeyMate` on Windows, `~/Library/Application Support/KeyMate` on macOS. `LOCALAPPDATA` is
+/// honoured on every OS (tests and screenshots redirect it). Same rule as `keymate_platform::paths::data_dir`.
 pub fn data_dir() -> PathBuf {
-    let local = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Local"))
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    local.join("KeyMate")
+    if let Some(d) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(d).join("KeyMate");
+    }
+    if cfg!(target_os = "macos") {
+        if let Some(h) = std::env::var_os("HOME") {
+            return PathBuf::from(h).join("Library/Application Support/KeyMate");
+        }
+    }
+    std::env::var_os("USERPROFILE")
+        .map(|p| PathBuf::from(p).join("AppData").join("Local"))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("KeyMate")
 }
 
 /// Result of [`ConfigStore::load`]: always a usable, validated configuration.

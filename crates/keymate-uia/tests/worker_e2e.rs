@@ -1,5 +1,6 @@
 //! End-to-end: the real KeyMate.AutomationHost worker against native Win32 controls in a topmost test window.
 //! Touches no keyboard/mouse input and never moves focus; the controls only change through UIA patterns.
+#![cfg(windows)]
 
 use keymate_uia::client::run_with;
 use keymate_uia::protocol::{Action, WorkerRequest};

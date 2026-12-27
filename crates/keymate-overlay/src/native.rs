@@ -3,6 +3,7 @@
 
 use crate::raster::{Canvas, Mask};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
@@ -12,6 +13,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     MDT_EFFECTIVE_DPI,
@@ -31,11 +36,69 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 const CLASS: &str = "KeyMate.Overlay";
 const MA_NOACTIVATE: LRESULT = 3;
+pub const RAISE_FLAGS: u32 = SWP_NOMOVE
+    | SWP_NOSIZE
+    | SWP_NOACTIVATE
+    | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER;
+static REASSERT: AtomicBool = AtomicBool::new(false);
+static RECOVER: AtomicBool = AtomicBool::new(false);
+
+/// Callbacks only publish flags; window operations stay on the render thread. Own-process
+/// events are excluded so raising several pointers cannot cause a reorder feedback loop.
+unsafe extern "system" fn event(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    REASSERT.store(true, Ordering::Release);
+}
+
+pub struct ZOrderWatchdog(Vec<HWINEVENTHOOK>);
+impl ZOrderWatchdog {
+    pub fn new() -> Self {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_REORDER]
+            .into_iter()
+            .filter_map(|e| {
+                let h = unsafe {
+                    SetWinEventHook(
+                        e,
+                        e,
+                        null_mut(),
+                        Some(event),
+                        0,
+                        0,
+                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                    )
+                };
+                (!h.is_null()).then_some(h)
+            })
+            .collect();
+        Self(hooks)
+    }
+    pub fn requested(&self) -> bool {
+        REASSERT.swap(false, Ordering::AcqRel)
+    }
+    pub fn recovery_requested(&self) -> bool {
+        RECOVER.swap(false, Ordering::AcqRel)
+    }
+}
+impl Drop for ZOrderWatchdog {
+    fn drop(&mut self) {
+        for h in self.0.drain(..) {
+            unsafe {
+                UnhookWinEvent(h);
+            }
+        }
+    }
+}
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => HTTRANSPARENT as LRESULT,
         WM_MOUSEACTIVATE => MA_NOACTIVATE,
+        // DWM composition change, display topology change, and session unlock/connect.
+        0x031E | 0x007E | 0x02B1 => {
+            RECOVER.store(true, Ordering::Release);
+            REASSERT.store(true, Ordering::Release);
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
         // SAFETY: forwarding the unmodified message to the default procedure for this window.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
@@ -184,6 +247,11 @@ impl LayeredWindow {
                 null(),
             )
         };
+        if !hwnd.is_null() {
+            unsafe {
+                WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+            }
+        }
         (!hwnd.is_null()).then_some(LayeredWindow {
             hwnd,
             dib: None,
@@ -352,15 +420,7 @@ impl LayeredWindow {
             // SAFETY: valid window handle owned by this thread.
             unsafe {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                SetWindowPos(
-                    self.hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
+                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, RAISE_FLAGS);
             }
             self.visible = true;
         }
@@ -369,17 +429,7 @@ impl LayeredWindow {
     pub fn raise(&self) {
         if self.visible {
             // SAFETY: valid window handle owned by this thread.
-            unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                )
-            };
+            unsafe { SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, RAISE_FLAGS) };
         }
     }
 
@@ -388,6 +438,18 @@ impl LayeredWindow {
             // SAFETY: valid window handle owned by this thread.
             unsafe { ShowWindow(self.hwnd, SW_HIDE) };
             self.visible = false;
+        }
+    }
+
+    /// Re-upload the retained premultiplied alpha bitmap after compositor/session changes.
+    /// SetLayeredWindowAttributes is intentionally avoided: it disables UpdateLayeredWindow
+    /// until WS_EX_LAYERED is toggled. ULW_ALPHA already supplies per-pixel transparency.
+    pub fn recover_surface(&self) {
+        if self.visible {
+            if let Some(dib) = &self.dib {
+                self.update(dib.dc, None);
+            }
+            self.raise();
         }
     }
 
@@ -403,7 +465,10 @@ impl Drop for LayeredWindow {
     fn drop(&mut self) {
         self.dib = None;
         // SAFETY: the handle is ours and destroyed once, on the creating thread.
-        unsafe { DestroyWindow(self.hwnd) };
+        unsafe {
+            WTSUnRegisterSessionNotification(self.hwnd);
+            DestroyWindow(self.hwnd)
+        };
     }
 }
 
@@ -464,5 +529,21 @@ pub fn text_mask(text: &str, px: i32) -> Option<Mask> {
             height,
             data,
         })
+    }
+}
+
+#[cfg(test)]
+mod z_order_tests {
+    use super::*;
+    #[test]
+    fn raises_always_preserve_activation_and_owner_order() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER;
+        assert_ne!(RAISE_FLAGS & SWP_NOACTIVATE, 0);
+        assert_ne!(RAISE_FLAGS & SWP_NOOWNERZORDER, 0);
+    }
+    #[test]
+    #[ignore = "requires an unlocked interactive desktop; also run by keymate-e2e --isolation"]
+    fn competing_topmost_window() {
+        crate::verify_topmost_recovery().unwrap();
     }
 }

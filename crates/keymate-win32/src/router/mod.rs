@@ -18,9 +18,9 @@ mod keyboard;
 mod latency;
 mod mover;
 pub mod seat;
+mod semantic;
 mod win;
 
-use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -40,36 +40,10 @@ pub const KM_POSTED_BIT: isize = 1 << 25;
 /// Posted by the TargetIdle callback (wParam = generation).
 pub(crate) const WM_KM_IDLE: u32 = WM_APP + 0x50;
 
-/// How a user's keys reach a background window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum KeyboardDelivery {
-    /// Posted messages for text and simple keys, coordinated for shortcuts and apps that need it.
-    #[default]
-    Auto,
-    /// Always posted (WM_CHAR / WM_KEYDOWN to the user's window).
-    Posted,
-    /// Always coordinated (foreground switch, native injection, switch back).
-    Coordinated,
-    /// Never routed: the key goes to the foreground window.
-    Native,
-}
-
-/// Predicate deciding whether a top-level window is claimed by an SDK app (then the router leaves its input alone).
-pub type ClaimedWindow = Arc<dyn Fn(isize) -> bool + Send + Sync>;
-/// Device id → user id (None = unassigned).
-pub type OwnerOf = Arc<dyn Fn(&str) -> Option<Arc<str>> + Send + Sync>;
-/// Key under which [`SensitivityOf`] answers a user's wheel multiplier (missing → 1.0).
-pub fn scroll_key(user: &str) -> String {
-    // Same format as keymate_core::routing::scroll_key (checked by the app's tests).
-    format!("\u{1}wheel:{user}")
-}
-
-/// Key under which [`SensitivityOf`] answers a user's double-click time in ms (missing or out of range →
-/// the Windows setting).
-pub fn double_click_key(user: &str) -> String {
-    // Same format as keymate_core::routing::double_click_key (checked by the app's tests).
-    format!("\u{1}dblclick:{user}")
-}
+pub use keymate_platform::router::{
+    double_click_key, is_double_click, scale_wheel, scroll_key, ClaimedWindow, KeyboardDelivery,
+    OwnerOf, PointerSnapshot, PostDown, RouterOptions, RouterStats, SensitivityOf, WindowAccess,
+};
 
 /// Double-click time for a lookup answer: 100..=2000 ms, else the Windows setting.
 pub fn double_click_ms(v: f64) -> u32 {
@@ -78,206 +52,6 @@ pub fn double_click_ms(v: f64) -> u32 {
     } else {
         win::double_click_time()
     }
-}
-
-/// A posted button press remembered for double-click detection.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PostDown {
-    pub at_ms: u64,
-    pub button: u8,
-    pub target: isize,
-    pub x: i32,
-    pub y: i32,
-}
-
-/// Same button, same window, within the time and the Windows double-click rectangle.
-pub fn is_double_click(prev: &PostDown, now: &PostDown, ms: u32, (bw, bh): (i32, i32)) -> bool {
-    prev.button == now.button
-        && prev.target == now.target
-        && now.at_ms.saturating_sub(prev.at_ms) <= ms as u64
-        && (prev.x - now.x).abs() <= bw / 2
-        && (prev.y - now.y).abs() <= bh / 2
-}
-
-/// Scales one wheel notch by a person's scroll speed (0 when it rounds away).
-pub fn scale_wheel(delta: i16, speed: f64) -> i16 {
-    let s = if speed.is_finite() {
-        speed.clamp(0.1, 5.0)
-    } else {
-        1.0
-    };
-    (delta as f64 * s)
-        .round()
-        .clamp(i16::MIN as f64, i16::MAX as f64) as i16
-}
-
-/// User id → pointer sensitivity multiplier (clamped 0.1..=5); also answers [`scroll_key`] lookups.
-pub type SensitivityOf = Arc<dyn Fn(&str) -> f64 + Send + Sync>;
-/// (user id, top-level window) → may this user click, scroll or type there? Used for optional window ownership;
-/// a panic counts as allowed (fail open).
-pub type WindowAccess = Arc<dyn Fn(&str, isize) -> bool + Send + Sync>;
-
-/// Router configuration; see [`RouterHandle::configure`].
-#[derive(Clone)]
-pub struct RouterOptions {
-    pub route_mouse: bool,
-    pub route_keyboard: bool,
-    pub hide_system_cursor: bool,
-    /// Clicks of users who do not hold the system pointer are posted to the window under their pointer.
-    pub background_clicks_during_drag: bool,
-    /// How long a hovering user keeps the system pointer after their last movement.
-    pub hover_lease_ms: u32,
-    /// Window classes that always get coordinated delivery (trailing `*` = prefix match).
-    pub coordinated_keyboard_classes: Vec<String>,
-    /// Accept tagged injected input as virtual devices (`virtual-<n>`); E2E tests only.
-    pub virtual_test_devices: bool,
-    /// Per-process delivery override; key = lowercase process name without `.exe`.
-    pub keyboard_delivery_by_process: HashMap<String, KeyboardDelivery>,
-    /// Per-window-class delivery override (focus or top-level class).
-    pub keyboard_delivery_by_class: HashMap<String, KeyboardDelivery>,
-    pub coordinated_restore_delay_ms: u32,
-    /// Hook answer timeout, clamped to 6..=199.
-    pub keyboard_hook_timeout_ms: u32,
-    /// A foreground user's text is translated with their own modifier state while another user holds a modifier.
-    pub isolate_foreground_modifiers: bool,
-    /// Users whose pointer is logical only (presentation / annotation); nothing reaches applications.
-    pub pointer_only_users: HashSet<Arc<str>>,
-    pub claimed_window: Option<ClaimedWindow>,
-    /// Optional window-ownership check; `None` = every user may use every window.
-    pub window_access: Option<WindowAccess>,
-    pub system_pointer_interval_ms: u32,
-    pub drag_pointer_interval_ms: u32,
-    /// Give each user their own clipboard (see [`crate::clipboard`]); needs keyboard routing.
-    pub per_user_clipboard: bool,
-}
-
-impl Default for RouterOptions {
-    fn default() -> Self {
-        Self {
-            route_mouse: true,
-            route_keyboard: true,
-            hide_system_cursor: true,
-            background_clicks_during_drag: true,
-            hover_lease_ms: 140,
-            coordinated_keyboard_classes: [
-                "Windows.UI.Core.CoreWindow",
-                "ApplicationFrameWindow",
-                "Microsoft.UI.Content.DesktopChildSiteBridge",
-                "Chrome_WidgetWin_1",
-                "Chrome_RenderWidgetHostHWND",
-                "HwndWrapper[*",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-            virtual_test_devices: false,
-            keyboard_delivery_by_process: HashMap::new(),
-            keyboard_delivery_by_class: HashMap::new(),
-            coordinated_restore_delay_ms: 60,
-            keyboard_hook_timeout_ms: 35,
-            isolate_foreground_modifiers: true,
-            pointer_only_users: HashSet::new(),
-            claimed_window: None,
-            window_access: None,
-            system_pointer_interval_ms: 8,
-            drag_pointer_interval_ms: 2,
-            per_user_clipboard: false,
-        }
-    }
-}
-
-impl std::fmt::Debug for RouterOptions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RouterOptions")
-            .field("route_mouse", &self.route_mouse)
-            .field("route_keyboard", &self.route_keyboard)
-            .field("per_user_clipboard", &self.per_user_clipboard)
-            .field("hide_system_cursor", &self.hide_system_cursor)
-            .field("virtual_test_devices", &self.virtual_test_devices)
-            .field(
-                "keyboard_delivery_by_process",
-                &self.keyboard_delivery_by_process,
-            )
-            .field(
-                "keyboard_delivery_by_class",
-                &self.keyboard_delivery_by_class,
-            )
-            .field("pointer_only_users", &self.pointer_only_users)
-            .field("claimed_window", &self.claimed_window.is_some())
-            .field("window_access", &self.window_access.is_some())
-            .finish_non_exhaustive()
-    }
-}
-
-impl RouterOptions {
-    pub(crate) fn hook_timeout(&self) -> i32 {
-        self.keyboard_hook_timeout_ms.clamp(6, 199) as i32
-    }
-}
-
-/// One user's pointer as drawn by the overlay.
-#[derive(Clone, Debug)]
-pub struct PointerSnapshot {
-    pub user_id: Arc<str>,
-    /// Physical pixels.
-    pub x: f64,
-    pub y: f64,
-    /// Bit i = button i (left, right, middle, x1, x2) held.
-    pub buttons: u32,
-    pub holds_system_pointer: bool,
-    pub pointer_only: bool,
-    /// Window receiving this user's keys (0 = none yet).
-    pub keyboard_target: isize,
-    pub target_title: Arc<str>,
-    pub last_activity_ms: u64,
-}
-
-/// Counters and latencies; cheap to read from any thread.
-#[derive(Clone, Debug, Default)]
-pub struct RouterStats {
-    pub active: bool,
-    pub mouse_routing: bool,
-    pub keyboard_routing: bool,
-    pub hook32: bool,
-    pub last_fail_open: Option<String>,
-    pub blocked_mouse: u64,
-    pub injected_mouse: u64,
-    pub background_clicks: u64,
-    pub mouse_events: u64,
-    pub system_pointer_moves: u64,
-    pub coalesced_pointer_moves: u64,
-    pub mouse_claimed: u64,
-    /// Clicks and wheel turns refused because another person owns the window.
-    pub mouse_denied: u64,
-    pub post_failures: u64,
-    pub key_queries: u64,
-    pub keys_native: u64,
-    pub keys_posted: u64,
-    pub keys_coordinated: u64,
-    pub keys_coordinated_immersive: u64,
-    pub keys_modifier_isolated: u64,
-    pub keys_claimed: u64,
-    /// Keys refused because another person owns the window.
-    pub keys_denied: u64,
-    /// Paste shortcuts held until the user's clipboard was swapped in.
-    pub paste_waits: u64,
-    pub keys_redirected: u64,
-    pub stale_queries: u64,
-    pub coordinated_fallbacks: u64,
-    pub foreground_restore_failures: u64,
-    /// Queries / timeouts counted by all hook instances (shared DLL section).
-    pub hook_queries: u64,
-    pub hook_timeouts: u64,
-    pub hook_rtt_avg_us: f64,
-    pub hook_rtt_max_us: f64,
-    pub mouse_avg_us: f64,
-    pub mouse_p99_us: f64,
-    pub decide_avg_us: f64,
-    pub decide_p99_us: f64,
-    /// CPU time of the input/router thread since it started.
-    pub router_thread_cpu_ms: f64,
-    /// CPU cycles of the input/router thread since it started (exact; `router_thread_cpu_ms` is tick-sampled).
-    pub router_thread_cycles: u64,
 }
 
 #[derive(Default)]
@@ -704,6 +478,63 @@ impl RouterHandle {
 impl Drop for RouterHandle {
     fn drop(&mut self) {
         self.detach();
+    }
+}
+
+impl keymate_platform::RouterApi for RouterHandle {
+    fn configure(&self, opts: RouterOptions) {
+        RouterHandle::configure(self, opts)
+    }
+    fn options(&self) -> RouterOptions {
+        RouterHandle::options(self)
+    }
+    fn start_routing(&self) {
+        RouterHandle::start_routing(self)
+    }
+    fn stop_routing(&self) {
+        RouterHandle::stop_routing(self)
+    }
+    fn is_active(&self) -> bool {
+        RouterHandle::is_active(self)
+    }
+    fn mouse_routing_active(&self) -> bool {
+        RouterHandle::mouse_routing_active(self)
+    }
+    fn keyboard_routing_active(&self) -> bool {
+        RouterHandle::keyboard_routing_active(self)
+    }
+    fn snapshot(&self) -> Vec<PointerSnapshot> {
+        RouterHandle::snapshot(self)
+    }
+    fn stats(&self) -> RouterStats {
+        RouterHandle::stats(self)
+    }
+    fn reset_latency_stats(&self) {
+        RouterHandle::reset_latency_stats(self)
+    }
+    fn release_user(&self, user: &str) {
+        RouterHandle::release_user(self, user)
+    }
+    fn place_user(&self, user: &str, x: f64, y: f64) {
+        RouterHandle::place_user(self, user, x, y)
+    }
+    fn set_keyboard_target(&self, user: &str, window: isize) {
+        RouterHandle::set_keyboard_target(self, user, window)
+    }
+    fn post_text(&self, user: &str, text: &str) -> bool {
+        RouterHandle::post_text(self, user, text)
+    }
+    fn set_user_bounds(&self, user: &str, bounds: Option<RectI>) {
+        RouterHandle::set_user_bounds(self, user, bounds)
+    }
+    fn refresh_owners(&self) {
+        RouterHandle::refresh_owners(self)
+    }
+    fn clamp_to_monitors(&self, x: f64, y: f64) -> (f64, f64) {
+        RouterHandle::clamp_to_monitors(self, x, y)
+    }
+    fn status(&self) -> Option<String> {
+        RouterHandle::status(self)
     }
 }
 

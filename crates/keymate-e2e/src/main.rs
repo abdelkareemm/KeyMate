@@ -11,6 +11,7 @@
 mod compat;
 mod functional;
 mod inp;
+mod isolation;
 mod perf;
 mod stress;
 mod target;
@@ -241,7 +242,11 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .map(|s| s.as_str())
     };
-    let code = if args.iter().any(|a| a == "--perf") {
+    let code = if args.iter().any(|a| a == "--virtual-api-target") {
+        isolation::target()
+    } else if args.iter().any(|a| a == "--isolation") {
+        isolation::run()
+    } else if args.iter().any(|a| a == "--perf") {
         perf::run(arg("--perf"), arg("--baseline"))
     } else if args.iter().any(|a| a == "--stress") {
         let minutes = arg("--minutes")

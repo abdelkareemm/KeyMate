@@ -26,6 +26,8 @@ jpeg-encoder = "0.6"
 zune-jpeg = "0.5"
 zune-core = "0.5"
 eframe = { version = "0.33", default-features = false, features = ["glow", "accesskit", "default_fonts"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -33,5 +35,12 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_HiDpi",
 ] }
 
+[dev-dependencies]
+keymate-core = { path = "../keymate-core" }
+
 [build-dependencies]
 embed-resource = "3"
+
+[[bin]]
+name = "keymate-relay"
+path = "src/bin/relay.rs"

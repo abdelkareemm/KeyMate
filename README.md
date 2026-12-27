@@ -7,9 +7,13 @@
   <sub>Illustration of the idea (drawn, not a screen recording). <a href="docs/media/keymate-demo.mp4">Watch the 35-second tour (MP4)</a>, which also shows the real app.</sub>
 </p>
 
-> **Status (0.3.x, December 2026):** every automated test passes, including end-to-end routing tests with **virtual** test devices, a 30-minute stress soak, and install, upgrade and uninstall of the MSI. It has **not yet been verified with physical multi-device hardware**. Builds are **unsigned**, so SmartScreen may warn. See [PROGRESS.md](PROGRESS.md) and [docs/hardware-verification.md](docs/hardware-verification.md).
+> **Development preview (December 2026):** Windows isolation probes and portable tests pass. Native macOS device/TCC testing, physical multi-device hardware and public-network deployment still need validation. Ordinary builds are unsigned; UIAccess is an opt-in signed build. See [PROGRESS.md](PROGRESS.md).
 
 ## Highlights
+
+The current development update adds a **Remote Desktop** page inside KeyMate, direct Internet/VPN hosting and an optional self-hosted relay. See [remote connections](docs/REMOTE.md), [relay setup](docs/REMOTE-RELAY.md), and the [executable inventory](docs/EXECUTABLES.md). Internet hosting is opt-in; NAT traversal requires the configured relay or a reachable direct endpoint.
+
+Driverless input isolation, fail-open virtual API snapshots, drag arbitration and overlay recovery are described in [the input architecture](docs/rust/DRIVERLESS-INPUT.md). The macOS preview and its native verification requirements are documented in [macOS support](docs/MACOS.md).
 
 | | |
 |---|---|
@@ -41,6 +45,26 @@
 
 Uninstalling stops KeyMate and restores normal input first. Your settings in `%LOCALAPPDATA%\KeyMate` are kept.
 
+### macOS
+
+macOS builds are published next to the Windows ones in every release. They come from the same source code, and the app has the same pages, settings and behaviour.
+
+1. Download `KeyMate-macOS-universal.dmg` (or `KeyMate-macOS-universal.zip`) and check it against `SHA256SUMS.txt`. One build runs on both Apple silicon and Intel Macs, macOS 11 or later.
+2. Open the DMG and drag **KeyMate** to **Applications**. **KeyMate Remote** (the viewer for joining another computer) is in the same DMG.
+3. The build is ad-hoc signed and **not notarized**, so Gatekeeper blocks it the first time. Right-click (or Control-click) the app, choose **Open**, then **Open** again. Or run `xattr -dr com.apple.quarantine /Applications/KeyMate.app` in Terminal.
+4. In **System Settings → Privacy & Security**, give KeyMate the permissions it asks for:
+   - **Accessibility**, so it can move the pointers, click and type for each person.
+   - **Input Monitoring**, so it can tell which keyboard or mouse each person is using.
+   - **Screen Recording**, only if you let people join from another computer. KeyMate needs it to send the screen.
+
+   macOS applies a new permission only after KeyMate restarts.
+
+The emergency restore shortcut on a Mac is **Ctrl+Option+F11**. Settings are kept in `~/Library/Application Support/KeyMate`. You can delete the app to remove it.
+
+**Remote between Windows and Mac.** A Windows PC can join a Mac and a Mac can join a Windows PC: the remote protocol uses the same key codes and screen coordinates on both systems. By default the viewer's shortcut key is matched to the host's, so ⌘C on a Mac copies on a Windows host and Ctrl+C on Windows copies on a Mac. To send modifiers by physical position, turn off **⌘ works as Ctrl** (or **Ctrl works as ⌘**) in the viewer's status bar. If the two computers run incompatible KeyMate versions, the viewer shows a message saying which one to update. It never connects halfway. See [docs/REMOTE.md](docs/REMOTE.md).
+
+The macOS backend is newer than the Windows one, and its hardware coverage is listed in [docs/compatibility.md](docs/compatibility.md). If a macOS release asset is missing from a build, the Mac CI job failed for that build, and the Windows assets were published without it.
+
 ## How it works
 
 Windows has exactly one system mouse pointer, one keyboard focus and one foreground window. KeyMate multiplexes them:
@@ -55,7 +79,7 @@ Default mode is **shared desktop**: anyone can use any window. Window/app owners
 
 - Not yet verified with physical devices (the target is a 2019 MacBook Pro running Windows 11 via Boot Camp plus external USB/Bluetooth devices). Automated tests use virtual devices that inject input with a test marker.
 - Windows itself has one focus and one system pointer. Two people cannot drag in two windows at the exact same millisecond; one drag owns the system pointer and the other person's clicks are delivered by message. Hover effects only follow whoever moved last.
-- Background typing via `WM_CHAR` works in classic Win32/WinForms/WPF/most Electron/Chromium editors; some apps (games, UWP/WinUI, apps reading raw keyboard state) need the coordinated foreground switch or are monitor-only. IME composition for background users is not supported.
+- Background typing via `WM_CHAR` works in plain Win32 and WinForms apps, Notepad, Windows Terminal and Explorer. WPF apps and Chromium/Electron apps (Edge, Chrome, VS Code) are briefly brought to the front to receive each burst of typing (coordinated delivery). Games, UWP/WinUI apps and apps that read raw keyboard state need the coordinated foreground switch or are monitor-only. IME composition for background users is not supported. See [docs/compatibility.md](docs/compatibility.md).
 - Precision touchpads that report through the Windows touchpad stack may not identify which device moved (Raw Input gives a zero device handle); such input is treated as "unattributed" and passes through natively.
 - Elevated (administrator) windows cannot be driven by a non-elevated KeyMate (Windows UIPI). The secure desktop (Ctrl+Alt+Del, UAC prompts, lock screen) is always plain Windows input.
 - Builds are unsigned unless you sign them; SmartScreen may warn.
@@ -72,7 +96,7 @@ Default mode is **shared desktop**: anyone can use any window. Window/app owners
 ## Build
 
 KeyMate is written in Rust (the original C#/C version is preserved at git tag `legacy-csharp-0.2.0`).
-Requirements: Windows 11 x64, Rust 1.93 (pinned in rust-toolchain.toml) with the `i686-pc-windows-msvc` target (32-bit hook), Visual Studio 2022 Build Tools (MSVC linker), PowerShell 7.
+Windows requirements: Windows 11 x64, Rust 1.93 (pinned in rust-toolchain.toml) with the `i686-pc-windows-msvc` target (32-bit hook), Visual Studio 2022 Build Tools (MSVC linker), PowerShell 7.
 
 ```powershell
 cargo test --workspace                                   # unit/integration tests (260+)
@@ -83,6 +107,14 @@ target/release/keymate-e2e.exe --perf                    # router latency/CPU
 dist/portable/KeyMate.exe --selftest-routing out.json    # app routing self-test (12 checks)
 target/release/keymate-e2e.exe --stress out.json --minutes 1   # stress suite (needs an otherwise idle desktop)
 pwsh scripts/test-recovery-rust.ps1; pwsh scripts/test-installer-rust.ps1
+```
+
+macOS (on a Mac with Xcode command-line tools and the same pinned Rust):
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo test --workspace                 # crates that build on macOS
+scripts/build-release-macos.sh         # dist/KeyMate-macOS-universal.dmg, .zip, SHA256SUMS-macOS.txt
 ```
 
 Architecture and per-component docs: `docs/rust/` (start with `MIGRATION-CONTRACT.md`, `PARITY.md`, `PERFORMANCE.md`).

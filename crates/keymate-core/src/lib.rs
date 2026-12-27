@@ -6,13 +6,16 @@
 //! files are interchangeable between the two implementations.
 #![forbid(unsafe_code)]
 
+pub mod backend;
 pub mod clipboard;
 pub mod config;
 pub mod conflict;
 pub mod diagnostics;
+pub mod drag;
 pub mod engine;
 mod error;
 pub mod json;
+pub mod keycodes;
 pub mod layouts;
 pub mod maps;
 pub mod model;

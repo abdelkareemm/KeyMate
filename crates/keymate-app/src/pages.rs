@@ -466,13 +466,20 @@ impl App {
 
     fn presentation_card(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
-        theme::section(ui, &p, "Presentation", Some("Presenters draw on top of every window. Middle-click clears; right-click is a laser pointer."));
+        let description = if cfg!(target_os = "macos") {
+            "Colored pointers are available. Desktop drawing and erasing are not supported by this macOS renderer."
+        } else {
+            "Presenters draw on top of every window. Middle-click clears; right-click is a laser pointer."
+        };
+        theme::section(ui, &p, "Presentation", Some(description));
         theme::card(ui, &p, |ui| {
             theme::field_row(ui, &p, "Tool", LABEL_W, |ui| {
                 for t in Tool::ALL {
                     let sel = self.tool == t;
                     let k = if sel { Kind::Primary } else { Kind::Secondary };
-                    if theme::button(ui, &p, k, t.name(), true).clicked() && !sel {
+                    if theme::button(ui, &p, k, t.name(), !cfg!(target_os = "macos")).clicked()
+                        && !sel
+                    {
                         self.tool = t;
                         self.routing.presentation_tool = t.name().into();
                         self.routing_changed();
@@ -520,7 +527,15 @@ impl App {
                 }
             }
             ui.add_space(8.0);
-            if theme::button(ui, &p, Kind::Secondary, "Clear annotations", true).clicked() {
+            if theme::button(
+                ui,
+                &p,
+                Kind::Secondary,
+                "Clear annotations",
+                !cfg!(target_os = "macos"),
+            )
+            .clicked()
+            {
                 self.host.clear_ink();
                 self.set_status("Annotations cleared.", Tone::Muted);
             }
@@ -1672,9 +1687,13 @@ impl App {
                     &p,
                     Kind::Secondary,
                     "Inspect",
-                    !busy && pointer.is_some(),
+                    !busy && pointer.is_some() && cfg!(windows),
                 )
-                .on_disabled_hover_text("Start sharing so this person has a KeyMate pointer.")
+                .on_disabled_hover_text(if cfg!(target_os = "macos") {
+                    "The Windows UI Automation inspector is unavailable here. macOS routing uses Accessibility actions directly."
+                } else {
+                    "Start sharing so this person has a KeyMate pointer."
+                })
                 .clicked()
                 {
                     if let Some((x, y)) = pointer {
@@ -1698,7 +1717,7 @@ impl App {
                     .inspected
                     .as_ref()
                     .is_some_and(|(u, ..)| *u == self.automation_user);
-                if theme::button(ui, &p, Kind::Primary, "Run action", !busy && ready).clicked() {
+                if theme::button(ui, &p, Kind::Primary, "Run action", !busy && ready && cfg!(windows)).clicked() {
                     let ctx = ui.ctx().clone();
                     let user = self.automation_user.clone();
                     self.automation.run(&user, move || ctx.request_repaint());
@@ -2154,6 +2173,8 @@ impl App {
     // ---- Diagnostics ------------------------------------------------------------------------
 
     pub(crate) fn page_diagnostics(&mut self, ui: &mut egui::Ui) {
+        #[cfg(target_os = "macos")]
+        crate::permissions::panel(ui);
         let p = self.p;
         if let Some(s) = self.stats.as_ref().and_then(|s| s.last_fail_open.clone()) {
             theme::banner(

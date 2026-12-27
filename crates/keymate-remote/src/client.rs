@@ -4,7 +4,7 @@
 //! [`ClientEvent`]s (status, decoded frames, latency) filled by a background thread, and a cloneable
 //! [`InputSender`] for the remote person's input.
 
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,6 +23,8 @@ pub enum ClientEvent {
         host: String,
         permission: Permission,
         color: Option<String>,
+        /// Host OS (an empty name from version 1 hosts means Windows).
+        os: crate::keys::Os,
     },
     /// The host changed what this person may do.
     Permission(Permission),
@@ -91,24 +93,29 @@ pub struct Connection {
 /// itself as `name`. Returns once the key confirmation has been sent; the host's answer (waiting,
 /// welcome, denied) arrives as events.
 pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<Connection> {
-    let addr = addr.trim();
-    let target = if addr.contains(':') && !addr.starts_with('[') && addr.matches(':').count() > 1 {
-        // bare IPv6 address
-        format!("[{addr}]:{}", crate::DEFAULT_PORT)
-    } else if addr
-        .rsplit_once(':')
-        .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
-    {
-        addr.to_string()
+    connect_speaking(
+        addr,
+        code,
+        name,
+        timeout,
+        (crate::MIN_PROTOCOL_VERSION, crate::PROTOCOL_VERSION),
+    )
+}
+
+/// [`connect`] announcing the protocol range `versions` (oldest, newest) instead of this build's; used
+/// by tests that check how hosts handle older and newer viewers.
+pub fn connect_speaking(
+    addr: &str,
+    code: &str,
+    name: &str,
+    timeout: Duration,
+    versions: (u32, u32),
+) -> Result<Connection> {
+    let mut stream = if addr.trim().starts_with("relay://") {
+        crate::relay::connect_viewer(&crate::relay::RelayConfig::parse(addr.trim())?, timeout)?
     } else {
-        format!("{addr}:{}", crate::DEFAULT_PORT)
+        crate::relay::connect_tcp(addr, crate::DEFAULT_PORT, timeout)?
     };
-    let sock = target
-        .to_socket_addrs()
-        .map_err(|e| Error::Protocol(format!("cannot resolve {target}: {e}")))?
-        .next()
-        .ok_or_else(|| Error::Protocol(format!("cannot resolve {target}")))?;
-    let mut stream = TcpStream::connect_timeout(&sock, timeout)?;
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(timeout.max(Duration::from_secs(5))))?;
     let (mut sealer, mut opener) = crypto::handshake(&mut stream, Role::Client, code)?;
@@ -116,7 +123,9 @@ pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<
         &mut stream,
         &proto::encode_msg(&Msg::Hello {
             name: name.to_string(),
-            version: crate::PROTOCOL_VERSION,
+            version: versions.1,
+            min_version: versions.0,
+            os: crate::keys::Os::current().name().into(),
         }),
     )?;
     // The host's first record proves it derived the same key: a wrong code fails here.
@@ -135,7 +144,7 @@ pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<
         return Err(Error::Denied(reason.clone()));
     }
     stream.set_read_timeout(None)?;
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(16);
     let input = InputSender {
         inner: Arc::new(Mutex::new(Writer {
             sealer,
@@ -165,7 +174,10 @@ pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<
                                         rgba,
                                         bytes: jpeg.len(),
                                     };
-                                    if tx.send(ev).is_err() {
+                                    if matches!(
+                                        tx.try_send(ev),
+                                        Err(mpsc::TrySendError::Disconnected(_))
+                                    ) {
                                         break "closed".to_string();
                                     }
                                 }
@@ -182,10 +194,13 @@ pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<
                         host,
                         permission,
                         color,
+                        os,
+                        ..
                     }) => ClientEvent::Welcome {
                         host,
                         permission,
                         color,
+                        os: crate::keys::Os::from_name(&os),
                     },
                     Ok(Msg::Permission { permission }) => ClientEvent::Permission(permission),
                     Ok(Msg::Ping { t }) => {
@@ -200,7 +215,7 @@ pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<
                     Err(Error::Crypto) => break "a message failed authentication".into(),
                     Err(_) => break "the connection was lost".into(),
                 };
-                if tx.send(ev).is_err() {
+                if matches!(tx.try_send(ev), Err(mpsc::TrySendError::Disconnected(_))) {
                     break "closed".into();
                 }
             };

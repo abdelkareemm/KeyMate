@@ -28,13 +28,7 @@ const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
 const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
 const KEYEVENTF_KEYUP: u32 = 0x0002;
 
-/// Mouse button of a seat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SeatMouseButton {
-    Left,
-    Right,
-    Middle,
-}
+pub use keymate_platform::SeatMouseButton;
 
 fn extra(seat: u8) -> usize {
     SEAT_MARKER | seat.max(1) as usize

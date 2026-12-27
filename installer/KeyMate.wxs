@@ -70,6 +70,9 @@
       <Component Id="McpExe" Guid="*">
         <File Id="McpExe" Source="$(var.SourceDir)\KeyMate.Mcp.exe" />
       </Component>
+      <Component Id="RelayExe" Guid="*">
+        <File Id="RelayExe" Source="$(var.SourceDir)\KeyMate.Relay.exe" />
+      </Component>
       <Component Id="Hook64Dll" Guid="*">
         <File Id="Hook64Dll" Source="$(var.SourceDir)\KeyMate.Hook64.dll" />
       </Component>

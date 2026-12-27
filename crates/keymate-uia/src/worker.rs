@@ -161,6 +161,7 @@ impl Automation {
                 .is_some()
             || Self::has::<IUIAutomationScrollPattern>(e, UIA_ScrollPatternId).is_some()
             || Self::has::<IUIAutomationValuePattern>(e, UIA_ValuePatternId).is_some()
+            || Self::has::<IUIAutomationRangeValuePattern>(e, UIA_RangeValuePatternId).is_some()
     }
 
     /// Element at the point, or its nearest actionable ancestor in the same process (≤ 6 hops, stops at a window).
@@ -337,6 +338,32 @@ impl Automation {
                     }
                     None => return fail_unsupported(),
                 }
+            }
+            Action::SetRangeValue => {
+                let Some(v) = req
+                    .value
+                    .as_deref()
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                else {
+                    return Ok(WorkerResponse::fail(MSG_BAD_VALUE));
+                };
+                let Some(p) =
+                    Self::has::<IUIAutomationRangeValuePattern>(&e, UIA_RangeValuePatternId)
+                else {
+                    return fail_unsupported();
+                };
+                unsafe {
+                    if p.CurrentIsReadOnly()?.as_bool() {
+                        return Ok(WorkerResponse::fail(MSG_READ_ONLY));
+                    }
+                    let (min, max) = (p.CurrentMinimum()?, p.CurrentMaximum()?);
+                    if !min.is_finite() || !max.is_finite() || min > max || v < min || v > max {
+                        return Ok(WorkerResponse::fail(MSG_BAD_VALUE));
+                    }
+                    p.SetValue(v)?;
+                }
+                MSG_VALUE_SET
             }
         };
         Ok(WorkerResponse::ok(msg, Some(target)))

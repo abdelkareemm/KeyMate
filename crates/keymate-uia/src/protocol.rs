@@ -19,6 +19,8 @@ pub enum Action {
     ScrollDown,
     #[serde(alias = "setValue", alias = "setvalue")]
     SetValue,
+    #[serde(alias = "setRangeValue", alias = "setrangevalue")]
+    SetRangeValue,
 }
 
 impl Action {
@@ -31,6 +33,7 @@ impl Action {
             Action::ScrollUp => "ScrollUp",
             Action::ScrollDown => "ScrollDown",
             Action::SetValue => "SetValue",
+            Action::SetRangeValue => "SetRangeValue",
         }
     }
 }

@@ -1,0 +1,12 @@
+# Writes KeyMate.icns from the same drawing code as the Windows .ico (crates/keymate-app/src/icon.rs).
+# Standalone (not a workspace member): `cargo run --release --manifest-path scripts/macos/mkicns/Cargo.toml -- out.icns`
+[package]
+name = "keymate-mkicns"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+keymate-overlay = { path = "../../../crates/keymate-overlay" }

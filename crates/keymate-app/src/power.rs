@@ -11,26 +11,11 @@
 use crate::app::App;
 use crate::host::Host;
 use crate::logic::Tone;
-use crate::platform::wide;
 use crate::theme;
 use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::RemoteDesktop::{
-    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-const PBT_APMSUSPEND: usize = 0x4;
-const PBT_APMRESUMESUSPEND: usize = 0x7;
-const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
-const WTS_CONSOLE_DISCONNECT: usize = 0x2;
-const WTS_REMOTE_DISCONNECT: usize = 0x4;
-const WTS_SESSION_LOCK: usize = 0x7;
-const WTS_SESSION_UNLOCK: usize = 0x8;
 /// Time for Bluetooth and USB receivers to come back before sharing restarts after sleep.
 pub const RESUME_SETTLE: Duration = Duration::from_millis(2500);
 
@@ -123,10 +108,10 @@ impl PowerState {
     }
 }
 
-struct Ctx {
+pub(crate) struct Ctx {
     host: Host,
-    tx: Sender<PowerEvent>,
-    wake: Box<dyn Fn() + Send>,
+    pub(crate) tx: Sender<PowerEvent>,
+    pub(crate) wake: Box<dyn Fn() + Send>,
 }
 
 struct Ui {
@@ -159,60 +144,32 @@ pub fn start(host: Host, wake: impl Fn() + Send + 'static) -> Result<(), String>
         .map_err(|_| "The sleep/lock watcher did not start.".to_string())?
 }
 
+#[cfg(not(windows))]
 fn run(ctx: Box<Ctx>, ready: Sender<Result<(), String>>) {
-    let class = wide("KeyMate.Power");
-    // SAFETY: a hidden top-level window owned by this thread; `ctx` lives in GWLP_USERDATA until
-    // WM_DESTROY (or for the life of the process, since the window is never destroyed early).
-    unsafe {
-        let inst = GetModuleHandleW(std::ptr::null());
-        let mut wc: WNDCLASSEXW = std::mem::zeroed();
-        wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-        wc.lpfnWndProc = Some(wndproc);
-        wc.hInstance = inst;
-        wc.lpszClassName = class.as_ptr();
-        RegisterClassExW(&wc);
-        let title = wide("KeyMate power");
-        // Top-level (not message-only): WM_POWERBROADCAST is only sent to top-level windows.
-        let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            inst,
-            std::ptr::null(),
-        );
-        if hwnd.is_null() {
-            let _ = ready.send(Err(
-                "The sleep/lock watcher window could not be created.".into()
-            ));
-            return;
+    use crate::os::power::SystemEvent;
+    let ctx = std::sync::Mutex::new(*ctx);
+    let r = crate::os::power::watch(Box::new(move |ev| {
+        let ctx = ctx.lock().unwrap_or_else(|p| p.into_inner());
+        match ev {
+            SystemEvent::Suspend => {
+                stop_and_send(&ctx, |was| PowerEvent::Suspend { was_sharing: was })
+            }
+            SystemEvent::Lock => stop_and_send(&ctx, |was| PowerEvent::Lock { was_sharing: was }),
+            SystemEvent::Resume => send(&ctx, PowerEvent::Resume),
+            SystemEvent::Unlock => send(&ctx, PowerEvent::Unlock),
         }
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ctx) as isize);
-        let wts = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != 0;
-        let _ = ready.send(if wts {
-            Ok(())
-        } else {
-            Err("Lock/unlock notifications are unavailable; sleep is still handled.".into())
-        });
-        let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if wts {
-            WTSUnRegisterSessionNotification(hwnd);
-        }
-    }
+    }));
+    let _ = ready.send(r.map_err(|e| e.to_string()));
+}
+
+#[cfg(not(windows))]
+fn send(c: &Ctx, ev: PowerEvent) {
+    let _ = c.tx.send(ev);
+    (c.wake)();
 }
 
 /// Stop sharing synchronously on this thread and tell the UI.
-fn stop_and_send(c: &Ctx, make: impl FnOnce(bool) -> PowerEvent) {
+pub(crate) fn stop_and_send(c: &Ctx, make: impl FnOnce(bool) -> PowerEvent) {
     let was = c.host.sharing();
     if was {
         c.host.stop_routing();
@@ -221,41 +178,11 @@ fn stop_and_send(c: &Ctx, make: impl FnOnce(bool) -> PowerEvent) {
     (c.wake)();
 }
 
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // SAFETY: GWLP_USERDATA holds a live `Ctx` for this window (set right after creation).
-    unsafe {
-        let c = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Ctx).as_ref();
-        match (msg, c) {
-            (WM_POWERBROADCAST, Some(c)) => {
-                match wp {
-                    PBT_APMSUSPEND => {
-                        stop_and_send(c, |was| PowerEvent::Suspend { was_sharing: was })
-                    }
-                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
-                        let _ = c.tx.send(PowerEvent::Resume);
-                        (c.wake)();
-                    }
-                    _ => {}
-                }
-                1
-            }
-            (WM_WTSSESSION_CHANGE, Some(c)) => {
-                match wp {
-                    WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => {
-                        stop_and_send(c, |was| PowerEvent::Lock { was_sharing: was })
-                    }
-                    WTS_SESSION_UNLOCK => {
-                        let _ = c.tx.send(PowerEvent::Unlock);
-                        (c.wake)();
-                    }
-                    _ => {}
-                }
-                0
-            }
-            _ => DefWindowProcW(hwnd, msg, wp, lp),
-        }
-    }
-}
+#[cfg(windows)]
+#[path = "power_win.rs"]
+mod win;
+#[cfg(windows)]
+use win::run;
 
 impl App {
     /// Apply sleep / lock events; call once per frame.

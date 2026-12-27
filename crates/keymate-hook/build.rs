@@ -7,6 +7,10 @@ fn main() {
     if !target.contains("msvc") {
         return;
     }
+    println!("cargo:rerun-if-changed=src/fault_guard.c");
+    cc::Build::new()
+        .file("src/fault_guard.c")
+        .compile("keymate_fault_guard");
     for lib in [
         "libvcruntimed.lib",
         "vcruntime.lib",

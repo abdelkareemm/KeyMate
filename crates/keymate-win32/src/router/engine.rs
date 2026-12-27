@@ -42,6 +42,7 @@ pub(super) struct DeadKey {
 
 /// One person's pointer and keyboard state.
 pub(super) struct User {
+    deferred_click: Option<super::semantic::Click>,
     pub id: Arc<str>,
     pub x: f64,
     pub y: f64,
@@ -103,6 +104,10 @@ pub(crate) struct Router {
     empty: Arc<str>,
     pub(super) hover: Option<usize>,
     pub(super) drag: Option<usize>,
+    pointer_lease: keymate_core::drag::DragArbiter,
+    virtual_targets: HashMap<u32, keymate_ipc::virtual_input::VirtualInputWriter>,
+    semantic: super::semantic::Worker,
+    semantic_epoch: u64,
     pending_move: Option<usize>,
     pending_due: i64,
     last_system_move: i64,
@@ -172,6 +177,10 @@ impl Router {
             empty: Arc::from(""),
             hover: None,
             drag: None,
+            pointer_lease: Default::default(),
+            virtual_targets: HashMap::new(),
+            semantic: super::semantic::Worker::start(),
+            semantic_epoch: 0,
             pending_move: None,
             pending_due: 0,
             last_system_move: 0,
@@ -266,12 +275,16 @@ impl Router {
     }
 
     pub(super) fn stop(&mut self, core: &mut ServiceCore) {
+        self.semantic_epoch = self.semantic_epoch.wrapping_add(1);
+        self.virtual_targets.clear();
+        self.pointer_lease.emergency_stop();
         if !self.active {
             return;
         }
         super::keyboard::trace_dump();
         self.actions.clear();
         self.release_all(core);
+        self.virtual_targets.clear();
         self.remove_mouse();
         self.remove_keyboard();
         self.set_cursor_hidden(false);
@@ -297,6 +310,11 @@ impl Router {
 
     /// Applies options. Returns whether the keyboard hooks should be installed by the caller.
     pub(super) fn configure(&mut self, core: &mut ServiceCore, opts: RouterOptions) -> bool {
+        self.semantic.cancel();
+        self.semantic_epoch = self.semantic_epoch.wrapping_add(1);
+        for user in &mut self.users {
+            user.deferred_click = None;
+        }
         self.opts = opts;
         self.refresh_user_flags();
         for i in 0..self.users.len() {
@@ -432,6 +450,7 @@ impl Router {
         let (x, y) = cursor_pos();
         let i = self.users.len();
         self.users.push(User {
+            deferred_click: None,
             id: id.clone(),
             x,
             y,
@@ -547,6 +566,13 @@ impl Router {
     }
 
     pub(super) fn release_user_buttons(&mut self, core: &mut ServiceCore, i: usize) {
+        self.semantic.cancel();
+        self.semantic_epoch = self.semantic_epoch.wrapping_add(1);
+        for user in &mut self.users {
+            user.deferred_click = None;
+        }
+        self.users[i].deferred_click = None;
+        self.pointer_lease.release_user(&self.users[i].id);
         let (injected, posted, target) = (
             self.users[i].injected,
             self.users[i].posted,
@@ -868,6 +894,18 @@ impl Router {
     }
 
     fn apply_move(&mut self, core: &mut ServiceCore, u: usize) {
+        if self.users[u].deferred_click.as_ref().is_some_and(|c| {
+            (self.users[u].x - c.x as f64).hypot(self.users[u].y - c.y as f64) > 4.
+        }) {
+            self.flush_deferred_down(core, u);
+        }
+        self.pointer_lease.motion(
+            &self.users[u].id,
+            keymate_core::backend::Point {
+                x: self.users[u].x as i32,
+                y: self.users[u].y as i32,
+            },
+        );
         self.users[u].moved = false;
         let now = qpc();
         let may_hover = match self.drag {
@@ -934,7 +972,68 @@ impl Router {
         self.move_system_to(u, true);
     }
 
+    fn flush_deferred_down(&mut self, core: &mut ServiceCore, u: usize) {
+        if let Some(click) = self.users[u].deferred_click.take() {
+            if window_pid(click.target) != click.pid || !self.may_use(u, win::root(click.target)) {
+                return;
+            }
+            self.users[u].posted |= 1;
+            self.users[u].post_target = click.target;
+            let (x, y) = win::screen_to_client(click.target, click.x, click.y);
+            let message = self.deferred_down_message(u, &click);
+            self.publish_virtual(u, click.target, keymate_ipc::virtual_input::CURSOR);
+            self.post_checked(core, click.target, message, 1, make_lparam(x, y));
+            Shared::inc(&self.shared.c.background_clicks);
+        }
+    }
+    fn replay_background_click(&mut self, core: &mut ServiceCore, click: super::semantic::Click) {
+        if click.epoch != self.semantic_epoch || window_pid(click.target) != click.pid {
+            return;
+        }
+        let Some(u) = self.find_user(&click.user) else {
+            return;
+        };
+        if !self.may_use(u, win::root(click.target)) || self.claimed(win::root(click.target)) {
+            return;
+        }
+        let (x, y) = win::screen_to_client(click.target, click.x, click.y);
+        let message = self.deferred_down_message(u, &click);
+        self.publish_virtual(u, click.target, keymate_ipc::virtual_input::CURSOR);
+        let lp = make_lparam(x, y);
+        self.post_checked(core, click.target, message, 1, lp);
+        self.post_checked(core, click.target, BUTTON_UP_MSG[0], 0, lp);
+        Shared::inc(&self.shared.c.background_clicks);
+    }
+    fn deferred_down_message(&mut self, u: usize, click: &super::semantic::Click) -> u32 {
+        let here = super::PostDown {
+            at_ms: click.at_ms,
+            button: 0,
+            target: click.target,
+            x: click.x,
+            y: click.y,
+        };
+        let dbl = self.users[u].last_post_down.is_some_and(|prev| {
+            super::is_double_click(&prev, &here, self.users[u].dbl_ms, win::double_click_box())
+        }) && win::wants_double_clicks(click.target);
+        self.users[u].last_post_down = (!dbl).then_some(here);
+        if dbl {
+            BUTTON_DBLCLK_MSG[0]
+        } else {
+            BUTTON_DOWN_MSG[0]
+        }
+    }
     fn button(&mut self, core: &mut ServiceCore, u: usize, i: usize, down: bool) {
+        if down && i != 0 {
+            self.flush_deferred_down(core, u);
+        }
+        if i == 0 && !down {
+            if let Some(click) = self.users[u].deferred_click.take() {
+                if let Err(click) = self.semantic.submit(click) {
+                    self.replay_background_click(core, click);
+                }
+                return;
+            }
+        }
         let bit = 1u32 << i;
         if down {
             if let Some(c) = &self.clipboard {
@@ -952,12 +1051,23 @@ impl Router {
                     return;
                 }
             }
-            if self.drag.is_none() || self.drag == Some(u) {
+            if self.pointer_lease.route(&self.users[u].id)
+                == keymate_core::drag::PointerRoute::Primary
+            {
                 self.move_system(u);
                 self.hover = Some(u);
                 send_button(i, false);
                 Shared::inc(&self.shared.c.injected_mouse);
                 self.users[u].injected |= bit;
+                self.pointer_lease.button(
+                    &self.users[u].id,
+                    keymate_core::backend::Point {
+                        x: self.users[u].x as i32,
+                        y: self.users[u].y as i32,
+                    },
+                    self.users[u].injected,
+                    tick_ms(),
+                );
                 self.drag = Some(u);
             } else if self.opts.background_clicks_during_drag {
                 let target = self.window_at(self.users[u].x, self.users[u].y);
@@ -967,6 +1077,26 @@ impl Router {
                         return;
                     }
                     self.users[u].post_target = target;
+                }
+                if i == 0
+                    && self.users[u].posted == 0
+                    && self.semantic.available()
+                    && [0x10, 0x11, 0x12, 0x5b, 0x5c]
+                        .iter()
+                        .all(|&vk| self.users[u].keys[vk] & 0x80 == 0)
+                {
+                    self.users[u].deferred_click = Some(super::semantic::Click {
+                        user: self.users[u].id.clone(),
+                        target,
+                        pid: window_pid(target),
+                        x: self.users[u].x.round() as i32,
+                        y: self.users[u].y.round() as i32,
+                        epoch: self.semantic_epoch,
+                        at_ms: tick_ms(),
+                        cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    });
+                    self.set_key_target(u, target);
+                    return;
                 }
                 let t = self.users[u].post_target;
                 self.users[u].posted |= bit;
@@ -1004,6 +1134,15 @@ impl Router {
             send_button(i, true);
             Shared::inc(&self.shared.c.injected_mouse);
             self.users[u].injected &= !bit;
+            self.pointer_lease.button(
+                &self.users[u].id,
+                keymate_core::backend::Point {
+                    x: self.users[u].x as i32,
+                    y: self.users[u].y as i32,
+                },
+                self.users[u].injected,
+                tick_ms(),
+            );
             if self.users[u].injected == 0 && self.drag == Some(u) {
                 self.drag = None;
             }
@@ -1028,7 +1167,8 @@ impl Router {
                 return;
             }
         }
-        if self.drag.is_none() || self.drag == Some(u) {
+        if self.pointer_lease.route(&self.users[u].id) == keymate_core::drag::PointerRoute::Primary
+        {
             self.move_system(u);
             self.hover = Some(u);
             if win::send_mouse(
@@ -1061,6 +1201,7 @@ impl Router {
         mk: u32,
         xb: u32,
     ) {
+        self.publish_virtual(u, target, keymate_ipc::virtual_input::CURSOR);
         let (x, y) = (
             self.users[u].x.round() as i32,
             self.users[u].y.round() as i32,
@@ -1073,6 +1214,53 @@ impl Router {
             (mk | (xb << 16)) as usize,
             make_lparam(cx, cy),
         );
+    }
+
+    /// Publish before PostMessage so a woken target sees its own per-thread state immediately.
+    pub(super) fn publish_virtual(&mut self, u: usize, target: isize, flags: u32) {
+        use keymate_ipc::virtual_input::{VirtualInput, VirtualInputWriter};
+        let mut pid = 0;
+        let thread = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                target as _,
+                &mut pid,
+            )
+        };
+        if pid == 0 || pid == self.pid || thread == 0 {
+            return;
+        }
+        if !self.virtual_targets.contains_key(&pid) {
+            // Bound retained mappings even when routing across many short-lived processes.
+            if self.virtual_targets.len() >= 128 {
+                self.virtual_targets.clear();
+            }
+            let Some(writer) = VirtualInputWriter::create(pid) else {
+                return;
+            };
+            self.virtual_targets.insert(pid, writer);
+        }
+        let user = &self.users[u];
+        let keys = std::array::from_fn(|word| {
+            (0..32).fold(0, |mask, b| {
+                mask | if user.keys[word * 32 + b] & 0x80 != 0 {
+                    1 << b
+                } else {
+                    0
+                }
+            })
+        });
+        self.virtual_targets
+            .get_mut(&pid)
+            .unwrap()
+            .publish(VirtualInput {
+                thread,
+                window: target as u64,
+                top: win::root(target) as u64,
+                x: user.x.round() as i32,
+                y: user.y.round() as i32,
+                flags,
+                keys,
+            });
     }
 
     /// PostMessage with failure accounting (UIPI blocks posting to elevated windows).
@@ -1297,6 +1485,17 @@ impl InputHandler for Router {
             return;
         }
         let now = qpc();
+        while let Ok(done) = self.semantic.completed.try_recv() {
+            if done.click.epoch == self.semantic_epoch && !done.attempted {
+                self.replay_background_click(core, done.click);
+            }
+        }
+        if let Some(owner) = self.pointer_lease.expire(tick_ms()) {
+            if let Some(i) = self.users.iter().position(|u| u.id.as_ref() == owner) {
+                self.release_user_buttons(core, i);
+            }
+            self.pending_move = None;
+        }
         if self.pending_move.is_some() && now >= self.pending_due {
             let t0 = qpc();
             self.flush_pending_move();

@@ -6,6 +6,7 @@ include!("src/icon.rs");
 fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=KEYMATE_UIACCESS");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -13,7 +14,13 @@ fn main() {
     let ico = out.join("keymate.ico");
     std::fs::write(&ico, ico_bytes(&[16, 20, 24, 32, 40, 48, 64, 256])).expect("write icon");
     let manifest = out.join("keymate.manifest");
-    std::fs::write(&manifest, MANIFEST).expect("write manifest");
+    let uiaccess = std::env::var("KEYMATE_UIACCESS").as_deref() == Ok("1");
+    let manifest_text = if uiaccess {
+        MANIFEST.replace("uiAccess=\"false\"", "uiAccess=\"true\"")
+    } else {
+        MANIFEST.to_owned()
+    };
+    std::fs::write(&manifest, manifest_text).expect("write manifest");
     let rc = out.join("keymate.rc");
     let esc = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());

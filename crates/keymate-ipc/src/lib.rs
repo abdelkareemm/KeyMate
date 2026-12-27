@@ -11,16 +11,21 @@
 
 pub mod protocol;
 pub mod seat;
-
 #[cfg(windows)]
+pub mod virtual_input;
+
+#[cfg(any(windows, unix))]
 pub mod client;
 #[cfg(windows)]
 pub mod pipe;
-#[cfg(windows)]
+#[cfg(unix)]
+#[path = "pipe_unix.rs"]
+pub mod pipe;
+#[cfg(any(windows, unix))]
 pub mod seat_client;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod seat_server;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub mod server;
 
 pub use protocol::{
@@ -28,13 +33,13 @@ pub use protocol::{
     WheelEvent, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub use client::{ClientEvent, KeyMateClient, KeyMateClientOptions, RawConnection};
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub use seat_client::{SeatClient, SeatError};
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub use seat_server::{SeatHandler, SeatPeer, SeatServer};
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 pub use server::{
     InputPacket, PacketKind, PointerUpdate, SdkClientInfo, SdkServer, SdkServerOptions,
     ServerEvent, WindowSystem,

@@ -18,6 +18,7 @@
 //!
 //! The hook procedure does not allocate, lock or panic: only atomics and plain Win32 calls.
 #![cfg(windows)]
+mod virtual_apis;
 
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicIsize, AtomicU32, Ordering::Relaxed};
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -66,6 +67,7 @@ static G_INSTALLER_THREAD: AtomicU32 = AtomicU32::new(0);
 // ---- per-process state ------------------------------------------------------------------------------------------
 static G_INSTANCE: AtomicIsize = AtomicIsize::new(0);
 static G_HOOK: AtomicIsize = AtomicIsize::new(0);
+static G_MESSAGE_HOOK: AtomicIsize = AtomicIsize::new(0);
 
 fn qpc() -> i64 {
     let mut v = 0i64;
@@ -102,6 +104,9 @@ pub fn make_query(vk: usize, tick: u32, process_bits: usize) -> usize {
 }
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        virtual_apis::prepare();
+    }
     let router = G_ROUTER.load(Relaxed);
     if code == HC_ACTION as i32
         && G_ENABLED.load(Relaxed) != 0
@@ -143,6 +148,13 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     unsafe { CallNextHookEx(core::ptr::null_mut(), code, wparam, lparam) }
 }
 
+unsafe extern "system" fn message_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 {
+        virtual_apis::prepare();
+    }
+    unsafe { CallNextHookEx(core::ptr::null_mut(), code, wp, lp) }
+}
+
 /// Installs the global hook for this bitness and publishes the router window. Returns 1 on success.
 /// `timeout_ms` outside 6..=199 selects the 35 ms default.
 #[no_mangle]
@@ -177,6 +189,15 @@ pub extern "system" fn KmInstall(router: HWND, timeout_ms: i32) -> i32 {
         return 0;
     }
     G_HOOK.store(hook as isize, Relaxed);
+    let message_hook = unsafe {
+        SetWindowsHookExW(
+            windows_sys::Win32::UI::WindowsAndMessaging::WH_GETMESSAGE,
+            Some(message_proc),
+            G_INSTANCE.load(Relaxed) as HINSTANCE,
+            0,
+        )
+    };
+    G_MESSAGE_HOOK.store(message_hook as isize, Relaxed);
     1
 }
 
@@ -192,6 +213,12 @@ pub extern "system" fn KmUninstall() {
     G_ENABLED.store(0, Relaxed);
     G_ROUTER.store(0, Relaxed);
     let hook = G_HOOK.swap(0, Relaxed);
+    let message_hook = G_MESSAGE_HOOK.swap(0, Relaxed);
+    if message_hook != 0 {
+        unsafe {
+            UnhookWindowsHookEx(message_hook as HHOOK);
+        }
+    }
     if hook != 0 {
         // SAFETY: `hook` came from SetWindowsHookExW in this process and is unhooked exactly once (swap).
         unsafe { UnhookWindowsHookEx(hook as HHOOK) };

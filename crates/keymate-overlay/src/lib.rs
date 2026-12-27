@@ -127,6 +127,39 @@ pub struct Handle {
 /// Entry point named by the migration contract.
 pub struct OverlayHost;
 
+pub fn backend_frames(pointers: &[keymate_core::backend::OverlayPointer]) -> Vec<PointerFrame> {
+    pointers
+        .iter()
+        .map(|p| PointerFrame {
+            id: p.user.clone(),
+            x: p.at.x as f64,
+            y: p.at.y as f64,
+            buttons: u32::from(p.pressed),
+            visible: true,
+            style: Arc::new(CursorStyle {
+                color: Rgba::rgb(p.color[0], p.color[1], p.color[2])
+                    .with_alpha(p.color[3] as f32 / 255.),
+                label: p.label.clone(),
+                ..Default::default()
+            }),
+        })
+        .collect()
+}
+impl keymate_core::backend::OverlayBackend for Handle {
+    type Error = OverlayError;
+    fn present(
+        &mut self,
+        pointers: &[keymate_core::backend::OverlayPointer],
+    ) -> Result<(), Self::Error> {
+        self.update(backend_frames(pointers));
+        Ok(())
+    }
+    fn hide(&mut self) -> Result<(), Self::Error> {
+        self.hide_all();
+        Ok(())
+    }
+}
+
 impl OverlayHost {
     pub fn start() -> Result<Handle, OverlayError> {
         Handle::start()
@@ -255,6 +288,104 @@ impl Drop for Handle {
     }
 }
 
+/// Live desktop regression probe used by keymate-e2e. It creates one pointer and a
+/// competing topmost utility, then verifies the production render thread repairs Z order.
+#[cfg(windows)]
+pub fn verify_topmost_recovery() -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let overlay = OverlayHost::start().map_err(|e| e.to_string())?;
+    overlay.update(vec![PointerFrame {
+        id: "z-order-probe".into(),
+        x: 24.,
+        y: 24.,
+        buttons: 0,
+        visible: true,
+        style: Arc::new(CursorStyle::default()),
+    }]);
+    if !overlay.flush(Duration::from_secs(2)) {
+        return Err("overlay did not render".into());
+    }
+    unsafe {
+        let mut pointer = std::ptr::null_mut();
+        let find_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            pointer = FindWindowExW(
+                std::ptr::null_mut(),
+                pointer,
+                native::wide("KeyMate.Overlay").as_ptr(),
+                std::ptr::null(),
+            );
+            if pointer.is_null() {
+                if Instant::now() >= find_deadline {
+                    return Err("overlay HWND missing".into());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            if GetWindowThreadProcessId(pointer, std::ptr::null_mut())
+                == overlay.shared.thread_id.load(Ordering::Acquire) as u32
+                && IsWindowVisible(pointer) != 0
+            {
+                break;
+            }
+        }
+        let required =
+            WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if GetWindowLongW(pointer, GWL_EXSTYLE) as u32 & required != required {
+            return Err("overlay extended styles missing".into());
+        }
+        let competitor = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            native::wide("STATIC").as_ptr(),
+            native::wide("KeyMate topmost competitor").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            80,
+            80,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        );
+        if competitor.is_null() {
+            return Err("could not create competing topmost window".into());
+        }
+        let before = GetForegroundWindow();
+        ShowWindow(competitor, SW_SHOWNOACTIVATE);
+        let result = (|| {
+            for _ in 0..3 {
+                SetWindowPos(competitor, HWND_TOPMOST, 0, 0, 0, 0, native::RAISE_FLAGS);
+                let deadline = Instant::now() + Duration::from_secs(2);
+                loop {
+                    if GetForegroundWindow() != before {
+                        return Err("foreground changed during Z-order repair".into());
+                    }
+                    let mut above = GetWindow(pointer, GW_HWNDPREV);
+                    let mut behind = false;
+                    while !above.is_null() {
+                        if above == competitor {
+                            behind = true;
+                            break;
+                        }
+                        above = GetWindow(above, GW_HWNDPREV);
+                    }
+                    if !behind {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err("competing topmost window remained above pointer".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            Ok(())
+        })();
+        DestroyWindow(competitor);
+        result
+    }
+}
+
 #[cfg(windows)]
 mod render {
     use super::*;
@@ -346,12 +477,10 @@ mod render {
             pending_ink: Change::None,
         };
         let mut animating = false;
+        let watchdog = native::ZOrderWatchdog::new();
+        let mut last_raise = Instant::now();
         loop {
-            let timeout = if animating {
-                ANIMATION_TICK_MS
-            } else {
-                u32::MAX
-            };
+            let timeout = if animating { ANIMATION_TICK_MS } else { 300 };
             // SAFETY: waits on this thread's queue only; no handles passed.
             unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, timeout, QS_ALLINPUT) };
             // SAFETY: standard message pump on the owning thread.
@@ -378,6 +507,27 @@ mod render {
                 st.command(c);
             }
             let now = Instant::now();
+            let recover = watchdog.recovery_requested();
+            if watchdog.requested()
+                || recover
+                || now.duration_since(last_raise) >= Duration::from_millis(300)
+            {
+                // Ink first, pointers last: a large ink layer must never cover the pointers.
+                if let Some(layer) = &st.layer {
+                    if recover {
+                        layer.win.recover_surface();
+                    }
+                    layer.win.raise();
+                }
+                for u in st.users.values_mut() {
+                    if recover {
+                        u.win.recover_surface();
+                        u.style = None; // force DPI/sprite/bounds recalculation on next frame
+                    }
+                    u.win.raise();
+                }
+                last_raise = now;
+            }
             animating = match frames {
                 Some((frames, published)) => {
                     let a = st.frame(&frames, now);

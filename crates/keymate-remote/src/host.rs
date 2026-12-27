@@ -52,6 +52,7 @@ pub struct HostConfig {
     pub bind: std::net::IpAddr,
     /// Accept only private, link-local and loopback addresses.
     pub lan_only: bool,
+    pub relay: Option<crate::relay::RelayConfig>,
     /// Stream width in pixels (aspect kept).
     pub max_width: i32,
     pub fps: u32,
@@ -70,6 +71,7 @@ impl Default for HostConfig {
             port: crate::DEFAULT_PORT,
             bind: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             lan_only: true,
+            relay: None,
             max_width: 1600,
             fps: 15,
             jpeg_quality: 70,
@@ -187,6 +189,8 @@ struct Shared {
     sessions: Mutex<Vec<Session>>,
     events: Mutex<Vec<HostEvent>>,
     threads: AtomicU64,
+    relay_status: Mutex<Option<String>>,
+    relay_socket: Mutex<Option<TcpStream>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -248,8 +252,57 @@ impl Host {
             sessions: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
             threads: AtomicU64::new(0),
+            relay_status: Mutex::new(None),
+            relay_socket: Mutex::new(None),
         });
         let sh = shared.clone();
+        if let Some(config) = shared.cfg.relay.clone() {
+            let relay_shared = shared.clone();
+            std::thread::Builder::new()
+                .name("KeyMate outbound relay".into())
+                .spawn(move || {
+                    while !relay_shared.stop.load(Relaxed) {
+                        if lock(&relay_shared.invite).is_none() {
+                            std::thread::sleep(Duration::from_millis(100));
+                            continue;
+                        }
+                        let result = (|| -> Result<()> {
+                            let mut stream =
+                                crate::relay::register_host(&config, Duration::from_secs(3))?;
+                            *lock(&relay_shared.relay_socket) = Some(stream.try_clone()?);
+                            *lock(&relay_shared.relay_status) =
+                                Some("Relay ready; waiting for viewer".into());
+                            loop {
+                                if relay_shared.stop.load(Relaxed)
+                                    || lock(&relay_shared.invite).is_none()
+                                {
+                                    return Ok(());
+                                }
+                                if crate::relay::wait_for_viewer(&mut stream)? {
+                                    break;
+                                }
+                            }
+                            let addr = stream.peer_addr()?;
+                            *lock(&relay_shared.relay_status) = Some("Relay connected".into());
+                            relay_shared.threads.fetch_add(1, Relaxed);
+                            connection(&relay_shared, stream, addr);
+                            relay_shared.threads.fetch_sub(1, Relaxed);
+                            Ok(())
+                        })();
+                        *lock(&relay_shared.relay_socket) = None;
+                        if let Err(error) = result {
+                            *lock(&relay_shared.relay_status) =
+                                Some(format!("Relay reconnecting: {error}"));
+                        }
+                        for _ in 0..10 {
+                            if relay_shared.stop.load(Relaxed) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                })?;
+        }
         let t = std::thread::Builder::new()
             .name("KeyMate Remote Listener".into())
             .spawn(move || listen(sh, listener))?;
@@ -263,6 +316,9 @@ impl Host {
     /// The bound port (useful when started with port 0).
     pub fn port(&self) -> u16 {
         self.addr.port()
+    }
+    pub fn relay_status(&self) -> Option<String> {
+        lock(&self.shared.relay_status).clone()
     }
 
     /// Creates a new pairing code, replacing any previous one.
@@ -361,6 +417,9 @@ impl Host {
     /// Disconnects everybody, refuses waiting connections and cancels the invite (stop / emergency
     /// hotkey).
     pub fn stop_all(&self, reason: &str) {
+        if let Some(socket) = lock(&self.shared.relay_socket).as_ref() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
         self.cancel_invite();
         for s in lock(&self.shared.sessions).iter_mut() {
             s.kick = Some(reason.to_string());
@@ -450,6 +509,8 @@ struct Admitted {
     name: String,
     permission: Permission,
     id: u64,
+    /// Negotiated protocol version.
+    version: u32,
 }
 
 /// Handshake, key confirmation and approval.
@@ -488,24 +549,42 @@ fn admit(sh: &Shared, stream: &mut TcpStream, addr: SocketAddr) -> Result<Admitt
         }
         Err(e) => return Err(e),
     };
-    let name = match proto::decode(&first)? {
-        Record::Msg(Msg::Hello { name, version }) => {
-            if version != crate::PROTOCOL_VERSION {
-                let _ = send_msg(
-                    &mut sealer,
-                    stream,
-                    &Msg::Denied {
-                        reason: format!(
-                            "protocol version {version} is not supported; update KeyMate"
+    let negotiated;
+    let name =
+        match proto::decode(&first)? {
+            Record::Msg(Msg::Hello {
+                name,
+                version,
+                min_version,
+                ..
+            }) => {
+                if crate::negotiate(version, min_version).is_none() {
+                    let which = if version < crate::MIN_PROTOCOL_VERSION {
+                        "update KeyMate Remote on your computer"
+                    } else {
+                        "update KeyMate on the host computer"
+                    };
+                    let _ =
+                        send_msg(
+                            &mut sealer,
+                            stream,
+                            &Msg::Denied {
+                                reason: format!(
+                            "this host speaks remote protocol {}–{}, you have {}–{}; {which}",
+                            crate::MIN_PROTOCOL_VERSION,
+                            crate::PROTOCOL_VERSION,
+                            if min_version == 0 { version } else { min_version },
+                            version
                         ),
-                    },
-                );
-                return Err(Error::Protocol("version mismatch".into()));
+                            },
+                        );
+                    return Err(Error::Protocol("version mismatch".into()));
+                }
+                negotiated = crate::negotiate(version, min_version).unwrap_or(1);
+                sanitize_name(&name)
             }
-            sanitize_name(&name)
-        }
-        _ => return Err(Error::Protocol("expected hello".into())),
-    };
+            _ => return Err(Error::Protocol("expected hello".into())),
+        };
     // The code is single-use: the first person who proves they know it consumes it.
     let offered = {
         let mut g = lock(&sh.invite);
@@ -560,6 +639,7 @@ fn admit(sh: &Shared, stream: &mut TcpStream, addr: SocketAddr) -> Result<Admitt
     lock(&sh.pending).retain(|p| p.id != id);
     match decision {
         Some(permission) => Ok(Admitted {
+            version: negotiated,
             sealer,
             opener,
             name,
@@ -684,6 +764,7 @@ fn connection(sh: &Arc<Shared>, mut stream: TcpStream, addr: SocketAddr) {
         name,
         permission,
         id,
+        version,
     } = match admit(sh, &mut stream, addr) {
         Ok(v) => v,
         Err(_) => {
@@ -727,6 +808,8 @@ fn connection(sh: &Arc<Shared>, mut stream: TcpStream, addr: SocketAddr) {
             host: sh.cfg.host_name.clone(),
             permission,
             color,
+            os: crate::keys::Os::current().name().into(),
+            version,
         },
     ) {
         Ok(()) => run_session(sh, &mut stream, sealer, opener, id, &name, &slot),

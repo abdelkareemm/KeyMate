@@ -7,7 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-sha2 = { workspace = true }
+keymate-platform = { path = "../keymate-platform" }
+keymate-core = { path = "../keymate-core" }
+keymate-ipc = { path = "../keymate-ipc" }
+keymate-uia = { path = "../keymate-uia" }
 
 [dependencies.windows-sys]
 workspace = true

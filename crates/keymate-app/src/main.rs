@@ -10,15 +10,23 @@ mod findpointer;
 mod host;
 mod icon;
 mod logic;
+mod os;
 mod ownership;
 mod pages;
+#[cfg(target_os = "macos")]
+mod permissions;
+#[cfg(windows)]
+mod platform;
+#[cfg(not(windows))]
+#[path = "platform_unix.rs"]
 mod platform;
 mod power;
 mod remote;
 mod sdk;
 mod seats;
-#[cfg(all(feature = "router", feature = "sdk"))]
+#[cfg(all(windows, feature = "router", feature = "sdk"))]
 mod seats_selftest;
+#[cfg(windows)]
 mod selftest;
 mod theme;
 mod tray;
@@ -94,13 +102,19 @@ fn main() {
     };
     if let Some(report) = args.selftest {
         platform::attach_console();
+        #[cfg(windows)]
         std::process::exit(selftest::run(&report));
+        #[cfg(not(windows))]
+        {
+            eprintln!("KeyMate: the routing self-test drives Windows test windows; on this OS run `cargo test` and the live checks in docs/TESTING.md. Report not written: {}", report.display());
+            std::process::exit(2);
+        }
     }
     if let Some((report, _e2e)) = args.seat_selftest {
         platform::attach_console();
-        #[cfg(all(feature = "router", feature = "sdk"))]
+        #[cfg(all(windows, feature = "router", feature = "sdk"))]
         std::process::exit(seats_selftest::run(&report, _e2e));
-        #[cfg(not(all(feature = "router", feature = "sdk")))]
+        #[cfg(not(all(windows, feature = "router", feature = "sdk")))]
         {
             eprintln!(
                 "KeyMate: this build has no seat support ({})",

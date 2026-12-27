@@ -6,7 +6,11 @@
 //! router's own methods are thread-safe and reads come from published copies.
 
 use crate::logic::{chord_from_keys, Chord};
+#[cfg(target_os = "macos")]
+use keymate_macos::overlay::{Handle as OverlayHandle, OverlayHost};
 use keymate_overlay::{CursorStyle, PointerFrame, Tool};
+#[cfg(not(target_os = "macos"))]
+use keymate_overlay::{Handle as OverlayHandle, OverlayHost};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -90,6 +94,8 @@ pub enum Delivery {
 /// Everything the app decides about routing; the adapter maps it onto `RouterOptions`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteConfig {
+    #[cfg(target_os = "macos")]
+    pub primary_user: Option<String>,
     pub route_mouse: bool,
     pub route_keyboard: bool,
     pub hide_system_cursor: bool,
@@ -107,6 +113,8 @@ pub struct RouteConfig {
 impl Default for RouteConfig {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            primary_user: None,
             route_mouse: true,
             route_keyboard: true,
             hide_system_cursor: true,
@@ -213,7 +221,7 @@ pub struct Shared {
     hotkey_ready: AtomicBool,
     input_running: AtomicBool,
     counters: Counters,
-    overlay: Option<keymate_overlay::Handle>,
+    overlay: Option<OverlayHandle>,
     events: Mutex<Sender<UiEvent>>,
     repaint: Mutex<Option<Box<dyn Fn() + Send>>>,
     backend: adapter::Backend,
@@ -246,6 +254,9 @@ impl Shared {
         crate::sdk::set_routing(false);
         crate::seats::on_emergency();
         if let Some(o) = &self.overlay {
+            #[cfg(target_os = "macos")]
+            let _ = o.set_presentation(None);
+            #[cfg(not(target_os = "macos"))]
             o.set_presentation(None);
             o.hide_all();
         }
@@ -417,6 +428,7 @@ impl Shared {
 }
 
 /// Character a key produces with the current keyboard layout (dead keys are ignored).
+#[cfg(windows)]
 fn key_char(vk: u32, shift: bool) -> Option<char> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MapVirtualKeyW, ToUnicode, MAPVK_VK_TO_VSC,
@@ -444,6 +456,34 @@ fn key_char(vk: u32, shift: bool) -> Option<char> {
     char::from_u32(buf[0] as u32).filter(|c| !c.is_control())
 }
 
+/// Character a key produces on a US layout (used only to label identify prompts).
+#[cfg(not(windows))]
+fn key_char(vk: u32, shift: bool) -> Option<char> {
+    const SHIFTED_DIGITS: &[u8; 10] = b")!@#$%^&*(";
+    let pair = |plain: char, shifted: char| Some(if shift { shifted } else { plain });
+    match vk {
+        0x41..=0x5A => {
+            let c = vk as u8 as char;
+            Some(if shift { c } else { c.to_ascii_lowercase() })
+        }
+        0x30..=0x39 if shift => Some(SHIFTED_DIGITS[(vk - 0x30) as usize] as char),
+        0x30..=0x39 => Some(vk as u8 as char),
+        0x20 => Some(' '),
+        0xBA => pair(';', ':'),
+        0xBB => pair('=', '+'),
+        0xBC => pair(',', '<'),
+        0xBD => pair('-', '_'),
+        0xBE => pair('.', '>'),
+        0xBF => pair('/', '?'),
+        0xC0 => pair('`', '~'),
+        0xDB => pair('[', '{'),
+        0xDC => pair('\\', '|'),
+        0xDD => pair(']', '}'),
+        0xDE => pair('\'', '"'),
+        _ => None,
+    }
+}
+
 /// Handle used by the UI.
 #[derive(Clone)]
 pub struct Host {
@@ -460,8 +500,12 @@ impl Host {
     pub fn start(with_overlays: bool) -> HostStart {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut problems = Vec::new();
+        #[cfg(target_os = "macos")]
+        if !keymate_macos::permissions::sharing_ready() {
+            problems.push(keymate_macos::permissions::missing_summary());
+        }
         let overlay = if with_overlays {
-            match keymate_overlay::OverlayHost::start() {
+            match OverlayHost::start() {
                 Ok(h) => Some(h),
                 Err(e) => {
                     problems.push(format!("Pointer overlays are unavailable: {e}"));
@@ -602,6 +646,10 @@ impl Host {
     }
 
     pub fn start_routing(&self, cfg: &RouteConfig) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if !keymate_macos::permissions::sharing_ready() {
+            return Err(keymate_macos::permissions::missing_summary());
+        }
         let s = &self.shared;
         let owners = s.clone();
         let speeds = s.clone();
@@ -675,16 +723,33 @@ impl Host {
 
     pub fn set_presentation(&self, tool: Option<Tool>) {
         if let Some(o) = &self.shared.overlay {
+            #[cfg(not(target_os = "macos"))]
             o.set_presentation(tool);
+            #[cfg(target_os = "macos")]
+            if let Err(e) = o.set_presentation(tool) {
+                self.shared.send(UiEvent::Status(e.to_string()));
+            }
         }
     }
     pub fn clear_ink(&self) {
         if let Some(o) = &self.shared.overlay {
+            #[cfg(not(target_os = "macos"))]
             o.clear_ink();
+            #[cfg(target_os = "macos")]
+            if let Err(e) = o.clear_ink() {
+                self.shared.send(UiEvent::Status(e.to_string()));
+            }
         }
     }
     pub fn overlay_stats(&self) -> Option<keymate_overlay::OverlayStats> {
         self.shared.overlay.as_ref().map(|o| o.stats())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn pump_overlay(&self) {
+        if let Some(overlay) = &self.shared.overlay {
+            overlay.pump();
+        }
     }
 
     /// (packets, batches, keyboard, pointer, unattributed, dropped)
@@ -743,7 +808,7 @@ pub fn emergency_restore() {
 #[cfg(feature = "router")]
 mod adapter {
     use super::*;
-    use keymate_win32 as kw;
+    use crate::os as kw;
 
     pub const ROUTER_AVAILABLE: bool = true;
     pub const UNATTRIBUTED: &str = kw::UNATTRIBUTED_POINTER_ID;
@@ -884,17 +949,29 @@ mod adapter {
             let mut g = lock(&self.router);
             if let Some(r) = g.as_ref() {
                 r.configure(options(cfg));
+                #[cfg(target_os = "macos")]
+                if let Some(primary) = &cfg.primary_user {
+                    r.set_primary_user(primary);
+                }
                 return Ok(());
             }
             let r =
                 kw::router::SharedDesktopRouter::start(&s, options(cfg), owner_of, sensitivity_of)
                     .map_err(|e| format!("Routing could not start: {e}"))?;
+            #[cfg(target_os = "macos")]
+            if let Some(primary) = &cfg.primary_user {
+                r.set_primary_user(primary);
+            }
             *g = Some(r);
             Ok(())
         }
         pub fn configure(&self, cfg: &RouteConfig) {
             if let Some(r) = lock(&self.router).as_ref() {
                 r.configure(options(cfg));
+                #[cfg(target_os = "macos")]
+                if let Some(primary) = &cfg.primary_user {
+                    r.set_primary_user(primary);
+                }
             }
         }
         pub fn stop_router(&self) {
@@ -1064,9 +1141,9 @@ mod adapter {
             .spawn(move || {
                 while let Ok(ev) = rx.recv() {
                     match ev {
-                        kw::ServiceEvent::EmergencyStop => shared.emergency(
-                            "Emergency stop (Ctrl+Alt+F11). Normal Windows input is restored.",
-                        ),
+                        kw::ServiceEvent::EmergencyStop => {
+                            shared.emergency("Emergency stop. Ordinary system input is restored.")
+                        }
                         kw::ServiceEvent::DevicesChanged => shared.send(UiEvent::DevicesChanged),
                         kw::ServiceEvent::Status(s) => {
                             if s.to_ascii_lowercase().contains("hotkey") {
@@ -1138,9 +1215,11 @@ mod adapter {
 #[cfg(not(feature = "router"))]
 mod adapter {
     use super::*;
+    #[cfg(windows)]
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_F11,
     };
+    #[cfg(windows)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
     pub const ROUTER_AVAILABLE: bool = false;
@@ -1197,6 +1276,7 @@ mod adapter {
     }
 
     /// Without the router the host thread still owns Ctrl+Alt+F11 so emergency restore works.
+    #[cfg(windows)]
     pub fn start_input_thread(shared: Arc<Shared>) -> Result<(), String> {
         std::thread::Builder::new()
             .name("keymate-input-host".into())
@@ -1229,6 +1309,11 @@ mod adapter {
             })
             .map(|_| ())
             .map_err(|e| e.to_string())?;
+        Err(UNAVAILABLE.into())
+    }
+
+    #[cfg(not(windows))]
+    pub fn start_input_thread(_shared: Arc<Shared>) -> Result<(), String> {
         Err(UNAVAILABLE.into())
     }
 }
