@@ -8,6 +8,8 @@ Builds are unsigned. None of these releases has been verified with physical mult
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 ### Driverless input and remote desktop preview
 
 - Added shared capture, semantic routing and overlay contracts, drag ownership and timeout release.

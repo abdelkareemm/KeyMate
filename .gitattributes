@@ -1,0 +1,4 @@
+# Byte-compatibility fixtures reproduce System.Text.Json's CRLF output on every host.
+crates/keymate-core/tests/fixtures/default-config.json text eol=crlf
+crates/keymate-core/tests/fixtures/profile-export.json text eol=crlf
+crates/keymate-core/tests/fixtures/rich-config.json text eol=crlf

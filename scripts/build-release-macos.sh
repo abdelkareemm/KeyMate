@@ -42,6 +42,7 @@ mkdir -p "$stage"
 packages=(
   "keymate-app:KeyMate:KeyMate"
   "keymate-remote:keymate-remote:KeyMate.Remote"
+  "keymate-remote:keymate-relay:KeyMate.Relay"
   "keymate-mcp:keymate-mcp:KeyMate.Mcp"
   "keymate-recovery:keymate-recovery:KeyMate.Recovery"
 )

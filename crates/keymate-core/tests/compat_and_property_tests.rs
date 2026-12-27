@@ -8,6 +8,10 @@ use std::fs;
 fn fixture(name: &str) -> String {
     fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/").to_owned() + name)
         .unwrap()
+        // Git may check textual fixtures out with LF on macOS. Restore the canonical
+        // C# bytes here; the serializer itself must continue emitting CRLF everywhere.
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n")
 }
 
 // ---------------------------------------------------------------- C# byte compatibility

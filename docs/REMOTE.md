@@ -53,8 +53,7 @@ your name, and click **Connect**. You can also start it with
 
 ## Limits (honest)
 
-- Local network only: no NAT traversal, relay or internet discovery. Over a VPN it works if the addresses are
-  private.
+- Direct Internet/VPN hosting is opt-in on Collaboration. Use a reachable address and TCP port. Behind NAT or CGNAT, configure the optional self-hosted relay; see [relay setup](REMOTE-RELAY.md). No public relay is supplied by default.
 - Screen capture uses GDI (works in every session, including over Remote Desktop) and JPEG frames of up to
   1600 px wide at up to 15 fps. Unchanged screens are not resent. It is good for working together on documents and
   apps, not for video or games.

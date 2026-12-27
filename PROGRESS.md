@@ -187,3 +187,5 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
 - Windows package unit tests and strict Clippy passed; live separate-process isolation probe passed all five checks (virtual APIs, expiry, real cursor, foreground and competing topmost recovery).
 - Main-app Remote Desktop viewer and opt-in Internet/VPN/relay hosting integrated. Relay interoperability testing and final release validation are in progress.
 - ARM64 and Intel macOS metadata checks and 19 portable tests passed; native hardware/TCC validation remains outstanding.
+
+- Final Windows workspace run passed 326 tests; strict workspace Clippy and dependency policy checks passed. Fixed native CI fixture line endings without changing serializer bytes; native app packaging is still being checked.
