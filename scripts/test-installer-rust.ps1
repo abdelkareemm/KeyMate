@@ -16,7 +16,7 @@
 param(
     [string]$Msi = 'dist/KeyMate-Setup-x64.msi',
     [string]$OldMsi = 'artifacts/legacy/KeyMate-Setup-x64-0.2.0.msi',
-    [string]$ExpectedVersion = '0.3.0',
+    [string]$ExpectedVersion = '',
     [string]$RecoveryExe = '',
     [switch]$NoUpgrade,
     [switch]$StaticOnly
@@ -24,6 +24,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
+if (-not $ExpectedVersion) {
+    $versionMatch = Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if (-not $versionMatch) { throw 'Workspace version is missing from Cargo.toml.' }
+    $ExpectedVersion = $versionMatch.Matches[0].Groups[1].Value
+}
 New-Item -ItemType Directory -Force artifacts | Out-Null
 $path = (Resolve-Path -LiteralPath $Msi).Path
 if ($NoUpgrade -or -not $OldMsi -or -not (Test-Path $OldMsi)) { $OldMsi = '' }
@@ -70,7 +75,7 @@ $report.HasApp = $hasApp
 
 Check 'Static.ProductMetadata' ($map.ProductName -eq 'KeyMate' -and $map.ProductVersion -eq $ExpectedVersion -and $map.ALLUSERS -ne '1' -and $map.UpgradeCode -eq '{DC7BF24D-F3EE-42EF-B529-750B9C985B5B}') @{ Version = $map.ProductVersion; ALLUSERS = $map.ALLUSERS; UpgradeCode = $map.UpgradeCode }
 Check 'Static.OptInDefaults' ($map.STARTUP -eq '0' -and $map.DESKTOPSHORTCUT -eq '0')
-$required = 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe', 'KeyMate.Hook64.dll', 'KeyMate.Hook32.dll', 'KeyMate.Hook32Host.exe'
+$required = 'KeyMate.Remote.exe', 'KeyMate.Relay.exe', 'KeyMate.Mcp.exe', 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe', 'KeyMate.Hook64.dll', 'KeyMate.Hook32.dll', 'KeyMate.Hook32Host.exe'
 $missing = @($required | Where-Object { $names -notcontains $_ -and ($hasApp -or $_ -ne 'KeyMate.exe') })
 Check 'Static.PayloadIncludesNativeHooks' ($missing.Count -eq 0) @{ Missing = $missing; AppIncluded = $hasApp }
 Check 'Static.RestoreShortcut' ([bool]($shortcuts | Where-Object { ($_[0] -split '\|')[-1] -eq 'Restore normal input' -and $_[2] -eq '--recover' })) ($shortcuts | ForEach-Object { $_ -join ' ; ' })
