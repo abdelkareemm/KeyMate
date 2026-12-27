@@ -189,10 +189,10 @@ pub fn prepare() {
                     continue;
                 }
                 let trampoline = MinHook::create_hook(target, detour)
-                    .map_err(|e| {
+                    .map_err(|_e| {
                         #[cfg(debug_assertions)]
                         eprintln!(
-                            "KeyMate virtual API setup {:?}: {e:?}",
+                            "KeyMate virtual API setup {:?}: {_e:?}",
                             std::str::from_utf8(name)
                         );
                     })
