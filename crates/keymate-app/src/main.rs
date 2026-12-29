@@ -93,7 +93,12 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--capture" => {
                 a.capture = Some(PathBuf::from(it.next().ok_or("--capture needs a folder")?))
             }
-            "--connect" => a.connect = Some(it.next().ok_or("--connect needs host[:port] or relay://...")?),
+            "--connect" => {
+                a.connect = Some(
+                    it.next()
+                        .ok_or("--connect needs host[:port] or relay://...")?,
+                )
+            }
             "--code" => a.code = Some(it.next().ok_or("--code needs the pairing code")?),
             "--name" => a.name = Some(it.next().ok_or("--name needs your name")?),
             other => return Err(format!("Unknown argument '{other}'.")),

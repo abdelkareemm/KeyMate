@@ -2,8 +2,8 @@
 //! through KeyMate remote (encrypted, paired with the host's code, approved by the person there).
 //! Coordinates are pixels of the streamed screen; screenshots come from the live stream.
 
-use keymate_ipc::seat::{SeatButton, SeatRect, SeatStatus, SeatWindow};
 use crate::Seat;
+use keymate_ipc::seat::{SeatButton, SeatRect, SeatStatus, SeatWindow};
 use keymate_remote::client::{self, ClientEvent, InputSender};
 use keymate_remote::proto::{Button, Input, Permission};
 use std::sync::{Arc, Mutex};

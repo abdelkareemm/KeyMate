@@ -9,9 +9,9 @@ use std::process::ExitCode;
 
 #[cfg(windows)]
 mod live {
+    use crate::Seat;
     use keymate_ipc::seat::{SeatButton, SeatKind, SeatRect, SeatStatus, SeatWindow};
     use keymate_ipc::{SeatClient, SeatError};
-    use crate::Seat;
     use std::time::Duration;
 
     pub struct LiveSeat {
