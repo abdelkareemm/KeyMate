@@ -18,6 +18,9 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+static DEV_CHANGES: std::sync::Mutex<(crate::devlog::Changes, Option<Instant>)> =
+    std::sync::Mutex::new((crate::devlog::Changes::new(), None));
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Overview,
@@ -336,6 +339,10 @@ impl App {
                 });
             platform::spawn_watchdog(&heartbeat_path)
         };
+        match &watchdog {
+            Ok(c) => dev!("recovery", "watchdog running (pid {})", c.id()),
+            Err(e) => dev!("recovery", "watchdog not started: {e}"),
+        }
         let mut problems = start.problems;
         problems.extend(power_problem);
         if platform::restore_cursor_if_marker() {
@@ -482,6 +489,7 @@ impl App {
 
     pub(crate) fn set_status(&mut self, text: impl Into<String>, tone: Tone) {
         self.status = (text.into(), tone);
+        dev!("status", "[{tone:?}] {}", self.status.0);
     }
 
     // ---- host synchronisation ----------------------------------------------------------------
@@ -672,6 +680,11 @@ impl App {
             return;
         }
         self.sync_host();
+        dev!(
+            "sharing",
+            "starting: {} assigned device(s) connected",
+            self.connected_assigned()
+        );
         match self.host.start_routing(&self.route_config()) {
             Ok(()) => {
                 self.apply_workspace_bounds();
@@ -688,6 +701,7 @@ impl App {
 
     pub(crate) fn pause(&mut self, reason: &str) {
         let was = self.host.sharing();
+        dev!("sharing", "stopping (was on: {was}) {reason}");
         crate::ownership::clear_borders();
         crate::ownership::clear_grants();
         self.requests.clear();
@@ -930,6 +944,11 @@ impl App {
 
     fn handle_events(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.events.try_recv() {
+            match &ev {
+                // Never log the character a person typed.
+                UiEvent::CollabKey { user, .. } => dev!("event", "collaboration key from {user}"),
+                other => dev!("event", "{other:?}"),
+            }
             match ev {
                 UiEvent::Emergency(reason) => {
                     crate::ownership::clear_borders();
@@ -970,6 +989,7 @@ impl App {
             }
         }
         while let Ok(cmd) = self.tray_rx.try_recv() {
+            dev!("tray", "{cmd:?}");
             match cmd {
                 TrayCmd::Open => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
                 TrayCmd::Start => self.start_sharing(),
@@ -1096,12 +1116,97 @@ impl App {
         }
     }
 
+    /// `-dev` console: prints what changed in pointers, devices and router counters (about once a second).
+    fn dev_tick(&mut self) {
+        let mut g = DEV_CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+        let (changes, at) = &mut *g;
+        if at.is_some_and(|t: Instant| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        *at = Some(Instant::now());
+        for p in &self.pointers {
+            let name = self
+                .config
+                .profile(&p.user_id)
+                .map(|u| u.name.clone())
+                .unwrap_or_else(|| p.user_id.clone());
+            let target = if p.keyboard_target == 0 {
+                "nothing yet".to_string()
+            } else {
+                format!("\"{}\"", p.target_title)
+            };
+            if changes.changed(
+                &format!("ptr:{}", p.user_id),
+                &format!("{:.0},{:.0} b{}", p.x, p.y, p.buttons),
+            ) {
+                dev!(
+                    "pointer",
+                    "{name}: at ({:.0}, {:.0}) buttons {:#x}{}",
+                    p.x,
+                    p.y,
+                    p.buttons,
+                    if p.holds_system_pointer {
+                        ", holds the Windows pointer"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            if changes.changed(&format!("kbd:{}", p.user_id), &target) {
+                dev!("keyboard", "{name} types into {target}");
+            }
+        }
+        for d in self.host.devices() {
+            let who = self
+                .config
+                .assignments
+                .get(&d.id)
+                .map(|u| self.person_name(u))
+                .unwrap_or_default();
+            let v = format!("{} {} {}", d.connected, d.kind.label(), who);
+            if changes.changed(&format!("dev:{}", d.id), &v) {
+                dev!(
+                    "device",
+                    "{} ({}, {}): {}{}",
+                    d.name,
+                    d.kind.label(),
+                    d.connection,
+                    if d.connected {
+                        "connected"
+                    } else {
+                        "disconnected"
+                    },
+                    if who.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", assigned to {who}")
+                    }
+                );
+            }
+        }
+        if let Some(st) = self.host.stats() {
+            for (k, v) in &st.rows {
+                if changes.changed(&format!("stat:{k}"), v) {
+                    dev!("router", "{k}: {v}");
+                }
+            }
+            if let Some(f) = &st.last_fail_open {
+                if changes.changed("stat:fail-open", f) {
+                    dev!("router", "fail-open: {f}");
+                }
+            }
+        }
+    }
+
     fn refresh_live(&mut self) {
         if self.last_live.elapsed() < Duration::from_millis(100) {
             return;
         }
         self.last_live = Instant::now();
         self.pointers = self.host.snapshot();
+        if crate::devlog::enabled() {
+            self.dev_tick();
+        }
         if matches!(
             self.page,
             Page::Diagnostics | Page::Devices | Page::Overview

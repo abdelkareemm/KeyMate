@@ -505,11 +505,15 @@ pub fn spawn_watchdog(heartbeat: &Path) -> Result<std::process::Child, String> {
     let Some(watch) = candidates.iter().find(|p| p.exists()) else {
         return Err("KeyMate.Recovery.exe was not found next to KeyMate.exe.".into());
     };
+    use std::os::windows::process::CommandExt;
+    // The watchdog is a console program; CREATE_NO_WINDOW keeps it from opening a terminal window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::process::Command::new(watch)
         .arg("--watch")
         .arg(std::process::id().to_string())
         .arg(heartbeat)
         .arg(process_start_ticks().to_string())
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|e| e.to_string())
 }
@@ -644,6 +648,29 @@ pub fn attach_console() {
     use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
     // SAFETY: harmless if there is no parent console.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// Opens the `-dev` console: a dedicated terminal window that shows the live developer log.
+/// Closing that window stops KeyMate, so input is restored first.
+pub fn open_dev_console(_log: &Path) {
+    use windows_sys::Win32::System::Console::{
+        AllocConsole, FreeConsole, SetConsoleCtrlHandler, SetConsoleOutputCP, SetConsoleTitleW,
+    };
+    unsafe extern "system" fn on_close(_kind: u32) -> i32 {
+        crate::host::emergency_restore();
+        0 // let Windows end the process
+    }
+    let title = wide("KeyMate developer console");
+    // SAFETY: plain console API calls with valid arguments.
+    unsafe {
+        FreeConsole();
+        if AllocConsole() == 0 {
+            return;
+        }
+        SetConsoleTitleW(title.as_ptr());
+        SetConsoleOutputCP(65001);
+        SetConsoleCtrlHandler(Some(on_close), 1);
+    }
 }
 
 /// Error message box.

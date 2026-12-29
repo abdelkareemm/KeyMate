@@ -417,6 +417,35 @@ pub fn now_rfc3339() -> String {
 /// Console output already goes to the launching terminal.
 pub fn attach_console() {}
 
+/// Opens the `-dev` console. Started from a terminal, the log prints right there; started from
+/// Finder (`open KeyMate.app --args -dev`), a Terminal window follows the log file instead.
+pub fn open_dev_console(log: &Path) {
+    use std::io::IsTerminal;
+    if std::io::stdout().is_terminal() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let cmd = format!(
+            "printf '\\033]0;KeyMate developer console\\007'; tail -n +1 -F {log} & t=$!; \
+             while kill -0 {pid} 2>/dev/null; do sleep 1; done; kill $t; echo; echo 'KeyMate has exited.'",
+            log = sh_quote(&log.to_string_lossy()),
+            pid = std::process::id()
+        );
+        let _ = osascript(&format!(
+            "tell application \"Terminal\" to do script {}\ntell application \"Terminal\" to activate",
+            q(&cmd)
+        ));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = log;
+}
+
+#[cfg(target_os = "macos")]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Error message box.
 pub fn confirm_error(title: &str, text: &str) {
     let _ = osascript(&format!(

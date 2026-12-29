@@ -2,6 +2,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![cfg_attr(not(feature = "router"), allow(dead_code))]
 
+#[macro_use]
+mod devlog;
 mod app;
 mod automation;
 mod collab;
@@ -40,6 +42,7 @@ struct Args {
     theme: Option<config::Theme>,
     safe: bool,
     capture: Option<PathBuf>,
+    dev: bool,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -49,6 +52,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
         theme: None,
         safe: false,
         capture: None,
+        dev: false,
     };
     let mut it = args.peekable();
     while let Some(arg) = it.next() {
@@ -78,6 +82,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 });
             }
             "--safe" => a.safe = true,
+            d if devlog::is_dev_arg(d) => a.dev = true,
             "--capture" => {
                 a.capture = Some(PathBuf::from(it.next().ok_or("--capture needs a folder")?))
             }
@@ -96,10 +101,18 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             platform::attach_console();
-            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>]");
+            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [-dev] [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>]");
             std::process::exit(2);
         }
     };
+    if args.dev {
+        devlog::enable();
+        dev!(
+            "start",
+            "arguments: {:?}",
+            std::env::args().skip(1).collect::<Vec<_>>()
+        );
+    }
     if let Some(report) = args.selftest {
         platform::attach_console();
         #[cfg(windows)]
@@ -126,13 +139,20 @@ fn main() {
     let _instance = if args.capture.is_none() {
         match platform::SingleInstance::acquire() {
             Some(g) => Some(g),
-            None => return,
+            None => {
+                dev!(
+                    "start",
+                    "KeyMate is already running; showing that window instead."
+                );
+                return;
+            }
         }
     } else {
         None
     };
     std::panic::set_hook(Box::new(|info| {
         host::emergency_restore();
+        dev!("crash", "{info}");
         let _ = std::fs::write(config::data_dir().join("last-crash.txt"), info.to_string());
     }));
     let icon = egui_icon();
@@ -170,12 +190,23 @@ fn main() {
         safe: args.safe,
         capture: args.capture,
     };
+    dev!(
+        "start",
+        "opening the main window ({}x{} logical points)",
+        size[0],
+        size[1]
+    );
     let result = eframe::run_native(
         platform::WINDOW_TITLE,
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, opts, started)))),
     );
     host::emergency_restore();
+    dev!(
+        "exit",
+        "window closed; input restored ({:?})",
+        result.as_ref().map(|_| ())
+    );
     if let Err(e) = result {
         platform::confirm_error(
             "KeyMate could not start",
@@ -221,6 +252,9 @@ mod tests {
         );
         assert!(parse(&["--theme", "neon"]).is_err());
         assert!(parse(&["--bogus"]).is_err());
+        assert!(parse(&["-dev"]).unwrap().dev);
+        assert!(parse(&["--DEV", "--safe"]).unwrap().dev);
+        assert!(!parse(&["--safe"]).unwrap().dev);
         assert_eq!(
             parse(&["--capture", "x"]).unwrap().capture,
             Some(PathBuf::from("x"))

@@ -91,6 +91,7 @@ Default mode is **shared desktop**: anyone can use any window. Window/app owners
 - The tray icon menu has **Pause** and **Emergency restore**.
 - If KeyMate crashes or hangs for more than 15 seconds, the watchdog (`KeyMate.Recovery.exe --watch`) restores cursors and stuck input automatically and writes `%LOCALAPPDATA%\KeyMate\recovery.log`.
 - `KeyMate.exe --safe` starts KeyMate paused (this is how the "Start with Windows" entry launches it).
+- `KeyMate.exe -dev` (or `--dev`) opens a developer console with a live log: startup, devices connecting and who they belong to, each person's pointer and typing target, sharing on/off, router counters and errors. The same log goes to `%LOCALAPPDATA%\KeyMate\logs\dev.log` (`~/Library/Application Support/KeyMate/logs/dev.log` on a Mac, where `KeyMate.app/Contents/MacOS/KeyMate -dev` shows it in Terminal). A normal launch opens no terminal. Typed characters are never logged.
 - `KeyMate.Recovery.exe --reset` moves the configuration aside as a dated backup so the next start uses defaults.
 
 ## Build

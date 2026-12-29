@@ -106,6 +106,7 @@ Settings live in `%LOCALAPPDATA%\KeyMate\config.json` (same format as earlier Ke
 | Stop immediately from any keyboard | **Ctrl+Alt+F11** (works even if the window is busy) |
 | Restore input if KeyMate is gone | **Start → Restore normal input** (or `KeyMate.Recovery.exe --recover`) |
 | Start without sharing | `KeyMate.exe --safe` |
+| Developer console with a live log | `KeyMate.exe -dev` |
 | Force a theme | `KeyMate.exe --theme Light` / `Dark` / `System` |
 | Check routing on this PC | `KeyMate.exe --selftest-routing report.json` (uses virtual test devices, clicks nothing) |
 
