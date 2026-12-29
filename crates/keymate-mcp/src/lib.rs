@@ -124,8 +124,13 @@ impl<S: Seat> Server<S> {
                 let max_w = int(a, "max_width").map(|w| w.clamp(64, 4096) as u32);
                 let (png, r, w, h) = s.screenshot(rect, max_w.or(Some(1600)))?;
                 let st = s.status().ok();
+                let (mime, fmt) = if png.starts_with(&[0xFF, 0xD8]) {
+                    ("image/jpeg", "JPEG")
+                } else {
+                    ("image/png", "PNG")
+                };
                 let mut note = format!(
-                    "Captured screen rectangle x={} y={} width={} height={} as a {w}x{h} PNG. Screen coordinates: screen_x = {} + image_x * {:.4}, screen_y = {} + image_y * {:.4}.",
+                    "Captured screen rectangle x={} y={} width={} height={} as a {w}x{h} {fmt}. Screen coordinates: screen_x = {} + image_x * {:.4}, screen_y = {} + image_y * {:.4}.",
                     r.x, r.y, r.width, r.height, r.x, r.width as f64 / w as f64, r.y, r.height as f64 / h as f64
                 );
                 if let Some(st) = st {
@@ -141,7 +146,7 @@ impl<S: Seat> Server<S> {
                     ));
                 }
                 Ok(vec![
-                    json!({"type": "image", "data": base64_encode(&png), "mimeType": "image/png"}),
+                    json!({"type": "image", "data": base64_encode(&png), "mimeType": mime}),
                     text(&note),
                 ])
             }

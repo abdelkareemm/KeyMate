@@ -17,6 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 keymate-ipc = { path = "../keymate-ipc" }
+keymate-remote = { path = "../keymate-remote" }
+jpeg-encoder = "0.6"
 serde_json = { workspace = true }
 
 [lints.rust]

@@ -4,6 +4,8 @@
 //! It connects to the running KeyMate lazily, on the first tool call, and registers a seat; KeyMate shows the
 //! person at the PC an Approve / Deny prompt. Nothing happens unless "Allow AI agents and remote seats" is on.
 
+mod remote_seat;
+
 #[cfg(windows)]
 mod live {
     use keymate_ipc::seat::{SeatButton, SeatKind, SeatRect, SeatStatus, SeatWindow};
@@ -117,7 +119,7 @@ mod live {
 
 const HELP: &str = "KeyMate.Mcp.exe - MCP server that gives an AI agent its own KeyMate seat.
 
-Usage: KeyMate.Mcp.exe [--name <seat name>]
+Usage: KeyMate.Mcp.exe [--name <seat name>] [--remote <host[:port]> --code <code>]
 
 Speaks MCP (JSON-RPC) on stdin/stdout. Start it from an MCP client, for example:
   claude mcp add keymate -- \"%LOCALAPPDATA%\\Programs\\KeyMate\\KeyMate.Mcp.exe\"
@@ -125,11 +127,16 @@ KeyMate must be running with \"Allow AI agents and remote seats\" turned on (Col
 the first tool call asks the person at the PC to approve the seat.
 
   --name <name>   Name shown to people (default: $KEYMATE_SEAT_NAME or \"AI agent\")
+  --remote <addr> Drive KeyMate on another computer through KeyMate remote instead
+                  (host:port on the LAN, or relay://... for an Internet session)
+  --code <code>   The pairing code shown on that computer
   --version       Print the version";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut name = std::env::var("KEYMATE_SEAT_NAME").unwrap_or_else(|_| "AI agent".into());
+    let mut remote: Option<String> = None;
+    let mut code: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -145,6 +152,14 @@ fn main() {
                 name = args[i + 1].clone();
                 i += 1;
             }
+            "--remote" if i + 1 < args.len() => {
+                remote = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--code" if i + 1 < args.len() => {
+                code = Some(args[i + 1].clone());
+                i += 1;
+            }
             other => {
                 eprintln!("keymate-mcp: unknown argument {other}\n\n{HELP}");
                 std::process::exit(2);
@@ -158,13 +173,26 @@ fn main() {
     } else {
         name
     };
-    run(name);
+    match (remote, code) {
+        (Some(addr), Some(code)) => serve(remote_seat::RemoteSeat::new(addr, code, name)),
+        (None, None) => run(name),
+        _ => {
+            eprintln!("keymate-mcp: --remote and --code go together\n\n{HELP}");
+            std::process::exit(2);
+        }
+    }
 }
 
 #[cfg(windows)]
 fn run(name: String) {
+    serve(live::LiveSeat::new(
+        name,
+        keymate_ipc::seat::SeatKind::Agent,
+    ));
+}
+
+fn serve(seat: impl keymate_mcp::Seat) {
     use std::io::{BufRead, Write};
-    let seat = live::LiveSeat::new(name, keymate_ipc::seat::SeatKind::Agent);
     let mut server = keymate_mcp::Server::new(seat);
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
@@ -195,6 +223,8 @@ fn run(name: String) {
 
 #[cfg(not(windows))]
 fn run(_name: String) {
-    eprintln!("KeyMate.Mcp.exe runs on Windows only");
+    eprintln!(
+        "On this OS KeyMate.Mcp only drives other computers: use --remote <addr> --code <code>"
+    );
     std::process::exit(1);
 }
