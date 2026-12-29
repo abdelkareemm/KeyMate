@@ -1132,17 +1132,20 @@ mod tests {
         };
         assert_eq!(translate(&k, Permission::PointerOnly, scr), None);
         assert!(translate(&k, Permission::FullInput, scr).is_some());
-        assert_eq!(
-            translate(
-                &Input::Key {
-                    vk: 0x5B,
-                    down: true
-                },
-                Permission::FullInput,
-                scr
-            ),
-            None
+        // The Windows key is dropped on a Windows host; on a Mac host VK_LWIN is ⌘ and is allowed.
+        let win = translate(
+            &Input::Key {
+                vk: 0x5B,
+                down: true,
+            },
+            Permission::FullInput,
+            scr,
         );
+        if cfg!(windows) {
+            assert_eq!(win, None);
+        } else {
+            assert!(win.is_some());
+        }
         assert_eq!(
             translate(
                 &Input::Text {

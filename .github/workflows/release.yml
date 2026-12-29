@@ -5,6 +5,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+# One release at a time: overlapping runs on quick successive pushes made the release step fail with
+# "Resource not accessible by integration" (403). Later pushes queue instead of racing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
