@@ -27,6 +27,7 @@ struct State {
     pointer_lease: keymate_core::drag::DragArbiter,
     focus_fallbacks: HashSet<u32>,
     focus_lease: Option<FocusLease>,
+    clipboard: Option<Arc<clipboard::ClipboardBroker>>,
 }
 struct FocusLease {
     target: u32,
@@ -39,6 +40,17 @@ impl State {
             if lease.previous != 0 && ax::frontmost_pid() == lease.target {
                 ax::activate_pid(lease.previous);
             }
+        }
+    }
+    /// Starts or stops the per-person clipboard to match the options (same rule as Windows).
+    fn sync_clipboard(&mut self) {
+        let want = self.active && self.opts.per_user_clipboard && self.opts.route_keyboard;
+        if want != self.clipboard.is_some() {
+            self.clipboard = if want {
+                clipboard::ClipboardBroker::start().ok().map(Arc::new)
+            } else {
+                None
+            };
         }
     }
     fn maintain(&mut self) {
@@ -99,9 +111,11 @@ impl SharedDesktopRouter {
             pointer_lease: Default::default(),
             focus_fallbacks: HashSet::new(),
             focus_lease: None,
+            clipboard: None,
         }));
         let st = state.clone();
         let own = owner.clone();
+        let seat_owner = owner.clone();
         let commands = service.commands.clone();
         let pause_state = Arc::downgrade(&state);
         *service
@@ -158,6 +172,7 @@ impl SharedDesktopRouter {
                     .unwrap_or(0);
                 s.begin_focus_fallback(&user, pid);
             }
+            let clip = s.clipboard.clone();
             let State {
                 users,
                 pointer_lease,
@@ -185,14 +200,25 @@ impl SharedDesktopRouter {
             u.p.pointer_only = opts.pointer_only_users.contains(&user);
             match packet.payload {
                 RawPayload::Mouse {
+                    flags: move_flags,
                     dx,
                     dy,
                     button_flags,
                     button_data,
                     ..
                 } if opts.route_mouse => {
-                    u.p.x += dx as f64 * sensitivity(&user).clamp(0.1, 5.);
-                    u.p.y += dy as f64 * sensitivity(&user).clamp(0.1, 5.);
+                    let absolute = move_flags & 1 != 0;
+                    let (dx, dy) = if absolute {
+                        // Seat (remote / agent) packets carry global point coordinates.
+                        let (ox, oy) = (u.p.x, u.p.y);
+                        u.p.x = dx as f64;
+                        u.p.y = dy as f64;
+                        ((u.p.x - ox) as i32, (u.p.y - oy) as i32)
+                    } else {
+                        u.p.x += dx as f64 * sensitivity(&user).clamp(0.1, 5.);
+                        u.p.y += dy as f64 * sensitivity(&user).clamp(0.1, 5.);
+                        (dx, dy)
+                    };
                     let b = u.bounds.unwrap_or_else(desktop::virtual_screen);
                     u.p.x = u.p.x.clamp(b.left as f64, (b.right - 1).max(b.left) as f64);
                     u.p.y = u.p.y.clamp(b.top as f64, (b.bottom - 1).max(b.top) as f64);
@@ -306,6 +332,9 @@ impl SharedDesktopRouter {
                     let f = keymate_core::keycodes::mac_flags_for_vks(
                         (0..256).filter(|v| u.keys[*v]).map(|v| v as u8),
                     );
+                    if let (Some(c), true) = (&clip, down) {
+                        clipboard_key(c, &user, &u.keys, vkey);
+                    }
                     let pid = util::window_pid(u.p.keyboard_target);
                     if pid > 0 {
                         super::inject::key(pid, vkey as u8, down, f);
@@ -314,6 +343,15 @@ impl SharedDesktopRouter {
                 _ => {}
             }
         }));
+        if let Some(route) = service
+            .shared
+            .callback
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            seat::register(route, Arc::downgrade(&state), seat_owner);
+        }
         Ok(RouterHandle {
             state,
             shared: service.shared.clone(),
@@ -329,7 +367,11 @@ impl RouterHandle {
         self.refresh_owners();
     }
     pub fn configure(&self, o: RouterOptions) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).opts = o;
+        {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.opts = o;
+            s.sync_clipboard();
+        }
         self.refresh_owners();
     }
     pub fn options(&self) -> RouterOptions {
@@ -341,13 +383,17 @@ impl RouterHandle {
     }
     pub fn start_routing(&self) {
         if permissions::sharing_ready() {
-            self.state.lock().unwrap_or_else(|e| e.into_inner()).active = true;
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.active = true;
+            s.sync_clipboard();
+            drop(s);
             self.refresh_owners();
         }
     }
     pub fn stop_routing(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.active = false;
+        s.sync_clipboard();
         s.pointer_lease.emergency_stop();
         s.restore_focus();
         for u in s.users.values_mut() {
@@ -383,7 +429,11 @@ impl RouterHandle {
     }
     pub fn reset_latency_stats(&self) {}
     pub fn clipboard(&self) -> Option<Arc<clipboard::ClipboardBroker>> {
-        None
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clipboard
+            .clone()
     }
     pub fn release_user(&self, user: &str) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -494,6 +544,7 @@ impl RouterHandle {
 impl Drop for RouterHandle {
     fn drop(&mut self) {
         self.stop_routing();
+        seat::unregister(&self.state);
         *self
             .shared
             .callback
@@ -508,7 +559,150 @@ pub fn double_click_ms(v: f64) -> u32 {
         500
     }
 }
-pub use keymate_platform::stub::router::seat;
+/// Remote people and AI agents ("seats"): their input arrives as packets from device `seat-<n>`, so it goes through
+/// exactly the same per-person routing as a physical keyboard or mouse owned by that person.
+pub mod seat {
+    use super::*;
+    pub use keymate_platform::markers::SeatMouseButton;
+    use keymate_platform::{device::DeviceKind, markers::seat_device_id};
+    use std::sync::Weak;
+
+    struct Registry {
+        route: super::super::hid::Route,
+        state: Weak<Mutex<State>>,
+        owner: OwnerOf,
+    }
+    static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
+
+    pub(super) fn register(
+        route: super::super::hid::Route,
+        state: Weak<Mutex<State>>,
+        owner: OwnerOf,
+    ) {
+        *REGISTRY.lock().unwrap_or_else(|e| e.into_inner()) = Some(Registry {
+            route,
+            state,
+            owner,
+        });
+    }
+    pub(super) fn unregister(state: &Arc<Mutex<State>>) {
+        let mut r = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        if r.as_ref()
+            .is_some_and(|r| r.state.as_ptr() == Arc::as_ptr(state))
+        {
+            *r = None;
+        }
+    }
+    fn send(seat: u8, kind: DeviceKind, payload: RawPayload) -> bool {
+        let route = match REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(r) => r.route.clone(),
+            None => return false,
+        };
+        route(RawPacket {
+            device_id: seat_device_id(seat).into(),
+            kind,
+            payload,
+            tick_ms: util::tick_ms(),
+            virtual_device: None,
+            qpc: util::qpc(),
+        });
+        true
+    }
+    fn mouse(seat: u8, flags: u16, dx: i32, dy: i32, button_flags: u16, button_data: i16) -> bool {
+        send(
+            seat,
+            DeviceKind::Mouse,
+            RawPayload::Mouse {
+                flags,
+                button_flags,
+                button_data,
+                dx,
+                dy,
+                extra: 0,
+            },
+        )
+    }
+
+    /// Virtual desktop bounds in points: (left, top, width, height).
+    pub fn virtual_screen() -> (i32, i32, i32, i32) {
+        let r = desktop::virtual_screen();
+        (r.left, r.top, r.width(), r.height())
+    }
+    pub fn move_to(seat: u8, x: i32, y: i32) -> bool {
+        mouse(seat, 1, x, y, 0, 0)
+    }
+    pub fn button(seat: u8, b: SeatMouseButton, down: bool) -> bool {
+        let bit = match b {
+            SeatMouseButton::Left => 1,
+            SeatMouseButton::Right => 4,
+            SeatMouseButton::Middle => 16,
+        };
+        // Relative zero move: keeps the seat's current position.
+        mouse(seat, 0, 0, 0, if down { bit } else { bit << 1 }, 0)
+    }
+    pub fn wheel(seat: u8, delta: i32, horizontal: bool) -> bool {
+        let d = delta.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        mouse(seat, 0, 0, 0, if horizontal { 0x800 } else { 0x400 }, d)
+    }
+    pub fn key_event(seat: u8, vk: u16, up: bool) -> bool {
+        send(
+            seat,
+            DeviceKind::Keyboard,
+            RawPayload::Keyboard {
+                make_code: 0,
+                flags: up as u16,
+                vkey: vk,
+                message: if up { 0x101 } else { 0x100 },
+                extra: 0,
+            },
+        )
+    }
+    /// Types one character into the seat owner's own text target (AX insert, else Unicode key event to its app).
+    pub fn type_char(seat: u8, c: char) -> bool {
+        let (state, owner) = match REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(r) => (r.state.clone(), r.owner.clone()),
+            None => return false,
+        };
+        let (Some(state), Some(user)) = (state.upgrade(), owner(&seat_device_id(seat))) else {
+            return false;
+        };
+        if hid::secure_input() {
+            return false;
+        }
+        let c = if c == '\r' { '\n' } else { c };
+        let mut buf = [0u8; 4];
+        let text = c.encode_utf8(&mut buf);
+        let s = state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.active {
+            return false;
+        }
+        s.users.get(&user).is_some_and(|u| {
+            u.text_target
+                .as_ref()
+                .is_some_and(|e| ax::insert_text(e.ptr(), text))
+                || inject::text(util::window_pid(u.p.keyboard_target), text)
+        })
+    }
+}
+
+/// Per-person clipboard bookkeeping for a key-down (keys use Windows VK codes; Command = VK_LWIN/VK_RWIN).
+/// Cmd/Ctrl starts swapping the person's text in (synchronous on macOS, so the paste that follows sees it);
+/// Cmd+C / Cmd+X (and Ctrl+C / Ctrl+X for apps that use them) attribute the next pasteboard change to them.
+fn clipboard_key(c: &clipboard::ClipboardBroker, user: &Arc<str>, keys: &[bool; 256], vk: u16) {
+    let cmd = keys[0x5b] || keys[0x5c];
+    let ctrl = keys[0x11] || keys[0xa2] || keys[0xa3];
+    let alt = keys[0x12] || keys[0xa4] || keys[0xa5];
+    match vk {
+        0x5b | 0x5c | 0x11 | 0xa2 | 0xa3 => {
+            c.request(user);
+        }
+        0x43 | 0x58 if (cmd || ctrl) && !alt => c.note_copy(user),
+        0x56 if (cmd || ctrl) && !alt => {
+            c.request(user);
+        }
+        _ => {}
+    }
+}
 
 fn release(u: &mut User) {
     let pid = util::window_pid(u.p.keyboard_target);
