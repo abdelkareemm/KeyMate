@@ -69,6 +69,7 @@ pub struct OverlayStats {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))] // only the Windows renderer consumes commands
 enum Command {
     Presentation(Option<Tool>),
     ClearInk,
@@ -89,6 +90,7 @@ struct Slot {
 const LATENCY_RING: usize = 1024;
 
 #[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Shared {
     slot: Mutex<Slot>,
     wake_pending: AtomicBool,

@@ -2,8 +2,6 @@
 //! permission; without it they fail with an error instead of hanging. Each element gets a short messaging timeout so
 //! a hung app cannot stall the router.
 
-use std::ffi::c_void;
-
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 
 use super::desktop::{RectI, WindowInfo};
@@ -205,18 +203,6 @@ pub(crate) fn pid_of(el: CFTypeRef) -> u32 {
     pid.max(0) as u32
 }
 
-/// Focused UI element of an app (owned).
-pub(crate) fn focused_element(pid: u32) -> Option<Cf> {
-    let a = app(pid)?;
-    attr(a.ptr(), "AXFocusedUIElement")
-}
-
-/// Sets keyboard focus on an element (used to give each person's typing a target inside the same app).
-pub(crate) fn focus(el: CFTypeRef) -> bool {
-    // SAFETY: kCFBooleanTrue is a framework static.
-    set_value(el, "AXFocused", unsafe { ffi::kCFBooleanTrue })
-}
-
 /// Role string of an element.
 pub(crate) fn role(el: CFTypeRef) -> String {
     attr(el, "AXRole")
@@ -249,8 +235,4 @@ pub(crate) fn set_text_value(el: CFTypeRef, text: &str) -> bool {
     }
     let value = ffi::cfstr(text);
     set_value(el, "AXValue", value.ptr())
-}
-
-pub(crate) fn as_ptr(c: &Cf) -> *const c_void {
-    c.ptr()
 }
