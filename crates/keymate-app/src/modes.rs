@@ -5,7 +5,7 @@
 //!
 //! * `--mcp [--name N] [--remote A --code C]`: the MCP stdio server for AI agent seats (crates/keymate-mcp).
 //! * `--recovery <command>`: the recovery commands (crates/keymate-recovery). The common ones also work without the
-//!   prefix: `--recover`, `--restore-input`, `--status`, `--uninstall`, and `--watch`, which the app uses to start its
+//!   prefix (`--recover`, `--status`, ... see RECOVERY_SHORTCUTS), including `--watch`, which the app uses to start its
 //!   own watchdog as a second hidden process, so recovery still runs when the app process crashes.
 //! * `--automation-host`: the short-lived, killable UI Automation worker the app starts per request (crates/keymate-uia).
 //! * `--relay [bind]`: a KeyMate relay server for Internet sessions (crates/keymate-remote).
@@ -16,13 +16,19 @@
 
 use std::process::ExitCode;
 
-/// Recovery commands accepted without the `--recovery` prefix.
-const RECOVERY_SHORTCUTS: [&str; 5] = [
+/// Recovery commands accepted without the `--recovery` prefix: every command of the former KeyMate.Recovery.exe,
+/// except its `--safe` alias, which is the app's own safe-mode flag.
+const RECOVERY_SHORTCUTS: [&str; 10] = [
     "--watch",
     "--recover",
     "--restore-input",
     "--status",
     "--uninstall",
+    "--safe-mode",
+    "--reset",
+    "--isolation-status",
+    "--sandbox",
+    "--self-test",
 ];
 
 /// Runs a helper mode when the first argument names one; `None` means "start the app".

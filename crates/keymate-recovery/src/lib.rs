@@ -9,6 +9,16 @@
 //! `--safe-mode`, `--uninstall`, `--reset`, `--isolation-status`, `--sandbox OUT.wsb [--clipboard]`, `--self-test`, `--json`.
 //! Nothing here ever logs typed text: only cursor states, modifier/button names, counts and process ids.
 
+/// `println!` that ignores a closed or missing stdout. Recovery runs inside the GUI-subsystem KeyMate.exe, and a caller
+/// such as PowerShell's `| Out-Null` may close the pipe before the result line is written; by then the work is done, so
+/// a failed write must not turn into a panic (std's `println!` panics on write errors).
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+
 #[cfg(windows)]
 pub mod helper;
 #[cfg(windows)]

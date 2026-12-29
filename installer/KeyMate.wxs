@@ -5,8 +5,8 @@
   Same UpgradeCode as the 0.2.0 (C#) package, so installing this upgrades it in place.
   Settings in %LOCALAPPDATA%\KeyMate (config.json, logs) are user data and are never removed.
 
-  KeyMate is one program: KeyMate.exe is the app, the Remote Desktop viewer, the MCP server (--mcp), the recovery
-  tool and watchdog (--recover, --watch, ...) and the relay (--relay). The only other files are the keyboard hook
+  KeyMate is one program: KeyMate.exe is the app, the Remote Desktop viewer, the MCP server (mcp mode), the recovery
+  tool and watchdog (recover and watch modes) and the relay (relay mode); see docs/EXECUTABLES.md. The only other files are the keyboard hook
   DLLs and the 32-bit hook host: Windows loads hook DLLs into other programs, and 32-bit programs need a 32-bit
   DLL loaded by a 32-bit process, so these cannot be part of the 64-bit KeyMate.exe. They have no shortcuts.
 -->

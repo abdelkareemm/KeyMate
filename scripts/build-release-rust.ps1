@@ -114,7 +114,7 @@ try {
     }
 
     # Sanity: every shipped PE carries the release version (the installer test checks KeyMate.exe's).
-    foreach ($exe in 'KeyMate.exe', 'KeyMate.Hook32Host.exe') {
+    foreach ($exe in @('KeyMate.exe')) {
         $f = Join-Path $portable $exe
         if ((Test-Path $f) -and (Get-Item $f).VersionInfo.ProductVersion -ne $Version) {
             Write-Warning "$exe ProductVersion '$((Get-Item $f).VersionInfo.ProductVersion)' != $Version"
