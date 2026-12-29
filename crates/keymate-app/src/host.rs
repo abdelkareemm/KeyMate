@@ -724,6 +724,38 @@ impl Host {
     pub fn set_keyboard_target(&self, user: &str, hwnd: isize) {
         self.shared.backend.set_keyboard_target(user, hwnd);
     }
+    /// True while the Collaboration page captures every keyboard (keys then go to the shared note).
+    pub fn collab_active(&self) -> bool {
+        self.shared.collab.load(Ordering::Relaxed)
+    }
+    /// Sends a seat's key to the shared note (seat keys never pass the physical-device observer).
+    pub fn collab_key(&self, user: &str, vk: u32, shift: bool, ctrl_or_alt: bool) {
+        let ch = if ctrl_or_alt {
+            None
+        } else {
+            key_char(vk, shift)
+        };
+        self.shared.send(UiEvent::CollabKey {
+            user: user.to_string(),
+            vk,
+            ch,
+        });
+    }
+    /// Sends a seat's text to the shared note, one character at a time.
+    pub fn collab_text(&self, user: &str, text: &str) {
+        for c in text.chars() {
+            let (vk, ch) = match c {
+                '\n' | '\r' => (0x0D, None),
+                '\t' => (0x09, None),
+                c => (0, Some(c)),
+            };
+            self.shared.send(UiEvent::CollabKey {
+                user: user.to_string(),
+                vk,
+                ch,
+            });
+        }
+    }
     /// Posts text to `user`'s keyboard target (characters the layout cannot type); false without a target.
     pub fn post_text(&self, user: &str, text: &str) -> bool {
         self.shared.backend.post_text(user, text)

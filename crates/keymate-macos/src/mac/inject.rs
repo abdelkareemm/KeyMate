@@ -17,6 +17,27 @@ pub fn key(pid: u32, vk: u8, down: bool, flags: u64) -> bool {
         true
     }
 }
+/// A real key press/release that also carries the character it types (so Shift results never depend on how the
+/// app re-derives characters from the key code and flags).
+pub fn key_with_text(pid: u32, vk: u8, down: bool, flags: u64, text: &str) -> bool {
+    let Some(code) = keymate_core::keycodes::vk_to_mac(vk) else {
+        return false;
+    };
+    let chars: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let Some(e) = Cf::new(ffi::CGEventCreateKeyboardEvent(
+            std::ptr::null_mut(),
+            code,
+            down,
+        )) else {
+            return false;
+        };
+        ffi::CGEventSetFlags(e.ptr() as _, flags);
+        ffi::CGEventKeyboardSetUnicodeString(e.ptr() as _, chars.len(), chars.as_ptr());
+        ffi::CGEventPostToPid(pid as i32, e.ptr() as _);
+        true
+    }
+}
 pub fn text(pid: u32, text: &str) -> bool {
     if pid == 0 {
         return false;

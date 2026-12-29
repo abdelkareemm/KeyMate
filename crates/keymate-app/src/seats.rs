@@ -785,6 +785,30 @@ mod imp {
                 }
                 Ok(SeatReply::Done)
             }
+            SeatRequest::Key { vk, down } if host.collab_active() => {
+                // The Collaboration page captures every keyboard: the key goes to the shared note, not to a window.
+                let held = with(|s| {
+                    s.seats.get_mut(&seat).map(|st| {
+                        if *down {
+                            st.held_keys.insert(*vk);
+                        } else {
+                            st.held_keys.remove(vk);
+                        }
+                        st.held_keys.clone()
+                    })
+                })
+                .unwrap_or_default();
+                if *down && !matches!(*vk, 0x10 | 0x11 | 0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {
+                    let shift = held.iter().any(|k| matches!(k, 0x10 | 0xA0 | 0xA1));
+                    let ctrl_alt = held.iter().any(|k| matches!(k, 0x11 | 0x12 | 0xA2..=0xA5));
+                    host.collab_key(&uid, u32::from(*vk), shift, ctrl_alt);
+                }
+                Ok(SeatReply::Done)
+            }
+            SeatRequest::Type { text } if host.collab_active() => {
+                host.collab_text(&uid, text);
+                Ok(SeatReply::Done)
+            }
             SeatRequest::Key { vk, down } => {
                 with(|s| {
                     if let Some(st) = s.seats.get_mut(&seat) {

@@ -81,13 +81,17 @@ impl RemoteSeat {
                     } => s.frame = Some((width, height, Arc::new(rgba))),
                     ClientEvent::Latency(_) => {}
                     ClientEvent::Closed(r) => {
+                        eprintln!("keymate-mcp: session closed: {r}");
                         s.closed = Some(r);
                         return;
                     }
                 }
             }
             let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
-            s.closed.get_or_insert_with(|| "connection lost".into());
+            if s.closed.is_none() {
+                eprintln!("keymate-mcp: connection lost");
+                s.closed = Some("connection lost".into());
+            }
         });
         let start = Instant::now();
         let mut said = false;

@@ -787,10 +787,27 @@ pub mod seat {
             return false;
         }
         s.users.get(&user).is_some_and(|u| {
-            u.text_target
-                .as_ref()
-                .is_some_and(|e| ax::insert_text(e.ptr(), text))
-                || inject::text(util::window_pid(u.p.keyboard_target), text)
+            let pid = util::window_pid(u.p.keyboard_target);
+            // Real key strokes first: apps such as Terminal accept AXSelectedText writes (reporting success) and
+            // ignore them, and some drop keycode-0 Unicode events. Strokes behave exactly like a key press.
+            if let Some((vk, shift)) = keymate_core::keycodes::us_strokes(c) {
+                if pid > 0 {
+                    let flags = if shift {
+                        keymate_core::keycodes::mac_flags_for_vks([0x10])
+                    } else {
+                        0
+                    };
+                    if inject::key_with_text(pid, vk, true, flags, text)
+                        && inject::key_with_text(pid, vk, false, flags, text)
+                    {
+                        return true;
+                    }
+                }
+            }
+            inject::text(pid, text)
+                || u.text_target
+                    .as_ref()
+                    .is_some_and(|e| ax::insert_text(e.ptr(), text))
         })
     }
 }

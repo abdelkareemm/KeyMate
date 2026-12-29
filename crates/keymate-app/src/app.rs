@@ -1034,7 +1034,7 @@ impl App {
                 UiEvent::Shortcut { user, action } => self.run_shortcut(&user, &action),
                 UiEvent::HotkeyUnavailable => self.set_status("Ctrl+Alt+F11 is taken by another program. Sharing cannot start until it is free.", Tone::Danger),
                 UiEvent::CollabKey { user, vk, ch } => {
-                    if self.page == Page::Collaboration && self.config.profile(&user).is_some_and(|p| p.allow_collaboration) {
+                    if self.page == Page::Collaboration && (crate::seats::is_seat_user(&user) || self.config.profile(&user).is_some_and(|p| p.allow_collaboration)) {
                         if let Some(c) = ch.filter(|_| collab::edit_for_vk(vk).is_none()) {
                             self.collab.apply(&user, collab::Edit::Insert(c));
                         } else if let Some(e) = collab::edit_for_vk(vk) {

@@ -353,8 +353,60 @@ pub fn mac_flags_for_vks(held: impl IntoIterator<Item = u8>) -> u64 {
     f
 }
 
+/// Key stroke typing `c` on a US layout: (Windows VK, shift held), or None for characters a US keyboard has no
+/// key for. Used where real key strokes reach apps more reliably than synthetic text (macOS).
+pub fn us_strokes(c: char) -> Option<(u8, bool)> {
+    const SHIFTED_DIGITS: &[u8; 10] = b")!@#$%^&*(";
+    const PUNCT: [(char, char, u8); 11] = [
+        (';', ':', 0xBA),
+        ('=', '+', 0xBB),
+        (',', '<', 0xBC),
+        ('-', '_', 0xBD),
+        ('.', '>', 0xBE),
+        ('/', '?', 0xBF),
+        ('`', '~', 0xC0),
+        ('[', '{', 0xDB),
+        ('\\', '|', 0xDC),
+        (']', '}', 0xDD),
+        ('\'', '"', 0xDE),
+    ];
+    Some(match c {
+        'a'..='z' => (c.to_ascii_uppercase() as u8, false),
+        'A'..='Z' => (c as u8, true),
+        '0'..='9' => (c as u8, false),
+        ' ' => (0x20, false),
+        '\n' | '\r' => (0x0D, false),
+        '\t' => (0x09, false),
+        _ => {
+            if let Some(i) = SHIFTED_DIGITS.iter().position(|&b| b as char == c) {
+                (b'0' + i as u8, true)
+            } else {
+                let (plain, _, vk) = PUNCT.iter().find(|(p, s, _)| *p == c || *s == c)?;
+                (*vk, *plain != c)
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn us_strokes_cover_ascii_text() {
+        use super::us_strokes;
+        assert_eq!(us_strokes('a'), Some((0x41, false)));
+        assert_eq!(us_strokes('M'), Some((0x4D, true)));
+        assert_eq!(us_strokes('!'), Some((0x31, true)));
+        assert_eq!(us_strokes(')'), Some((0x30, true)));
+        assert_eq!(us_strokes(':'), Some((0xBA, true)));
+        assert_eq!(us_strokes(';'), Some((0xBA, false)));
+        assert_eq!(us_strokes('"'), Some((0xDE, true)));
+        assert_eq!(us_strokes('\n'), Some((0x0D, false)));
+        assert_eq!(us_strokes('é'), None);
+        for c in (0x20u8..0x7F).map(char::from) {
+            assert!(us_strokes(c).is_some(), "{c:?}");
+        }
+    }
+
     use super::*;
 
     #[test]
