@@ -86,10 +86,22 @@ impl SeatClient {
         self.pipe
             .write_all(&bytes, Some(Duration::from_secs(10)))
             .map_err(|_| SeatError::Disconnected)?;
-        let v = read_seat_frame(&mut self.pipe.reader(Some(timeout)))
-            .map_err(|_| SeatError::Disconnected)?
-            .ok_or(SeatError::Disconnected)?;
-        SeatReply::from_json(req.op(), &v).map_err(SeatError::Refused)
+        // A reply to an earlier request that timed out may still arrive first: skip it, so replies never shift
+        // onto the wrong request.
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(SeatError::Disconnected);
+            }
+            let v = read_seat_frame(&mut self.pipe.reader(Some(left)))
+                .map_err(|_| SeatError::Disconnected)?
+                .ok_or(SeatError::Disconnected)?;
+            match v.get("id").and_then(serde_json::Value::as_u64) {
+                Some(got) if got < id => continue,
+                _ => return SeatReply::from_json(req.op(), &v).map_err(SeatError::Refused),
+            }
+        }
     }
 
     fn done(&mut self, req: SeatRequest) -> Result<(), SeatError> {

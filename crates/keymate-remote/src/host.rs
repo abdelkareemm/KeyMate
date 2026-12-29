@@ -1040,6 +1040,51 @@ fn run_session(
     }
 }
 
+/// Applies a session's input in order; consecutive pointer moves are coalesced into the newest one.
+fn apply_loop(rx: Receiver<SeatInput>, slot: Arc<Mutex<SeatSlot>>) {
+    let mut next = None;
+    loop {
+        let si = match next.take() {
+            Some(si) => si,
+            None => match rx.recv() {
+                Ok(si) => si,
+                Err(_) => return,
+            },
+        };
+        let si = if matches!(si, SeatInput::Move { .. }) {
+            let mut last = si;
+            while let Ok(more) = rx.try_recv() {
+                if matches!(more, SeatInput::Move { .. }) {
+                    last = more;
+                } else {
+                    next = Some(more);
+                    break;
+                }
+            }
+            last
+        } else {
+            si
+        };
+        let start = Instant::now();
+        let mut g = lock(&slot);
+        let SeatSlot { sink, held, .. } = &mut *g;
+        if let Some(s) = sink.as_mut() {
+            match s.apply(&si) {
+                Ok(()) => held.note(&si),
+                Err(e) => eprintln!("keymate-remote: input refused: {e}"),
+            }
+        }
+        drop(g);
+        let took = start.elapsed();
+        if took > Duration::from_millis(500) {
+            eprintln!(
+                "keymate-remote: delivering one input took {} ms",
+                took.as_millis()
+            );
+        }
+    }
+}
+
 fn read_loop(
     mut stream: TcpStream,
     mut opener: Opener,
@@ -1047,6 +1092,14 @@ fn read_loop(
     slot: Arc<Mutex<SeatSlot>>,
     screen: Arc<Mutex<ScreenRect>>,
 ) {
+    // Input is applied on its own thread so one slow or stuck delivery (an app that does not answer, a person
+    // the seat must wait for) never freezes the session: reading, pings and acks keep flowing, and queued pointer
+    // moves collapse into the latest one.
+    let (apply_tx, apply_rx) = mpsc::sync_channel::<SeatInput>(512);
+    let apply_slot = slot.clone();
+    let _ = std::thread::Builder::new()
+        .name("keymate-remote-apply".into())
+        .spawn(move || apply_loop(apply_rx, apply_slot));
     let reason = loop {
         let rec = match opener.recv(&mut stream) {
             Ok(r) => r,
@@ -1060,14 +1113,10 @@ fn read_loop(
         match msg {
             Msg::Input(input) => {
                 let scr = *lock(&screen);
-                let mut g = lock(&slot);
-                let perm = g.perm;
+                let perm = lock(&slot).perm;
                 if let Some(si) = translate(&input, perm, scr) {
-                    let SeatSlot { sink, held, .. } = &mut *g;
-                    if let Some(s) = sink.as_mut() {
-                        if s.apply(&si).is_ok() {
-                            held.note(&si);
-                        }
+                    if let Err(mpsc::TrySendError::Full(_)) = apply_tx.try_send(si) {
+                        eprintln!("keymate-remote: input dropped, the desktop is not keeping up");
                     }
                 }
             }

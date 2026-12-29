@@ -373,6 +373,9 @@ impl App {
                             ""
                         }
                     ),
+                    // macOS: a person with no pointer while sharing is driving the normal pointer with a device
+                    // macOS would not hand over (the built-in trackpad).
+                    _ if sharing && cfg!(target_os = "macos") => "Uses the normal Mac pointer: macOS can't separate the built-in trackpad. Plug in a USB or Bluetooth mouse.".into(),
                     _ => "Not sharing".into(),
                 };
                 theme::kv(ui, &p, "Pointer", pos, 90.0);

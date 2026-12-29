@@ -154,6 +154,8 @@ pub(crate) fn raise_window(info: &WindowInfo) -> bool {
 
 pub(crate) fn perform(el: CFTypeRef, action: &str) -> bool {
     let a = ffi::cfstr(action);
+    // SAFETY: el is valid; a short timeout keeps a busy or hung app from stalling the router.
+    unsafe { ffi::AXUIElementSetMessagingTimeout(el, TIMEOUT_S) };
     // SAFETY: el valid for the call.
     unsafe { ffi::AXUIElementPerformAction(el, a.ptr()) == ffi::kAXErrorSuccess }
 }

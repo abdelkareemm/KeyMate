@@ -6,7 +6,7 @@ use super::{
 };
 use crate::logic::{hidconv, ids};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
@@ -30,6 +30,8 @@ pub(crate) struct Shared {
     pub stop: AtomicBool,
     pub read: AtomicU64,
     pub dropped: AtomicU64,
+    /// Assigned devices macOS would not hand to KeyMate: they keep driving the normal pointer/keyboard.
+    pub uncaptured: Mutex<HashSet<String>>,
 }
 pub struct RawInputService {
     pub(crate) shared: Arc<Shared>,
@@ -54,6 +56,11 @@ fn close_seized(c: &mut Context) {
 /// `strict` (the capture-backend API) keeps the old all-or-nothing contract.
 fn select_devices(c: &mut Context, ids: &[Arc<str>], strict: bool) -> Result<Vec<String>> {
     close_seized(c);
+    c.shared
+        .uncaptured
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     if ids.is_empty() {
         mlog!(
             "hid",
@@ -103,6 +110,11 @@ fn select_devices(c: &mut Context, ids: &[Arc<str>], strict: bool) -> Result<Vec
                     Error::Unsupported("exclusive capture of built-in/unattributed HID")
                 });
             }
+            c.shared
+                .uncaptured
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(d.id.to_string());
             failed.push(format!("{} ({why})", d.name));
             continue;
         }
@@ -273,6 +285,7 @@ impl RawInputService {
             stop: AtomicBool::new(false),
             read: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+            uncaptured: Mutex::new(HashSet::new()),
         });
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);

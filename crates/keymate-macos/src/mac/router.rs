@@ -90,6 +90,7 @@ impl State {
 }
 pub struct RouterHandle {
     state: Arc<Mutex<State>>,
+    snapshot_cache: Mutex<Vec<PointerSnapshot>>,
     shared: Arc<Shared>,
     commands: mpsc::Sender<Command>,
     owner: OwnerOf,
@@ -129,6 +130,7 @@ impl SharedDesktopRouter {
         let st = state.clone();
         let own = owner.clone();
         let seat_owner = owner.clone();
+        let hid_shared = service.shared.clone();
         let commands = service.commands.clone();
         let pause_state = Arc::downgrade(&state);
         *service
@@ -191,6 +193,26 @@ impl SharedDesktopRouter {
                         } else {
                             "routing is not active"
                         }
+                    );
+                }
+                return;
+            }
+            if hid_shared
+                .uncaptured
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(packet.device_id.as_ref())
+            {
+                // macOS would not let KeyMate take this device (built-in trackpad/keyboard): it keeps moving
+                // the normal pointer, so its person gets no separate pointer (a stale one would only mislead).
+                if s.users.get(&user).is_some_and(|u| u.p.buttons == 0) {
+                    s.users.remove(&user);
+                }
+                if notable {
+                    mlog!(
+                        "router",
+                        "{user}: {} could not be captured, so it stays the normal Mac pointer/keyboard",
+                        packet.device_id
                     );
                 }
                 return;
@@ -278,11 +300,20 @@ impl SharedDesktopRouter {
                     // Our own overlay windows are click-through; never hand a click to KeyMate unless its
                     // own window really is under the pointer.
                     let own_window = util::window_pid(target) == std::process::id();
-                    let element = super::ax::element_at(u.p.x, u.p.y)
-                        .filter(|e| own_window || super::ax::pid_of(e.ptr()) != std::process::id());
+                    // Accessibility hit-testing is only needed for a press (and is slow): motion and wheel
+                    // events go to the window's process.
+                    let presses = button_flags & 0x155 != 0;
+                    let element = if presses {
+                        super::ax::element_at(u.p.x, u.p.y).filter(|e| {
+                            own_window || super::ax::pid_of(e.ptr()) != std::process::id()
+                        })
+                    } else {
+                        None
+                    };
                     let hit_pid = element
                         .as_ref()
                         .map(|e| super::ax::pid_of(e.ptr()))
+                        .filter(|p| *p != 0)
                         .unwrap_or_else(|| util::window_pid(target));
                     let pid = if u.p.buttons != 0 {
                         u.mouse_pid
@@ -426,6 +457,7 @@ impl SharedDesktopRouter {
         }
         let handle = RouterHandle {
             state,
+            snapshot_cache: Mutex::new(Vec::new()),
             shared: service.shared.clone(),
             commands: service.commands.clone(),
             owner,
@@ -504,14 +536,33 @@ impl RouterHandle {
     pub fn keyboard_routing_active(&self) -> bool {
         self.is_active() && self.options().route_keyboard
     }
+    /// Every person's pointer. Never blocks: while the router thread holds the state (it may be waiting on an
+    /// Accessibility call that KeyMate's own UI thread has to answer), the last snapshot is returned instead.
     pub fn snapshot(&self) -> Vec<PointerSnapshot> {
-        self.state
+        let mut cache = self
+            .snapshot_cache
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .users
-            .values()
-            .map(|u| u.p.clone())
-            .collect()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Ok(s) = self.state.try_lock() {
+            let mut v: Vec<PointerSnapshot> = s.users.values().map(|u| u.p.clone()).collect();
+            if let (true, Some(primary)) = (s.active, s.primary.clone()) {
+                // The Mac's own person keeps the real pointer; show their colour on it like everyone else's.
+                let (x, y) = super::util::cursor_pos();
+                v.push(PointerSnapshot {
+                    user_id: primary,
+                    x,
+                    y,
+                    buttons: 0,
+                    holds_system_pointer: false,
+                    pointer_only: false,
+                    keyboard_target: 0,
+                    target_title: Arc::from(""),
+                    last_activity_ms: 0,
+                });
+            }
+            *cache = v;
+        }
+        cache.clone()
     }
     pub fn stats(&self) -> RouterStats {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());

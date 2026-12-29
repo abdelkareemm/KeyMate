@@ -28,6 +28,19 @@ fn now_ns() -> u64 {
 }
 
 /// Milliseconds since boot (the macOS analogue of GetTickCount64).
+/// Current position of the system pointer, in global points.
+pub fn cursor_pos() -> (f64, f64) {
+    // SAFETY: a null-source event only carries the current pointer location; released by Cf.
+    unsafe {
+        match super::ffi::Cf::new(super::ffi::CGEventCreate(std::ptr::null_mut()) as _) {
+            Some(e) => {
+                let p = super::ffi::CGEventGetLocation(e.ptr() as _);
+                (p.x, p.y)
+            }
+            None => (0., 0.),
+        }
+    }
+}
 pub fn tick_ms() -> u64 {
     now_ns() / 1_000_000
 }
