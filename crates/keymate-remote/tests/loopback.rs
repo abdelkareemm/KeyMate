@@ -128,7 +128,7 @@ fn full_session_with_approval_frames_input_permission_and_kick() {
             vk: 0x5B,
             down: true,
         })
-        .unwrap(); // Win key: blocked
+        .unwrap(); // Win key: blocked on Windows hosts
     wait("input", || {
         let l = log.lock().unwrap();
         l.iter().any(|e| e.contains("Text(\"hi\")")).then_some(())
@@ -137,9 +137,11 @@ fn full_session_with_approval_frames_input_permission_and_kick() {
         let l = log.lock().unwrap();
         assert!(l.iter().any(|e| e == "seat for Sam"));
         assert!(l.iter().any(|e| e.starts_with("Move")));
-        assert!(
-            !l.iter().any(|e| e.contains("vk: 91")),
-            "Win key must be blocked: {l:?}"
+        // The Windows key is dropped on a Windows host; on a Mac host VK_LWIN is Command and is allowed.
+        assert_eq!(
+            l.iter().any(|e| e.contains("vk: 91")),
+            !cfg!(windows),
+            "Win key must be blocked on Windows hosts only: {l:?}"
         );
     }
     let s = wait("session", || h.sessions().into_iter().next());
