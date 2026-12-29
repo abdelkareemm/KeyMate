@@ -1,5 +1,5 @@
-//! Visual design: palette (matching the WPF app), typography (Segoe UI + Segoe Fluent Icons from
-//! Windows, egui defaults as fallback) and reusable widgets (cards, buttons, switches, pills).
+//! Visual design: palette (matching the WPF app), typography (Segoe UI on Windows, SF on macOS,
+//! a bundled icon font, egui defaults as fallback) and reusable widgets (cards, buttons, switches, pills).
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Sense, Stroke, Ui,
@@ -86,7 +86,9 @@ pub fn color_from_hex(s: &str) -> Color32 {
 pub const SEMIBOLD: &str = "semibold";
 pub const ICONS: &str = "icons";
 
-/// Segoe Fluent Icons code points (Windows 11; Segoe MDL2 Assets on Windows 10 shares most).
+/// Icon code points. They keep the Segoe Fluent Icons numbering, but the glyphs come from the bundled
+/// `assets/keymate-icons.ttf` (a Lucide subset, ISC licence; rebuild with `assets/make-icons.py`) so the
+/// icons are identical on Windows and macOS, where no Segoe icon font exists.
 pub mod icon {
     pub const HOME: &str = "\u{E80F}";
     pub const PEOPLE: &str = "\u{E716}";
@@ -106,6 +108,9 @@ pub mod icon {
     pub const TOUCH: &str = "\u{E815}";
     pub const OTHER: &str = "\u{E7F8}";
 }
+
+/// Subset of Lucide (ISC, `assets/LICENSE-lucide.txt`) mapped to the [`icon`] code points.
+pub const ICON_FONT: &[u8] = include_bytes!("../assets/keymate-icons.ttf");
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -135,12 +140,6 @@ pub fn install_fonts(ctx: &egui::Context) {
         true,
     );
     add(
-        "icons",
-        &["SegoeIcons.ttf", "segmdl2.ttf"],
-        FontFamily::Name(ICONS.into()),
-        true,
-    );
-    add(
         "symbols",
         &["seguisym.ttf"],
         FontFamily::Proportional,
@@ -152,6 +151,16 @@ pub fn install_fonts(ctx: &egui::Context) {
         FontFamily::Monospace,
         true,
     );
+    // Bundled icon font first: macOS has no Segoe icon font, so every icon rendered as a box there.
+    fonts.font_data.insert(
+        "keymate-icons".into(),
+        std::sync::Arc::new(egui::FontData::from_static(ICON_FONT)),
+    );
+    fonts
+        .families
+        .entry(FontFamily::Name(ICONS.into()))
+        .or_default()
+        .insert(0, "keymate-icons".into());
     // Every named family needs a fallback chain.
     let base = fonts
         .families

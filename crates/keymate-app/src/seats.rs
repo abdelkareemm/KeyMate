@@ -274,6 +274,7 @@ mod imp {
     }
 
     /// `--selftest-seats`: private settings file and pipe, the given names pre-approved, server started.
+    #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows self-tests
     pub fn init_selftest(
         host: Host,
         settings: PathBuf,
@@ -295,16 +296,19 @@ mod imp {
     }
 
     /// Server problem text ("" when fine) and whether the server runs.
+    #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows self-tests
     pub fn server_state() -> (String, bool) {
         with(|s| (s.status.clone(), s.server.is_some()))
     }
 
     /// Seat numbers currently connected and their user ids.
+    #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows self-tests
     pub fn seat_users() -> Vec<(u8, String)> {
         with(|s| s.seats.keys().map(|n| (*n, user_id(*n))).collect())
     }
 
     /// Recent action-log lines (newest last).
+    #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows self-tests
     pub fn recent_log() -> Vec<String> {
         with(|s| s.log.iter().cloned().collect())
     }

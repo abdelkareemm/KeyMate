@@ -102,6 +102,19 @@ impl SharedDesktopRouter {
         owner: OwnerOf,
         sensitivity: SensitivityOf,
     ) -> Result<RouterHandle> {
+        if !permissions::accessibility() {
+            mlog!(
+                "router",
+                "NOT started: Accessibility is not allowed, so KeyMate cannot post clicks or keys"
+            );
+            return Err(Error::Permission("Accessibility"));
+        }
+        mlog!(
+            "router",
+            "starting (mouse {}, keyboard {})",
+            opts.route_mouse,
+            opts.route_keyboard
+        );
         let state = Arc::new(Mutex::new(State {
             opts,
             active: false,
@@ -150,14 +163,45 @@ impl SharedDesktopRouter {
             .callback
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(move |packet| {
+            let notable = packet.device_id.starts_with("seat-")
+                || match packet.payload {
+                    RawPayload::Mouse { button_flags, .. } => button_flags != 0,
+                    RawPayload::Keyboard { .. } => true,
+                    _ => false,
+                };
             let Some(user) = own(&packet.device_id) else {
+                if notable {
+                    mlog!(
+                        "router",
+                        "dropped input from {}: the device has no owner",
+                        packet.device_id
+                    );
+                }
                 return;
             };
             let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
             if !s.active || super::hid::secure_input() {
+                if notable {
+                    mlog!(
+                        "router",
+                        "dropped input from {} ({user}): {}",
+                        packet.device_id,
+                        if s.active {
+                            "Secure Keyboard Entry is on"
+                        } else {
+                            "routing is not active"
+                        }
+                    );
+                }
                 return;
             }
             if s.primary.as_deref() == Some(&user) {
+                if notable {
+                    mlog!(
+                        "router",
+                        "{user} is the Mac's own person: their input stays native"
+                    );
+                }
                 return;
             }
             let opts = s.opts.clone();
@@ -231,7 +275,11 @@ impl SharedDesktopRouter {
                     {
                         return;
                     }
-                    let element = super::ax::element_at(u.p.x, u.p.y);
+                    // Our own overlay windows are click-through; never hand a click to KeyMate unless its
+                    // own window really is under the pointer.
+                    let own_window = util::window_pid(target) == std::process::id();
+                    let element = super::ax::element_at(u.p.x, u.p.y)
+                        .filter(|e| own_window || super::ax::pid_of(e.ptr()) != std::process::id());
                     let hit_pid = element
                         .as_ref()
                         .map(|e| super::ax::pid_of(e.ptr()))
@@ -282,15 +330,29 @@ impl SharedDesktopRouter {
                                 u.semantic &= !(1 << i);
                                 consumed
                             };
-                            if !semantic {
-                                super::inject::mouse(
+                            let posted = !semantic
+                                && super::inject::mouse(
                                     pid,
                                     u.p.x,
                                     u.p.y,
                                     Some((i as u8, pressed)),
                                     flags,
                                 );
-                            }
+                            mlog!(
+                                "router",
+                                "{user} button {i} {} at ({:.0}, {:.0}) -> pid {pid} ({}): {}",
+                                if pressed { "down" } else { "up" },
+                                u.p.x,
+                                u.p.y,
+                                util::process_name(pid),
+                                if semantic {
+                                    "pressed via Accessibility"
+                                } else if posted {
+                                    "posted"
+                                } else {
+                                    "NOT delivered (no app under the pointer)"
+                                }
+                            );
                         }
                     }
                     if button_flags & 0xc00 != 0 {
@@ -337,7 +399,17 @@ impl SharedDesktopRouter {
                     }
                     let pid = util::window_pid(u.p.keyboard_target);
                     if pid > 0 {
-                        super::inject::key(pid, vkey as u8, down, f);
+                        let ok = super::inject::key(pid, vkey as u8, down, f);
+                        if down {
+                            mlog!(
+                                "router",
+                                "{user} key 0x{vkey:02x} -> pid {pid} ({}){}",
+                                util::process_name(pid),
+                                if ok { "" } else { ": no Mac key code for it" }
+                            );
+                        }
+                    } else if down {
+                        mlog!("router", "{user} key 0x{vkey:02x} dropped: they have not clicked a window to type into yet");
                     }
                 }
                 _ => {}
@@ -352,17 +424,32 @@ impl SharedDesktopRouter {
         {
             seat::register(route, Arc::downgrade(&state), seat_owner);
         }
-        Ok(RouterHandle {
+        let handle = RouterHandle {
             state,
             shared: service.shared.clone(),
             commands: service.commands.clone(),
             owner,
-        })
+        };
+        // Same contract as the Windows router: starting it starts routing. (Without this the router stayed
+        // inactive and dropped every packet, so shared pointers and remote input never worked on macOS.)
+        handle.start_routing();
+        if !handle.is_active() {
+            return Err(Error::Permission(if permissions::accessibility() {
+                "Input Monitoring"
+            } else {
+                "Accessibility"
+            }));
+        }
+        Ok(handle)
     }
 }
 impl RouterHandle {
     /// The host's primary profile is never intercepted. No capture until explicitly configured.
     pub fn set_primary_user(&self, user: &str) {
+        mlog!(
+            "router",
+            "the Mac's own person is {user} (their devices stay native)"
+        );
         self.state.lock().unwrap_or_else(|e| e.into_inner()).primary = Some(Arc::from(user));
         self.refresh_owners();
     }
@@ -387,7 +474,14 @@ impl RouterHandle {
             s.active = true;
             s.sync_clipboard();
             drop(s);
+            mlog!("router", "routing active");
             self.refresh_owners();
+        } else {
+            mlog!(
+                "router",
+                "routing NOT activated: {}",
+                permissions::missing_summary()
+            );
         }
     }
     pub fn stop_routing(&self) {
@@ -513,6 +607,16 @@ impl RouterHandle {
         } else {
             vec![]
         };
+        mlog!(
+            "router",
+            "capturing {} assigned device(s) of other people{}",
+            ids.len(),
+            if primary.is_none() {
+                " (no primary person set yet)"
+            } else {
+                ""
+            }
+        );
         let _ = self.commands.send(Command::Select(ids));
     }
     pub fn clamp_to_monitors(&self, x: f64, y: f64) -> (f64, f64) {
@@ -596,7 +700,13 @@ pub mod seat {
     fn send(seat: u8, kind: DeviceKind, payload: RawPayload) -> bool {
         let route = match REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             Some(r) => r.route.clone(),
-            None => return false,
+            None => {
+                mlog!(
+                    "seat",
+                    "seat {seat} input dropped: the router is not running"
+                );
+                return false;
+            }
         };
         route(RawPacket {
             device_id: seat_device_id(seat).into(),

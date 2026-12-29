@@ -278,6 +278,11 @@ impl App {
             ui.add_space(12.0);
             theme::banner(ui, &p, p.danger, icon::WARNING, &prob);
         }
+        #[cfg(target_os = "macos")]
+        {
+            ui.add_space(12.0);
+            crate::permissions::panel(ui, &p, true);
+        }
 
         theme::section(ui, &p, "Readiness", None);
         theme::card(ui, &p, |ui| {
@@ -2173,9 +2178,9 @@ impl App {
     // ---- Diagnostics ------------------------------------------------------------------------
 
     pub(crate) fn page_diagnostics(&mut self, ui: &mut egui::Ui) {
-        #[cfg(target_os = "macos")]
-        crate::permissions::panel(ui);
         let p = self.p;
+        #[cfg(target_os = "macos")]
+        crate::permissions::panel(ui, &p, false);
         if let Some(s) = self.stats.as_ref().and_then(|s| s.last_fail_open.clone()) {
             theme::banner(
                 ui,

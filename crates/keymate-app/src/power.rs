@@ -145,6 +145,7 @@ pub fn start(host: Host, wake: impl Fn() + Send + 'static) -> Result<(), String>
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::boxed_local)] // same signature as the Windows run
 fn run(ctx: Box<Ctx>, ready: Sender<Result<(), String>>) {
     use crate::os::power::SystemEvent;
     let ctx = std::sync::Mutex::new(*ctx);

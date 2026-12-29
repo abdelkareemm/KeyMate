@@ -28,6 +28,7 @@ impl SingleInstance {
             .write(true)
             .open(dir.join("instance.lock"))
             .ok()?;
+        #[allow(clippy::incompatible_msrv)] // the pinned toolchain has File::try_lock
         match f.try_lock() {
             Ok(()) => Some(SingleInstance(f)),
             Err(_) => {
@@ -84,6 +85,7 @@ fn agent_path() -> PathBuf {
         .join(format!("{AGENT_LABEL}.plist"))
 }
 
+#[allow(dead_code)] // autostart is a LaunchAgent on macOS
 pub fn autostart_command() -> String {
     let exe = std::env::current_exe().unwrap_or_default();
     format!("\"{}\" --safe", exe.display())

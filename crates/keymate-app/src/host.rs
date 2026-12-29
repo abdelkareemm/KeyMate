@@ -501,9 +501,15 @@ impl Host {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut problems = Vec::new();
         #[cfg(target_os = "macos")]
-        if !keymate_macos::permissions::sharing_ready() {
-            problems.push(keymate_macos::permissions::missing_summary());
-        }
+        dev!(
+            "perm",
+            "at launch: {}",
+            if keymate_macos::permissions::sharing_ready() {
+                "Accessibility and Input Monitoring allowed".to_string()
+            } else {
+                keymate_macos::permissions::missing_summary()
+            }
+        );
         let overlay = if with_overlays {
             match OverlayHost::start() {
                 Ok(h) => Some(h),
@@ -552,6 +558,15 @@ impl Host {
 
     pub fn set_repaint(&self, f: impl Fn() + Send + 'static) {
         *lock(&self.shared.repaint) = Some(Box::new(f));
+    }
+
+    /// Starts the input service again if it failed at launch (macOS: after Input Monitoring is allowed).
+    #[cfg(target_os = "macos")]
+    pub fn retry_input(&self) -> Result<(), String> {
+        if self.input_running() {
+            return Ok(());
+        }
+        adapter::start_input_thread(self.shared.clone())
     }
 
     pub fn input_running(&self) -> bool {
@@ -634,6 +649,7 @@ impl Host {
     }
 
     /// Pulses requested so far (gesture, buttons and shortcut), for the self-test and diagnostics.
+    #[cfg_attr(not(windows), allow(dead_code))] // used by the Windows self-tests
     pub fn locate_count(&self) -> u64 {
         self.shared.locates.load(Ordering::Relaxed)
     }
@@ -1139,7 +1155,22 @@ mod adapter {
         std::thread::Builder::new()
             .name("keymate-input-host".into())
             .spawn(move || {
-                while let Ok(ev) = rx.recv() {
+                loop {
+                    // macOS: remote and agent seats feed the router directly (no packet event here), so refresh
+                    // the pointer overlays on a short timer as well, or their pointers never appear.
+                    #[cfg(target_os = "macos")]
+                    let ev = match rx.recv_timeout(std::time::Duration::from_millis(33)) {
+                        Ok(ev) => ev,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            shared.feed_overlays();
+                            continue;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    #[cfg(not(target_os = "macos"))]
+                    let Ok(ev) = rx.recv() else {
+                        break;
+                    };
                     match ev {
                         kw::ServiceEvent::EmergencyStop => {
                             shared.emergency("Emergency stop. Ordinary system input is restored.")

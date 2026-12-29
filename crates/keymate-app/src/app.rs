@@ -181,6 +181,8 @@ pub struct App {
     pub(crate) automation: crate::automation::Automation,
     pub(crate) automation_user: String,
     pub(crate) problems: Vec<String>,
+    #[cfg(target_os = "macos")]
+    mac_retry_at: Option<Instant>,
     pub(crate) watchdog: Result<std::process::Child, String>,
     pub(crate) heartbeat_path: PathBuf,
     pub(crate) last_emergency: Option<String>,
@@ -302,6 +304,16 @@ pub fn start_blocker(
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options, startup: Instant) -> App {
         theme::install_fonts(&cc.egui_ctx);
+        #[cfg(target_os = "macos")]
+        {
+            fn mac_log(cat: &str, msg: &str) {
+                if crate::devlog::enabled() {
+                    crate::devlog::write(cat, msg);
+                }
+            }
+            keymate_macos::set_logger(mac_log);
+            crate::permissions::log_changes();
+        }
         let store = ConfigStore::open_default();
         let loaded = store.load();
         let routing_path = routing_path();
@@ -412,6 +424,8 @@ impl App {
             own_known: std::collections::HashSet::new(),
             requests: Vec::new(),
             problems,
+            #[cfg(target_os = "macos")]
+            mac_retry_at: None,
             watchdog,
             heartbeat_path,
             last_emergency: None,
@@ -616,6 +630,33 @@ impl App {
         self.devices
             .iter()
             .any(|d| d.connected && d.id.eq_ignore_ascii_case(id))
+    }
+
+    /// macOS: once Input Monitoring is switched on, start the input service that failed at launch, without a restart.
+    #[cfg(target_os = "macos")]
+    fn mac_retry_input(&mut self) {
+        crate::permissions::log_changes();
+        if self.host.input_running()
+            || !keymate_macos::permissions::input_monitoring()
+            || self
+                .mac_retry_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        self.mac_retry_at = Some(Instant::now());
+        match self.host.retry_input() {
+            Ok(()) => {
+                dev!(
+                    "perm",
+                    "input service started after Input Monitoring was allowed"
+                );
+                self.problems
+                    .retain(|p| !p.starts_with("The input service could not start"));
+                self.devices = self.host.devices();
+            }
+            Err(e) => dev!("perm", "input service still not starting: {e}"),
+        }
     }
 
     pub(crate) fn connected_assigned(&self) -> usize {
@@ -1203,6 +1244,8 @@ impl App {
             return;
         }
         self.last_live = Instant::now();
+        #[cfg(target_os = "macos")]
+        self.mac_retry_input();
         self.pointers = self.host.snapshot();
         if crate::devlog::enabled() {
             self.dev_tick();

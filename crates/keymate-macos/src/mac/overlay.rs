@@ -25,8 +25,38 @@ objc2::define_class!(
         } }
     }
 );
+// libdispatch (part of libSystem): run the AppKit work on the main queue, so pointers move even while the
+// KeyMate window is hidden, minimised or idle (egui only repaints the window when something in it changes).
+#[repr(C)]
+struct DispatchQueue {
+    _private: [u8; 0],
+}
+extern "C" {
+    static _dispatch_main_q: DispatchQueue;
+    fn dispatch_async_f(
+        queue: *const DispatchQueue,
+        ctx: *mut std::ffi::c_void,
+        work: extern "C" fn(*mut std::ffi::c_void),
+    );
+    fn dispatch_after_f(
+        when: u64,
+        queue: *const DispatchQueue,
+        ctx: *mut std::ffi::c_void,
+        work: extern "C" fn(*mut std::ffi::c_void),
+    );
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+}
+extern "C" fn pump_on_main(ctx: *mut std::ffi::c_void) {
+    // SAFETY: ctx is the Arc leaked by `schedule`; reclaimed exactly once here.
+    let shared = unsafe { Arc::from_raw(ctx as *const Mutex<Shared>) };
+    shared.lock().unwrap_or_else(|p| p.into_inner()).scheduled = false;
+    Handle(shared).pump();
+}
+
 #[derive(Default)]
 struct Shared {
+    scheduled: bool,
+    logged_first: bool,
     frames: Option<Vec<PointerFrame>>,
     last_frames: Vec<PointerFrame>,
     stats: OverlayStats,
@@ -62,10 +92,40 @@ impl OverlayHost {
 impl Handle {
     pub fn update(&self, frames: Vec<PointerFrame>) {
         let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if s.frames.is_none() && s.last_frames == frames {
+            return; // nothing moved (the host refreshes on a timer)
+        }
         if s.frames.is_some() {
             s.stats.skipped_frames += 1;
         }
         s.frames = Some(frames);
+        drop(s);
+        self.schedule(0);
+    }
+    /// Queues one `pump` on the main thread (coalesced), optionally after `delay_ms`.
+    fn schedule(&self, delay_ms: u64) {
+        {
+            let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            if s.scheduled {
+                return;
+            }
+            s.scheduled = true;
+        }
+        let ctx = Arc::into_raw(self.0.clone()) as *mut std::ffi::c_void;
+        // SAFETY: the main queue is static; pump_on_main reclaims ctx.
+        unsafe {
+            let q = std::ptr::addr_of!(_dispatch_main_q);
+            if delay_ms == 0 {
+                dispatch_async_f(q, ctx, pump_on_main);
+            } else {
+                dispatch_after_f(
+                    dispatch_time(0, delay_ms as i64 * 1_000_000),
+                    q,
+                    ctx,
+                    pump_on_main,
+                );
+            }
+        }
     }
     pub fn stats(&self) -> OverlayStats {
         self.0
@@ -92,6 +152,8 @@ impl Handle {
         let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
         s.stats.locates += 1;
         s.located.insert(id.to_owned(), Instant::now());
+        drop(s);
+        self.schedule(0);
     }
     /// Call from egui's main-thread update; never send AppKit objects to the input thread.
     pub fn pump(&self) {
@@ -122,14 +184,35 @@ impl Handle {
             }
             s.released
                 .retain(|_, t| t.elapsed() < Duration::from_millis(360));
+            let visible = frames.iter().filter(|f| f.visible).count();
+            if visible > 0 && !s.logged_first {
+                s.logged_first = true;
+                mlog!(
+                    "overlay",
+                    "showing {visible} pointer overlay(s); first at ({:.0}, {:.0})",
+                    frames[0].x,
+                    frames[0].y
+                );
+            } else if visible == 0 {
+                s.logged_first = false;
+            }
             (s.located.clone(), s.released.clone())
         };
+        if !located.0.is_empty() || !located.1.is_empty() {
+            // Keep the locate / release animations running.
+            self.schedule(16);
+        }
         objc2::rc::autoreleasepool(|_| {
             WINDOWS.with(|windows| unsafe {
             let mut windows=windows.borrow_mut();
             windows.retain(|id,w|{let keep=frames.iter().any(|f|f.id==*id&&f.visible);if !keep{let _:()=msg_send![&**w,orderOut:std::ptr::null::<AnyObject>()];}keep});
-            let screen:*mut AnyObject=msg_send![class!(NSScreen),mainScreen];
-            if screen.is_null(){return;}
+            // Cocoa y is measured up from the bottom of the primary (menu-bar) screen, screens[0], which is
+            // also the origin of the CG coordinates the router uses; mainScreen is just the key window's screen.
+            let screens:*mut AnyObject=msg_send![class!(NSScreen),screens];
+            if screens.is_null(){mlog!("overlay","no screens");return;}
+            let count:usize=msg_send![screens,count];
+            if count==0{mlog!("overlay","no screens");return;}
+            let screen:*mut AnyObject=msg_send![screens,objectAtIndex:0usize];
             let main:NSRect=msg_send![screen,frame];
             for f in frames.iter().filter(|f|f.visible){
                 let sprite=keymate_overlay::sprite::render(&f.style,1.0,&keymate_overlay::SpriteState{pressed:f.buttons!=0,ripple:located.1.get(&f.id).map(|t|(t.elapsed().as_secs_f32()/0.36).min(1.0)),locate:located.0.get(&f.id).map(|t|t.elapsed().as_secs_f32().min(1.0)),..Default::default()},None);

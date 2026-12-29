@@ -42,26 +42,38 @@ struct Context {
     devices: HashMap<usize, InputDevice>,
     seized: Vec<usize>,
 }
-fn select_devices(c: &mut Context, ids: &[Arc<str>]) -> Result<()> {
+fn close_seized(c: &mut Context) {
     for h in c.seized.drain(..) {
         unsafe {
             ffi::IOHIDDeviceClose(h as _, 0);
         }
     }
+}
+/// Seizes the assigned devices. Best effort: a device that cannot be captured (built-in, trackpad, refused by
+/// macOS) is reported in the returned list and keeps working natively, instead of stopping everyone's routing.
+/// `strict` (the capture-backend API) keeps the old all-or-nothing contract.
+fn select_devices(c: &mut Context, ids: &[Arc<str>], strict: bool) -> Result<Vec<String>> {
+    close_seized(c);
     if ids.is_empty() {
-        return Ok(());
+        mlog!(
+            "hid",
+            "capture released (no assigned external devices to seize)"
+        );
+        return Ok(Vec::new());
     }
     if secure_input() {
+        mlog!("hid", "capture refused: Secure Keyboard Entry is on");
         return Err(Error::Unsupported("capture during Secure Input"));
     }
+    let mut failed = Vec::new();
     for id in ids {
         let Some((h, d)) = c.devices.iter().find(|(_, d)| d.id == *id) else {
-            for h in c.seized.drain(..) {
-                unsafe {
-                    ffi::IOHIDDeviceClose(h as _, 0);
-                }
+            mlog!("hid", "capture: assigned device {id} is not connected");
+            if strict {
+                close_seized(c);
+                return Err(Error::Missing("assigned HID device"));
             }
-            return Err(Error::Missing("assigned HID device"));
+            continue;
         };
         let allowed = matches!(d.connection.as_str(), "USB" | "Bluetooth")
             && matches!(d.kind, DeviceKind::Mouse | DeviceKind::Keyboard);
@@ -74,20 +86,30 @@ fn select_devices(c: &mut Context, ids: &[Arc<str>]) -> Result<()> {
             -1
         };
         if status != 0 {
-            for h in c.seized.drain(..) {
-                unsafe {
-                    ffi::IOHIDDeviceClose(h as _, 0);
-                }
-            }
-            return Err(if allowed {
-                Error::Os("IOHIDDeviceOpen(seize)", status)
+            let why = if allowed {
+                format!("macOS refused exclusive capture (IOHIDDeviceOpen 0x{status:08x})")
             } else {
-                Error::Unsupported("exclusive capture of built-in/unattributed HID")
-            });
+                format!(
+                    "{} {:?} devices cannot be captured on macOS",
+                    d.connection, d.kind
+                )
+            };
+            mlog!("hid", "capture FAILED for {} [{}]: {why}", d.name, d.id);
+            if strict {
+                close_seized(c);
+                return Err(if allowed {
+                    Error::Os("IOHIDDeviceOpen(seize)", status)
+                } else {
+                    Error::Unsupported("exclusive capture of built-in/unattributed HID")
+                });
+            }
+            failed.push(format!("{} ({why})", d.name));
+            continue;
         }
+        mlog!("hid", "captured {} [{}] ({})", d.name, d.id, d.connection);
         c.seized.push(*h);
     }
-    Ok(())
+    Ok(failed)
 }
 fn prop(d: ffi::IOHIDDeviceRef, k: &str) -> ffi::CFTypeRef {
     let k = ffi::cfstr(k);
@@ -145,7 +167,16 @@ extern "C" fn added(
     d: ffi::IOHIDDeviceRef,
 ) {
     let c = unsafe { &mut *ctx.cast::<Context>() };
-    c.devices.insert(d as usize, describe(d));
+    let info = describe(d);
+    mlog!(
+        "hid",
+        "device added: {} [{}] {:?} via {}",
+        info.name,
+        info.id,
+        info.kind,
+        info.connection
+    );
+    c.devices.insert(d as usize, info);
     publish(c);
 }
 extern "C" fn removed(
@@ -230,8 +261,10 @@ impl RawInputService {
     }
     pub fn start_with(events: Option<SyncSender<ServiceEvent>>) -> Result<Self> {
         if !permissions::input_monitoring() {
+            mlog!("hid", "input service NOT started: Input Monitoring is not allowed for this copy of KeyMate");
             return Err(Error::Permission("Input Monitoring"));
         }
+        mlog!("hid", "starting the input service (IOHIDManager)");
         let shared = Arc::new(Shared {
             pause: Mutex::new(None),
             devices: Mutex::new(Vec::new()),
@@ -268,9 +301,11 @@ impl RawInputService {
                 ffi::IOHIDManagerScheduleWithRunLoop(m, rl, ffi::kCFRunLoopDefaultMode);
                 let result = ffi::IOHIDManagerOpen(m, 0);
                 if result != 0 {
+                    mlog!("hid", "IOHIDManagerOpen FAILED 0x{result:08x} (Input Monitoring missing or revoked?)");
                     let _ = ready_tx.send(Err(Error::Os("IOHIDManagerOpen", result)));
                     return;
                 }
+                mlog!("hid", "input service running");
                 let _ = ready_tx.send(Ok(()));
                 while !st.stop.load(Ordering::Acquire) {
                     if let Some(tick) = st
@@ -313,7 +348,16 @@ impl RawInputService {
                                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
                             }
                             Command::Select(ids) => {
-                                if select_devices(&mut context, &ids).is_err() {
+                                let result = select_devices(&mut context, &ids, false);
+                                if let (Ok(failed), Some(tx)) = (&result, &context.events) {
+                                    if !failed.is_empty() {
+                                        let _ = tx.try_send(ServiceEvent::Status(format!(
+                                            "These devices still move the normal Mac pointer because macOS would not hand them to KeyMate: {}. Use a USB or Bluetooth mouse or keyboard for each extra person.",
+                                            failed.join("; ")
+                                        )));
+                                    }
+                                }
+                                if result.is_err() {
                                     if let Some(pause) = st
                                         .pause
                                         .lock()
@@ -326,7 +370,7 @@ impl RawInputService {
                                 }
                             }
                             Command::SelectChecked(ids, reply) => {
-                                let result = select_devices(&mut context, &ids);
+                                let result = select_devices(&mut context, &ids, true).map(|_| ());
                                 let _ = reply.try_send(result);
                             }
                         }

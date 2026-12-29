@@ -239,7 +239,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 #[cfg(target_os = "macos")]
-                crate::permissions::panel(ui);
+                crate::permissions::panel(ui, &p, true);
                 ui.label(theme::muted(&p, format!("Step {n} of {total}")));
                 ui.add_space(6.0);
                 match step {
