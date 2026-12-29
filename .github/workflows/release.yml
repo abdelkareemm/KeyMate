@@ -53,14 +53,87 @@ jobs:
           ./scripts/release-notes.ps1 -Build ${{ github.run_number }} -NotesFile dist/RELEASE-NOTES.md -TitleFile dist/RELEASE-TITLE.txt
           "title=$(Get-Content dist/RELEASE-TITLE.txt -Raw)" >> $env:GITHUB_OUTPUT
           Get-Content dist/RELEASE-TITLE.txt; Get-Content dist/RELEASE-NOTES.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          if-no-files-found: error
+          path: |
+            dist/KeyMate-Setup-x64.msi
+            dist/KeyMate-Portable-x64.zip
+            dist/SHA256SUMS.txt
+            dist/RELEASE-NOTES.md
+            dist/RELEASE-TITLE.txt
+
+  macos:
+    runs-on: macos-latest
+    # TODO: remove continue-on-error once the macOS job has been green for a few builds. Until then a macOS
+    # failure must not block Windows releases; the release simply ships without the macOS files.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (arm64 + x86_64)
+        run: |
+          rustup toolchain install   # reads rust-toolchain.toml (pinned 1.93.0)
+          rustup target add --toolchain 1.93.0 aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version; cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Tests (crates that build on macOS)
+        run: cargo test -p keymate-core -p keymate-macos -p keymate-remote --locked
+      - name: Build universal app, DMG and zip
+        run: bash scripts/build-release-macos.sh --locked --build ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          if-no-files-found: error
+          path: |
+            dist/KeyMate-macOS-universal.dmg
+            dist/KeyMate-macOS-universal.zip
+            dist/SHA256SUMS-macOS.txt
+
+  release:
+    needs: [build, macos]
+    # Windows must succeed; macOS is optional while its job is continue-on-error.
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Combined checksums
+        id: assets
+        run: |
+          cd dist
+          if [ -f SHA256SUMS-macOS.txt ]; then
+            cat SHA256SUMS-macOS.txt >> SHA256SUMS.txt
+            rm SHA256SUMS-macOS.txt
+            echo "macos=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::macOS build failed or was skipped; releasing Windows files only"
+            printf '\n> **macOS files are missing from this build** because the macOS CI job failed. Use an earlier build for a Mac.\n' >> RELEASE-NOTES.md
+          fi
+          tr -d '\r' < SHA256SUMS.txt > s && mv s SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          echo "title=$(cat RELEASE-TITLE.txt)" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: ${{ steps.notes.outputs.title }}
+          name: ${{ steps.assets.outputs.title }}
           prerelease: true
           body_path: dist/RELEASE-NOTES.md
           files: |
             dist/KeyMate-Setup-x64.msi
             dist/KeyMate-Portable-x64.zip
+            dist/KeyMate-macOS-universal.dmg
+            dist/KeyMate-macOS-universal.zip
             dist/SHA256SUMS.txt

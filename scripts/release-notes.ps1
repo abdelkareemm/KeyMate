@@ -101,7 +101,11 @@ try {
   [void]$sb.AppendLine()
   [void]$sb.AppendLine('- `KeyMate-Setup-x64.msi`: per-user installer, no admin rights needed. It adds **KeyMate** and **Restore normal input** to the Start menu.')
   [void]$sb.AppendLine('- `KeyMate-Portable-x64.zip`: unzip it and run `KeyMate.exe`.')
-  [void]$sb.AppendLine('- `SHA256SUMS.txt`: checksums for both files.')
+  [void]$sb.AppendLine('- `KeyMate-macOS-universal.dmg`: macOS 11 or later, Apple silicon and Intel. Drag **KeyMate** and **KeyMate Remote** to Applications.')
+  [void]$sb.AppendLine('- `KeyMate-macOS-universal.zip`: the same two apps as a zip.')
+  [void]$sb.AppendLine('- `SHA256SUMS.txt`: checksums for every file.')
+  [void]$sb.AppendLine()
+  [void]$sb.AppendLine('The macOS apps are ad-hoc signed and **not notarized**. The first time, right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/KeyMate.app`. Then allow KeyMate in System Settings, under Privacy & Security, for Accessibility and Input Monitoring (and Screen Recording if people join this Mac remotely). On a Mac, Ctrl+Option+F11 restores normal input.')
   [void]$sb.AppendLine()
   [void]$sb.AppendLine("Built automatically from commit $sha. The build is unsigned, so SmartScreen may warn. CI runs every automated test, but behaviour with physical multi-device hardware is not verified by CI (see docs/hardware-verification.md). Ctrl+Alt+F11 always restores normal input.")
 

@@ -8,6 +8,11 @@ Builds are unsigned. None of these releases has been verified with physical mult
 
 ## [Unreleased]
 
+### Windows and macOS releases
+- Every release now ships `KeyMate-macOS-universal.dmg` and `.zip` (Apple silicon and Intel, macOS 11+) next to the Windows MSI and portable zip, with one combined `SHA256SUMS.txt`. The Mac apps are ad-hoc signed and not notarized; see the README for the first-open steps and permissions.
+- Remote sessions work between Windows and macOS in both directions. Remote protocol version 2 tells each side the other's OS, negotiates the version so mismatched builds are refused with a message naming which side to update, and still accepts version 1 viewers.
+- The viewer matches shortcut keys across systems by default (⌘C on a Mac copies on a Windows host, Ctrl+C on Windows copies on a Mac); a status-bar switch sends modifiers by physical position instead.
+
 ## [0.4.0] - 2026-12-27
 
 ### Driverless input and remote desktop preview
