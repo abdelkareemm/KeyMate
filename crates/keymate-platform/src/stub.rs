@@ -270,6 +270,9 @@ pub mod router {
         pub fn post_text(&self, _user: &str, _text: &str) -> bool {
             false
         }
+        pub fn type_background(&self, _user: &str, _text: &str) -> bool {
+            false
+        }
         pub fn set_user_bounds(&self, _user: &str, _bounds: Option<RectI>) {}
         pub fn refresh_owners(&self) {}
         pub fn clamp_to_monitors(&self, x: f64, y: f64) -> (f64, f64) {

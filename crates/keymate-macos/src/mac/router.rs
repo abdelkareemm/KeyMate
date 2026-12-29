@@ -560,6 +560,10 @@ impl RouterHandle {
             u.p.keyboard_target = h;
         }
     }
+    /// Windows-only fast path for seat typing; macOS types seat text with key events.
+    pub fn type_background(&self, _user: &str, _text: &str) -> bool {
+        false
+    }
     pub fn post_text(&self, user: &str, text: &str) -> bool {
         if hid::secure_input() {
             return false;

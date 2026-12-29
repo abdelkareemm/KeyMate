@@ -30,7 +30,7 @@ Separately, a native baseline checks that alice can type into the app when she o
 |---|---|---|---|---|---|---|
 | Win32 EDIT, x64 KeyMate test target | `Edit` | **FullyIndependent** | ✔ | ✔ | ✔ | Also covered by the 64 E2E checks. |
 | Classic Win32 EDIT, **32-bit process** (`KeyMate.TestTarget32.exe`) | `Edit` | **FullyIndependent** | ✔ | ✔ | ✔ | Routed by the 32-bit hook (`KeyMate.Hook32Host.exe`). The probe's "hook loaded = no" is a measurement artefact: a 64-bit process cannot list a 32-bit process's modules. |
-| Windows 11 Notepad 11.2609.11.0 | `RichEditD2DPT` | **FullyIndependent** | ✔ | ✔ | ✔ | Posted WM_CHAR works. |
+| Windows 11 Notepad 11.2609.11.0 | `RichEditD2DPT` | **FullyIndependent** | ✔ | ✔ | ✔ | Posted WM_CHAR works for typed keys. Notepad handles characters re-entrantly, so a fast stream of posted characters can arrive out of order; AI agent / remote seats therefore send their text one character at a time (`KeyMate.exe --selftest-seats` with `KEYMATE_SELFTEST_NOTEPAD=1` checks this while a person types elsewhere). |
 | Windows Terminal 1.25.3551.0 (cmd) | `Windows.UI.Input.InputSite.WindowClass` | **FullyIndependent** | ✔ | ✔ | ✔ | Posted keys reach the shell. |
 | File Explorer (search box) | `InputSiteWindowClass` | **FullyIndependent** | ✔ | ✔ | ✘ | Posting works. Forced coordinated mode loses keys; Auto uses posting. |
 | WPF TextBox (test window hosted by Windows PowerShell 5.1) | `HwndWrapper[…]` | **CoordinatedSharedControl** | ✔ | ✘ | ✔ | WPF ignores posted WM_CHAR/WM_KEYDOWN. The default `coordinated_keyboard_classes` contains `HwndWrapper[*`. |

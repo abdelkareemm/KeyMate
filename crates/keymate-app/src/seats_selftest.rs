@@ -20,8 +20,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowRect, SendMessageW, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_GETTEXT, WM_GETTEXTLENGTH,
+    FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowRect, IsWindowVisible, SendMessageW,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_GETTEXT,
+    WM_GETTEXTLENGTH, WM_SETTEXT,
 };
 
 const VIRTUAL_MARKER: usize = 0x4B4D_0000;
@@ -347,7 +348,7 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
 
     // simultaneous typing: the agent types into A while the human types into B
     std::thread::sleep(Duration::from_millis(600)); // let the human's click age past the yield window
-    let agent_text = "agent wrote this";
+    let agent_text = "Agent wrote This: Merry Christmas :) ABC, xyz! (Hi?)";
     let human_vks: Vec<u16> = "HUMAN".bytes().map(u16::from).collect();
     let typer = std::thread::spawn(move || {
         for vk in human_vks {
@@ -382,6 +383,24 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
         !edit_text(a.edit).to_lowercase().contains("human") && !edit_text(b.edit).contains("agent"),
         "each window only has its own person's text".into(),
     );
+
+    // Optional (KEYMATE_SELFTEST_NOTEPAD=1, needs no Notepad open): the Windows 11 tabbed Notepad, while the person types.
+    if std::env::var_os("KEYMATE_SELFTEST_NOTEPAD").is_some() {
+        let (passed, detail) = notepad_check(&mut client, &b);
+        let st = host.stats().unwrap_or_default();
+        let keys: Vec<_> = st
+            .rows
+            .iter()
+            .filter(|r| r.0.contains("Key") || r.0.contains("Hook"))
+            .collect();
+        add(
+            "Agent types into Windows 11 Notepad",
+            passed,
+            format!("{detail}; {keys:?}"),
+        );
+        // back to A for the checks below
+        let _ = client.move_to(a.center.0, a.center.1);
+    }
 
     if std::env::var_os("KEYMATE_TRACE").is_some() {
         // stopping the router writes the keyboard trace; start it again for the rest of the suite
@@ -433,7 +452,8 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
     let log = crate::seats::recent_log();
     add(
         "Action log has no typed text",
-        log.iter().any(|l| l.contains("typed 16 chars"))
+        log.iter()
+            .any(|l| l.contains(&format!("typed {} chars", agent_text.chars().count())))
             && !log.iter().any(|l| l.contains(agent_text)),
         format!("{} lines, last: {:?}", log.len(), log.last()),
     );
@@ -508,4 +528,124 @@ fn finish(report_path: &Path, checks: Vec<Check>) -> i32 {
     );
     println!("{} passed, {} failed", report.passed, report.failed);
     i32::from(failed > 0)
+}
+
+/// Opens a fresh Notepad, has the seat click into it and type mixed-case text while the person types into `b`.
+fn notepad_check(client: &mut SeatClient, b: &Target) -> (bool, String) {
+    // Windows 11 Notepad restores every tab of the previous session, including unsaved ones. The check therefore
+    // never touches a Notepad that is already open, opens its own empty file, and only ever reads or clears the
+    // visible editor of that file's tab (the window title must name the file).
+    let cls = crate::os::util::wide("Notepad");
+    // SAFETY: lookup with a NUL-terminated class name.
+    if !unsafe { FindWindowW(cls.as_ptr(), std::ptr::null()) }.is_null() {
+        return (true, "skipped: a Notepad is already open".into());
+    }
+    let name = format!("keymate-seat-selftest-{}.txt", std::process::id());
+    let file = std::env::temp_dir().join(&name);
+    if std::fs::write(&file, b"").is_err() {
+        return (false, format!("cannot create {}", file.display()));
+    }
+    let Ok(mut child) = Command::new("notepad.exe").arg(&file).spawn() else {
+        return (false, "cannot start notepad.exe".into());
+    };
+    let stem = name.trim_end_matches(".txt").to_string();
+    let rich = crate::os::util::wide("RichEditD2DPT");
+    let mut edit: HWND = std::ptr::null_mut();
+    wait_until(10000, || {
+        // SAFETY: lookup with a NUL-terminated class name.
+        let np = unsafe { FindWindowW(cls.as_ptr(), std::ptr::null()) };
+        if np.is_null() || !crate::os::util::window_title(np as isize).contains(&stem) {
+            return false;
+        }
+        // SAFETY: valid parent window; NUL-terminated class.
+        edit = unsafe { find_descendant(np, rich.as_ptr()) };
+        !edit.is_null() && edit_text(edit).is_empty()
+    });
+    let close = |child: &mut Child| {
+        let _ = child.kill();
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", "notepad.exe", "/F"])
+            .output();
+    };
+    if edit.is_null() {
+        close(&mut child);
+        return (
+            false,
+            "Notepad did not show the test file's empty tab".into(),
+        );
+    }
+    let mut r = windows_sys::Win32::Foundation::RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: valid window and out pointer.
+    unsafe { GetWindowRect(edit, &mut r) };
+    let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    // a freshly started Notepad finishes laying out its tab after the window appears
+    std::thread::sleep(Duration::from_millis(1000));
+    // the person takes the foreground back first, so Notepad stays a background window for the seat
+    human_click(b.center.0, b.center.1);
+    std::thread::sleep(Duration::from_millis(700));
+    let moved = client.move_to(x, y);
+    let clicked = client.click(SeatButton::Left, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    human_click(b.center.0, b.center.1);
+    std::thread::sleep(Duration::from_millis(700));
+    let before_b = edit_text(b.edit);
+    let text =
+        "Hi Kareem! This is Claude, typing with my own keyboard. Merry Christmas :) ABC xyz?";
+    let person = "PERSONTYPINGTOO";
+    let human_vks: Vec<u16> = person.bytes().map(u16::from).collect();
+    let typer = std::thread::spawn(move || {
+        for vk in human_vks {
+            human_key(vk, false);
+            human_key(vk, true);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    });
+    let typed = client.type_text(text);
+    let _ = typer.join();
+    let ok = wait_until(3000, || {
+        edit_text(edit) == text && edit_text(b.edit).to_uppercase().ends_with(person)
+    });
+    let got = edit_text(edit);
+    let got_b = edit_text(b.edit);
+    // only the test file's own tab is emptied (it then matches the empty file on disk)
+    // SAFETY: valid window; empty NUL-terminated string.
+    unsafe { SendMessageW(edit, WM_SETTEXT, 0, [0u16].as_ptr() as isize) };
+    close(&mut child);
+    let _ = std::fs::remove_file(&file);
+    (
+        moved.is_ok() && clicked.is_ok() && typed.is_ok() && ok,
+        format!(
+            "move {moved:?}, click {clicked:?}, type {typed:?}; Notepad has {got:?}; person's window went from {before_b:?} to {got_b:?}"
+        ),
+    )
+}
+
+/// Depth-first search for a visible descendant window of class `cls`.
+unsafe fn find_descendant(parent: HWND, cls: *const u16) -> HWND {
+    let mut m = FindWindowExW(parent, std::ptr::null_mut(), cls, std::ptr::null());
+    while !m.is_null() {
+        if IsWindowVisible(m) != 0 {
+            return m;
+        }
+        m = FindWindowExW(parent, m, cls, std::ptr::null());
+    }
+    let mut child = FindWindowExW(
+        parent,
+        std::ptr::null_mut(),
+        std::ptr::null(),
+        std::ptr::null(),
+    );
+    while !child.is_null() {
+        let f = find_descendant(child, cls);
+        if !f.is_null() {
+            return f;
+        }
+        child = FindWindowExW(parent, child, std::ptr::null(), std::ptr::null());
+    }
+    std::ptr::null_mut()
 }

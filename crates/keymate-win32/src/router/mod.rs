@@ -411,6 +411,47 @@ impl RouterHandle {
             .unwrap_or(false)
     }
 
+    /// Types seat text into `user`'s keyboard target without going through the system input queue, when that target
+    /// is a background window that takes posted keys. False = not possible now; type key strokes instead.
+    pub fn type_background(&self, user: &str, text: &str) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_CHAR,
+        };
+        let user: Arc<str> = Arc::from(user);
+        let target = self
+            .with(move |r, _| r.background_text_target(&user))
+            .unwrap_or(0);
+        if target == 0 {
+            return false;
+        }
+        // Sent, not posted: each character is handled before the next arrives. Apps that pump messages while handling
+        // one (Windows 11 Notepad's text control) otherwise take posted characters out of order.
+        for c in text.encode_utf16() {
+            let c = if c == u16::from(b'\n') {
+                u16::from(b'\r')
+            } else {
+                c
+            };
+            let mut res = 0usize;
+            // SAFETY: plain message to a window handle; a stale handle fails harmlessly.
+            let ok = unsafe {
+                SendMessageTimeoutW(
+                    target as _,
+                    WM_CHAR,
+                    c as usize,
+                    1,
+                    SMTO_ABORTIFHUNG,
+                    500,
+                    &mut res,
+                )
+            };
+            if ok == 0 {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Confines a user's pointer to `bounds` (None or an empty rectangle = whole desktop).
     pub fn set_user_bounds(&self, user: &str, bounds: Option<RectI>) {
         let user: Arc<str> = Arc::from(user);

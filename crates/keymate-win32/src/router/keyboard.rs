@@ -840,6 +840,21 @@ impl Router {
         Shared::inc(&self.shared.c.keys_posted);
     }
 
+    /// The background window seat text for `user` can be sent to directly as WM_CHAR, or 0. Seat keys sent through
+    /// SendInput land in the shared system input queue: they reach the foreground thread first, and while a person
+    /// types there they can be matched late (leaking into the person's window) and the seat's Shift changes the
+    /// foreground thread's key state. Sending characters straight to the target avoids both. 0 (caller types key
+    /// strokes) when the target is the foreground, the keys would be coordinated or claimed, or earlier keys of the
+    /// user are still queued.
+    pub(super) fn background_text_target(&mut self, user: &Arc<str>) -> isize {
+        let u = self.user(user);
+        if self.users[u].queued > 0 || self.route(u, 0x41) != ROUTE_POSTED {
+            return 0;
+        }
+        Shared::inc(&self.shared.c.keys_posted);
+        self.users[u].key_target
+    }
+
     /// Posts text as WM_CHAR to a user's keyboard target (seat text the layout cannot type).
     pub(super) fn post_text(
         &mut self,

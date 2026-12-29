@@ -839,8 +839,11 @@ mod imp {
                     if paused() {
                         return Err("paused while typing".into());
                     }
-                    if !inj::type_char(seat, c) {
-                        host.post_text(&uid, &c.to_string());
+                    // A background target that takes posted keys gets the character directly; key strokes
+                    // through the system input queue would pass the person's foreground window first.
+                    let s = c.to_string();
+                    if !host.type_background(&uid, &s) && !inj::type_char(seat, c) {
+                        host.post_text(&uid, &s);
                     }
                     std::thread::sleep(Duration::from_millis(6));
                 }

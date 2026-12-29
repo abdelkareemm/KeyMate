@@ -756,6 +756,10 @@ impl Host {
             });
         }
     }
+    /// Types seat text into `user`'s background keyboard target directly (Windows); false = type key strokes.
+    pub fn type_background(&self, user: &str, text: &str) -> bool {
+        self.shared.backend.type_background(user, text)
+    }
     /// Posts text to `user`'s keyboard target (characters the layout cannot type); false without a target.
     pub fn post_text(&self, user: &str, text: &str) -> bool {
         self.shared.backend.post_text(user, text)
@@ -1171,6 +1175,11 @@ mod adapter {
                 .as_ref()
                 .is_some_and(|r| r.post_text(user, text))
         }
+        pub fn type_background(&self, user: &str, text: &str) -> bool {
+            lock(&self.router)
+                .as_ref()
+                .is_some_and(|r| r.type_background(user, text))
+        }
     }
 
     pub fn restore_cursor() {
@@ -1323,6 +1332,9 @@ mod adapter {
         pub fn set_user_bounds(&self, _u: &str, _b: Option<crate::config::RectD>) {}
         pub fn release_user(&self, _u: &str) {}
         pub fn set_keyboard_target(&self, _u: &str, _h: isize) {}
+        pub fn type_background(&self, _u: &str, _t: &str) -> bool {
+            false
+        }
         pub fn post_text(&self, _u: &str, _t: &str) -> bool {
             false
         }
