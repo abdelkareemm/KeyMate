@@ -69,5 +69,5 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
   </application>
 </assembly>
 "#;
-const DESCRIPTION: &str = "KeyMate Remote";
-const FILE_NAME: &str = "KeyMate.Remote.exe";
+const DESCRIPTION: &str = "KeyMate relay (development build)";
+const FILE_NAME: &str = "keymate-relay.exe";

@@ -1,6 +1,6 @@
-//! KeyMate.Recovery.exe entry point. See `keymate_recovery::USAGE`.
+//! `KeyMate.exe --recovery ...` (and the dev `keymate-recovery` binary): command dispatch. See `crate::USAGE`.
 
-use keymate_recovery::{paths, recover, report, restore, RecoveryError, USAGE};
+use crate::{paths, recover, report, restore, RecoveryError, USAGE};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -36,7 +36,7 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
         }
         "--uninstall" => {
             let mut r = recover("msi --uninstall", true, true, true, 0);
-            keymate_recovery::uninstall::cleanup(&mut r);
+            crate::uninstall::cleanup(&mut r);
             Ok(emit(&r, &r.human(), json, true))
         }
         "--restore-input" => {
@@ -45,7 +45,7 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
             Ok(emit(&r, &r.human(), json, healthy))
         }
         "--status" => {
-            let s = keymate_recovery::status();
+            let s = crate::status();
             let healthy = s.cursor_state != "hidden" && !s.cursor_marker;
             Ok(emit(&s, &s.human(), json, healthy))
         }
@@ -62,7 +62,7 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
                 Some(s) => Some(s.parse::<i64>().map_err(|_| RecoveryError::Usage)?),
                 None => None,
             };
-            let out = keymate_recovery::watch(pid, hb.as_deref(), ticks)?;
+            let out = crate::watch(pid, hb.as_deref(), ticks)?;
             if let Some(r) = &out.report {
                 if json {
                     println!("{}", serde_json::to_string_pretty(r).unwrap_or_default());
@@ -75,7 +75,7 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
             Ok(ExitCode::SUCCESS)
         }
         "--safe-mode" | "--safe" => {
-            let (r, pid) = keymate_recovery::safe_mode()?;
+            let (r, pid) = crate::safe_mode()?;
             Ok(emit(
                 &r,
                 &format!("{}\nKeyMate started in safe mode (pid {pid}).", r.human()),
@@ -84,7 +84,7 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
             ))
         }
         "--reset" => {
-            match keymate_recovery::reset_settings()? {
+            match crate::reset_settings()? {
                 Some(p) => println!(
                     "Settings preserved as a dated backup ({}); next launch uses defaults.",
                     p.display()
@@ -124,15 +124,12 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
                 .get(1)
                 .filter(|s| s.to_ascii_lowercase().ends_with(".wsb"))
                 .ok_or(RecoveryError::Usage)?;
-            std::fs::write(
-                out,
-                keymate_recovery::sandbox_configuration(has("--clipboard")),
-            )?;
+            std::fs::write(out, crate::sandbox_configuration(has("--clipboard")))?;
             println!("Wrote {out}. Networking, audio/video input, printers and clipboard (unless --clipboard) are disabled.");
             Ok(ExitCode::SUCCESS)
         }
         "--self-test" => {
-            let (pass, total, fails) = keymate_recovery::self_test();
+            let (pass, total, fails) = crate::self_test();
             for f in &fails {
                 println!("FAIL {f}");
             }
@@ -148,9 +145,8 @@ fn run(args: &[String]) -> Result<ExitCode, RecoveryError> {
     }
 }
 
-pub fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+pub fn main(args: &[String]) -> ExitCode {
+    match run(args) {
         Ok(c) => c,
         Err(RecoveryError::Usage) => {
             println!("{USAGE}");

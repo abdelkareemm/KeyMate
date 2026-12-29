@@ -3,7 +3,7 @@
 //! Coordinates are pixels of the streamed screen; screenshots come from the live stream.
 
 use keymate_ipc::seat::{SeatButton, SeatRect, SeatStatus, SeatWindow};
-use keymate_mcp::Seat;
+use crate::Seat;
 use keymate_remote::client::{self, ClientEvent, InputSender};
 use keymate_remote::proto::{Button, Input, Permission};
 use std::sync::{Arc, Mutex};

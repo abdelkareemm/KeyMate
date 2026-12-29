@@ -8,6 +8,14 @@ Builds are unsigned. None of these releases has been verified with physical mult
 
 ## [Unreleased]
 
+### One program on each system
+- KeyMate is now a single program: `KeyMate.exe` on Windows and `KeyMate.app` on macOS. The separate `KeyMate.Remote.exe` / *KeyMate Remote.app* viewer, `KeyMate.Mcp.exe`, `KeyMate.Recovery.exe`, `KeyMate.AutomationHost.exe` and `KeyMate.Relay.exe` are gone; their code runs inside KeyMate. Upgrading removes the old files and the *KeyMate Remote* Start menu shortcut.
+- Join another computer from the **Remote Desktop** page, or start `KeyMate.exe --connect <address> --code <code>`.
+- AI agents: `claude mcp add keymate -- "%LOCALAPPDATA%\KeyMate\Application\KeyMate.exe" --mcp --name "Claude"` (replace any `KeyMate.Mcp.exe` entry). On macOS use `/Applications/KeyMate.app/Contents/MacOS/KeyMate --mcp`.
+- Recovery: Start menu → *Restore normal input* now runs `KeyMate.exe --recover`; every former recovery command works as `KeyMate.exe --recovery <command>`. The crash watchdog is a hidden second process of `KeyMate.exe`, so it still restores input when the app crashes.
+- The relay server is `KeyMate.exe --relay [bind]`.
+- Still separate on Windows, inside the install folder only: `KeyMate.Hook64.dll`, `KeyMate.Hook32.dll` and `KeyMate.Hook32Host.exe`. Windows loads hooks into other programs, which needs a DLL, and 32-bit programs need 32-bit code. See [docs/EXECUTABLES.md](docs/EXECUTABLES.md).
+
 ### Windows and macOS releases
 - Every release now ships `KeyMate-macOS-universal.dmg` and `.zip` (Apple silicon and Intel, macOS 11+) next to the Windows MSI and portable zip, with one combined `SHA256SUMS.txt`. The Mac apps are ad-hoc signed and not notarized; see the README for the first-open steps and permissions.
 - Remote sessions work between Windows and macOS in both directions. Remote protocol version 2 tells each side the other's OS, negotiates the version so mismatched builds are refused with a message naming which side to update, and still accepts version 1 viewers.

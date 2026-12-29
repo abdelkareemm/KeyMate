@@ -30,7 +30,7 @@ pub fn seat_pipe_name_for_session(session_id: u32) -> String {
 /// What kind of participant a seat is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SeatKind {
-    /// An AI agent (for example through `KeyMate.Mcp.exe`).
+    /// An AI agent (for example through `KeyMate.exe --mcp`).
     #[default]
     Agent,
     /// A person on another computer.

@@ -1,4 +1,4 @@
-//! Streams this screen to KeyMate.Remote.exe without injecting anything: prints the code, auto-approves the
+//! Streams this screen to the KeyMate Remote Desktop page without injecting anything: prints the code, auto-approves the
 //! first person with full access and logs the input it receives. For trying the viewer.
 //!
 //! `cargo run -p keymate-remote --example demo_host [port]`

@@ -5,12 +5,15 @@
 
 .DESCRIPTION
   Output (default dist/):
-    portable/                  KeyMate.exe, KeyMate.Recovery.exe, KeyMate.AutomationHost.exe, KeyMate.Remote.exe, KeyMate.Mcp.exe,
-                               KeyMate.Hook64.dll, KeyMate.Hook32.dll, KeyMate.Hook32Host.exe, README.md, docs/*.md
+    portable/                  KeyMate.exe (the one program: app, Remote Desktop, --mcp, --recover/--watch, --relay),
+                               KeyMate.Hook64.dll, KeyMate.Hook32.dll, KeyMate.Hook32Host.exe (support files Windows loads into
+                               other programs; never started by people), README.md, docs/*.md
     KeyMate-Setup-x64.msi      WiX 5, per-user, UpgradeCode DC7BF24D-... (upgrades the 0.2.0 C# package)
     KeyMate-Portable-x64.zip
     SHA256SUMS.txt
   Cargo names cannot contain '.', so binaries are renamed here to the shipped names (see docs/rust/MIGRATION-CONTRACT.md).
+  The development-only binaries (keymate-recovery, keymate-automation-host, keymate-relay, keymate-e2e) are never shipped:
+  their code runs inside KeyMate.exe (docs/EXECUTABLES.md).
 
 .PARAMETER AllowMissingApp
   Build and package whatever exists when keymate-app does not build yet (MSI then has no KeyMate.exe / app shortcut).
@@ -71,7 +74,7 @@ try {
         if ($code -ne 0) {
             if (-not $AllowMissingApp) { throw "cargo build --release --workspace failed ($code)" }
             Write-Warning 'Workspace build failed; building the shippable crates one by one (-AllowMissingApp).'
-            foreach ($p in 'keymate-recovery', 'keymate-uia', 'keymate-hook') {
+            foreach ($p in 'keymate-hook') {
                 if ((Invoke-Cargo (@('build', '--release', '-p', $p) + $lockArg)) -ne 0) { throw "cargo build -p $p failed" }
             }
             $appBuilt = (Invoke-Cargo (@('build', '--release', '-p', 'keymate-app') + $lockArg)) -eq 0
@@ -84,11 +87,6 @@ try {
     # cargo output -> shipped name
     $map = [ordered]@{
         'KeyMate.exe'                = Join-Path $x64 'KeyMate.exe'
-        'KeyMate.Recovery.exe'       = Join-Path $x64 'keymate-recovery.exe'
-        'KeyMate.AutomationHost.exe' = Join-Path $x64 'keymate-automation-host.exe'
-        'KeyMate.Remote.exe'         = Join-Path $x64 'keymate-remote.exe'
-        'KeyMate.Relay.exe'          = Join-Path $x64 'keymate-relay.exe'
-        'KeyMate.Mcp.exe'            = Join-Path $x64 'keymate-mcp.exe'
         'KeyMate.Hook64.dll'         = Join-Path $x64 'keymate_hook.dll'
         'KeyMate.Hook32.dll'         = Join-Path $x86 'keymate_hook.dll'
         'KeyMate.Hook32Host.exe'     = Join-Path $x86 'keymate-hook32host.exe'
@@ -116,7 +114,7 @@ try {
     }
 
     # Sanity: every shipped PE carries the release version (the installer test checks KeyMate.exe's).
-    foreach ($exe in 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe', 'KeyMate.Remote.exe', 'KeyMate.Mcp.exe') {
+    foreach ($exe in 'KeyMate.exe', 'KeyMate.Hook32Host.exe') {
         $f = Join-Path $portable $exe
         if ((Test-Path $f) -and (Get-Item $f).VersionInfo.ProductVersion -ne $Version) {
             Write-Warning "$exe ProductVersion '$((Get-Item $f).VersionInfo.ProductVersion)' != $Version"
@@ -148,7 +146,7 @@ try {
             Where-Object { $_.FullName -like '*keymate-app-*' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($built) { Copy-Item $built.FullName $icon -Force }
         else {
-            $src = if ($hasApp) { Join-Path $portable 'KeyMate.exe' } else { Join-Path $portable 'KeyMate.Recovery.exe' }
+            $src = if ($hasApp) { Join-Path $portable 'KeyMate.exe' } else { Join-Path $portable 'KeyMate.Hook32Host.exe' }
             Add-Type -AssemblyName System.Drawing
             $ico = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $src).Path)
             $fs = [IO.File]::Create($icon); try { $ico.Save($fs) } finally { $fs.Dispose(); $ico.Dispose() }

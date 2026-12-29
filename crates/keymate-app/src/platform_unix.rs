@@ -318,15 +318,10 @@ pub fn open_folder(path: &Path) {
     .spawn();
 }
 
-/// Recovery watchdog next to the exe: `keymate-recovery --watch <pid> <heartbeat> <startTicks>`.
+/// Recovery watchdog: a second process of this same executable, `KeyMate --watch <pid> <heartbeat> <startTicks>`.
 pub fn spawn_watchdog(heartbeat: &Path) -> Result<std::process::Child, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().unwrap_or(Path::new("."));
-    let candidates = [dir.join("KeyMate.Recovery"), dir.join("keymate-recovery")];
-    let Some(watch) = candidates.iter().find(|p| p.exists()) else {
-        return Err("The KeyMate recovery helper was not found next to KeyMate.".into());
-    };
-    Command::new(watch)
+    Command::new(exe)
         .arg("--watch")
         .arg(std::process::id().to_string())
         .arg(heartbeat)

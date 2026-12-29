@@ -98,7 +98,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     if !stop(pid, &stamp) { return Err("Unable to stop KeyMate".into()); }
                 }
             }
-            println!("KeyMate input owners stopped; macOS releases their seized devices and event taps.");
+            println!("KeyMate and its helper processes stopped; macOS releases their seized devices and event taps.");
             Ok(())
         }
         Some("--safe-mode") => {
@@ -119,12 +119,12 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("Recovery helper available. macOS closes HID seizure handles and event taps when KeyMate exits.");
             Ok(())
         }
-        _ => Err("Usage: keymate-recovery --recover | --restore-input | --watch PID HEARTBEAT [START_TICKS] | --safe-mode | --reset | --status".into()),
+        _ => Err("Usage: KeyMate --recover | --restore-input | --watch PID HEARTBEAT [START_TICKS] | --safe-mode | --reset | --status".into()),
     }
 }
 
-pub fn main() -> ExitCode {
-    match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+pub fn main(args: &[String]) -> ExitCode {
+    match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Recovery: {e}");

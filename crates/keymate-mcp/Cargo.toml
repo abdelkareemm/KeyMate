@@ -1,19 +1,14 @@
 [package]
 name = "keymate-mcp"
-description = "KeyMate.Mcp.exe: stdio MCP server that gives an AI agent its own KeyMate seat (pointer + keyboard)"
+description = "Stdio MCP server (KeyMate.exe --mcp) that gives an AI agent its own KeyMate seat (pointer + keyboard)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-build = "build.rs"
 
 [lib]
 name = "keymate_mcp"
 path = "src/lib.rs"
-
-[[bin]]
-name = "keymate-mcp"
-path = "src/main.rs"
 
 [dependencies]
 keymate-ipc = { path = "../keymate-ipc" }
@@ -23,6 +18,3 @@ serde_json = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"
-
-[build-dependencies]
-embed-resource = "3"

@@ -1,6 +1,6 @@
 # Optional self-hosted relay
 
-Run `cargo run -p keymate-remote --bin keymate-relay -- 0.0.0.0:47412` on a publicly reachable server. Permit inbound TCP 47412 on that server. Both desktops connect outbound to the relay; they do not require inbound router forwarding. The relay listens only on loopback when no bind argument is supplied. Press Enter to stop it.
+Run `KeyMate.exe --relay 0.0.0.0:47412` (or, without building the app, `cargo run -p keymate-remote --bin keymate-relay -- 0.0.0.0:47412`) on a publicly reachable server. Permit inbound TCP 47412 on that server. Both desktops connect outbound to the relay; they do not require inbound router forwarding. The relay listens only on loopback when no bind argument is supplied. Press Enter to stop it.
 
 Choose the relay endpoint in the hosting app, create an invite, and wait for **Relay ready**. Give the viewer the `relay://host:47412/room` address plus the separate six-digit pairing code. Existing pairing, host approval, permission limits, and emergency disconnect remain in force. No hosted service is included or deployed.
 

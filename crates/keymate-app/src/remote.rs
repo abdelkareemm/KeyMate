@@ -1,5 +1,5 @@
 //! Remote participants: a person on another computer on the same network joins this shared desktop with
-//! KeyMate.Remote.exe. The host (crates/keymate-remote) streams the screen and, once the person at this PC
+//! the Remote Desktop page of their own KeyMate. The host (crates/keymate-remote) streams the screen and, once the person at this PC
 //! approves, turns their pointer and keys into a KeyMate seat (own coloured pointer, own keyboard target)
 //! through the seat pipe. Off unless "Allow AI agents and remote seats" is on; everything stops on
 //! Ctrl+Alt+F11, when sharing stops and when KeyMate exits.

@@ -1,6 +1,6 @@
 [package]
 name = "keymate-recovery"
-description = "KeyMate.Recovery.exe: restore normal Windows input after a crash, watchdog for KeyMate.exe, safe-mode launcher"
+description = "Recovery modes of KeyMate.exe (--recover, --watch, ...): restore normal input after a crash, watchdog for KeyMate.exe, safe-mode launcher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

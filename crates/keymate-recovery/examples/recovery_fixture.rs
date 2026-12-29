@@ -1,4 +1,4 @@
-//! Test fixture that impersonates a crashing KeyMate (copied as `KeyMate.exe` next to KeyMate.Recovery.exe).
+//! Test fixture that impersonates a crashing KeyMate (copied as `KeyMate.exe` next to the development recovery build, scripts/test-recovery-rust.ps1).
 //!
 //! no args          sleep 60 s (a live "KeyMate" to watch)
 //! --hide-cursor    write the hidden-cursor marker and replace system cursors with a blank one, wait 90 s, restore, exit 3

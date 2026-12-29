@@ -2,7 +2,7 @@
 //!
 //! Starts the real input host and router, opens two test target windows (from `keymate-e2e target`), starts the
 //! seat server on a private pipe with one pre-approved seat name, and drives it through [`keymate_ipc::SeatClient`]
-//! exactly like `KeyMate.Mcp.exe` would. A virtual "human" (test device `virtual-2`) uses the other window at the
+//! exactly like `KeyMate.exe --mcp` would. A virtual "human" (test device `virtual-2`) uses the other window at the
 //! same time. Hold `artifacts/.live-input.lock` while running it: it injects input.
 
 use crate::host::{Host, Pointer, RouteConfig};

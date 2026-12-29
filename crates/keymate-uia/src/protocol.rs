@@ -1,4 +1,4 @@
-//! Wire format between KeyMate.exe and KeyMate.AutomationHost.exe (one JSON object per line, UTF-8).
+//! Wire format between the KeyMate app and its `KeyMate.exe --automation-host` worker process (one JSON object per line, UTF-8).
 //! Field names are PascalCase, matching the 0.2.0 C# worker, and are read case-insensitively via aliases.
 
 use serde::{Deserialize, Serialize};

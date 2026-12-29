@@ -19,7 +19,7 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
 - [x] B Dedicated Workspaces: presets (side by side, stacked, per monitor, quadrants), regions, keep-inside bounds
   enforced by the router (selftest "workspace confinement").
 - [~] C Isolated Workstations: honest prerequisites check and Windows Sandbox `.wsb` generation
-  (`KeyMate.Recovery --isolation-status/--sandbox`); no Hyper-V VM automation (docs/isolation.md).
+  (`KeyMate.exe --recovery --isolation-status/--sandbox`); no Hyper-V VM automation (docs/isolation.md).
 - [x] D Presentation: pointer-only participants, ink, highlighter, laser, eraser, clear (selftest "presentation
   pointer-only", ink tests).
 
@@ -102,7 +102,7 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
 
 ## §22 Safety and recovery
 - [x] Ctrl+Alt+F11 emergency stop (works while UI busy), watchdog process with heartbeat (restores input ~235 ms
-  after a crash), `KeyMate.Recovery --recover`, safe mode, Start-menu "Restore normal input", LL-hook fail-open,
+  after a crash), `KeyMate.exe --recover`, safe mode, Start-menu "Restore normal input", LL-hook fail-open,
   cursor restore marker. Recovery test 12/12.
 
 ## §23 Drivers
@@ -151,7 +151,7 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
 - [x] crates/keymate-remote: SPAKE2 6-digit pairing, HKDF + ChaCha20-Poly1305, GDI capture → JPEG, one-use
   invites (10 min, 5 wrong codes revoke), LAN-only filter, approval, permission levels, kick, stop-all
   (commits f24ecf2, fa154cb). `cargo test -p keymate-remote`: 17 unit + 4 loopback pass (6 runs in a row).
-- [x] KeyMate.Remote.exe viewer (eframe), shipped in portable zip + MSI with Start-menu shortcut; docs/REMOTE.md.
+- [x] Remote viewer (eframe) built into the Remote Desktop page of KeyMate.exe (`--connect` opens it); the separate KeyMate.Remote.exe was retired (one program, docs/EXECUTABLES.md); docs/REMOTE.md.
 - [~] App glue crates/keymate-app/src/remote.rs (Collaboration "Remote people" card, approval window, "Remote: name"
   badge, stop on Ctrl+Alt+F11 / stop sharing / exit; seat via keymate-ipc SeatClient) written, clippy clean, not
   committed until the seat API (SEATS) is committed. Viewer↔demo host verified on loopback; not yet tested
@@ -165,8 +165,8 @@ devices), "selftest" = `KeyMate.exe --selftest-routing` (13 checks). Launch audi
 - [x] Safety: off by default; Approve/Deny per new name (remember optional); Pause agents (tray + Collaboration);
   Ctrl+Alt+F11 pauses seats; yield to people (500 ms, same window); 120 actions/s rate limit; action log without
   typed text; seat removed when its connection drops; refused while sharing is off.
-- [x] KeyMate.Mcp.exe (crates/keymate-mcp): stdio MCP server (screenshot, move, click, drag, scroll, type_text, key,
-  list_windows, claim_window, status) — `claude mcp add keymate -- <path>\KeyMate.Mcp.exe`; shipped in zip + MSI.
+- [x] MCP server (crates/keymate-mcp, `KeyMate.exe --mcp`): stdio MCP server (screenshot, move, click, drag, scroll, type_text, key,
+  list_windows, claim_window, status) — `claude mcp add keymate -- <path>\KeyMate.exe --mcp`; a mode of KeyMate.exe (no separate exe).
 - [x] Tests: keymate-ipc seat unit + real-pipe round trip, keymate-mcp protocol tests, live
   `KeyMate.exe --selftest-seats` (artifacts/seat-selftest.json).
 - [ ] Not yet tried with a real Claude Code / Codex session against the installed build.

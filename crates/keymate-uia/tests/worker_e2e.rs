@@ -1,4 +1,4 @@
-//! End-to-end: the real KeyMate.AutomationHost worker against native Win32 controls in a topmost test window.
+//! End-to-end: the real automation worker against native Win32 controls in a topmost test window.
 //! Touches no keyboard/mouse input and never moves focus; the controls only change through UIA patterns.
 #![cfg(windows)]
 

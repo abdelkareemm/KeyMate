@@ -1,6 +1,6 @@
 [package]
 name = "keymate-remote"
-description = "KeyMate remote participants: encrypted LAN screen stream and remote input seats (host library + KeyMate.Remote.exe viewer)"
+description = "KeyMate remote participants: encrypted LAN screen stream and remote input seats (host library and the viewer on KeyMate's Remote Desktop page)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,6 @@ rust-version.workspace = true
 [lib]
 name = "keymate_remote"
 path = "src/lib.rs"
-
-[[bin]]
-name = "keymate-remote"
-path = "src/bin/viewer.rs"
 
 [dependencies]
 serde = { workspace = true }
@@ -42,5 +38,6 @@ keymate-core = { path = "../keymate-core" }
 embed-resource = "3"
 
 [[bin]]
+# Development/server build only; the shipped app runs the same relay as `KeyMate.exe --relay`.
 name = "keymate-relay"
 path = "src/bin/relay.rs"

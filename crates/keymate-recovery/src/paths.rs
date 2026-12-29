@@ -7,7 +7,8 @@ pub const APP_EXE: &str = "KeyMate.exe";
 /// Legacy C# app executable (0.2.0). Still stopped by `--recover` so an upgrade never leaves one running.
 pub const LEGACY_APP_EXE: &str = "KeyMate.App.exe";
 pub const HOOK32_HOST_EXE: &str = "KeyMate.Hook32Host.exe";
-pub const RECOVERY_EXE: &str = "KeyMate.Recovery.exe";
+/// Separate recovery tool of older releases; recovery now runs as `KeyMate.exe --recovery`.
+pub const LEGACY_RECOVERY_EXE: &str = "KeyMate.Recovery.exe";
 
 /// `%LOCALAPPDATA%\KeyMate`.
 pub fn data_root() -> PathBuf {

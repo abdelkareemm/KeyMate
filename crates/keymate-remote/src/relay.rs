@@ -404,3 +404,32 @@ fn handle(mut peer: Peer) -> Result<()> {
         _ => Err(Error::Protocol("invalid relay role".into())),
     }
 }
+
+/// `KeyMate.exe --relay [bind]`: runs a relay server in the foreground until Enter is pressed (or stdin closes).
+/// `bind` defaults to `127.0.0.1:47412`; put a TLS-terminating proxy in front of it for Internet use.
+pub fn cli_main(args: &[String]) -> std::process::ExitCode {
+    let bind = args
+        .first()
+        .map(String::as_str)
+        .unwrap_or("127.0.0.1:47412");
+    let run = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let relay = RelayServer::start(RelayServerConfig {
+            bind: bind.parse()?,
+            ..Default::default()
+        })?;
+        println!(
+            "KeyMate relay listening on {}. Press Enter to stop.",
+            relay.local_addr()
+        );
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        Ok(())
+    };
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("KeyMate relay: {e}");
+            std::process::ExitCode::from(1)
+        }
+    }
+}

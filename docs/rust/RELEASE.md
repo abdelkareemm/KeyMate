@@ -6,13 +6,13 @@
 
 | Crate | Cargo target | Shipped as | Purpose |
 |---|---|---|---|
-| `keymate-recovery` | lib `keymate_recovery`, bin `keymate-recovery`, example `recovery_fixture` | `KeyMate.Recovery.exe` | Restore normal input: cursors, stuck modifiers and buttons, leftover Hook32Host, stale heartbeats. Watchdog, safe-mode launch, settings reset, uninstall cleanup. |
-| `keymate-uia` | lib `keymate_uia`, bin `keymate-automation-host` | `KeyMate.AutomationHost.exe` | Disposable UI Automation worker (Invoke / Toggle / Select / Scroll / SetValue, never SetFocus) and the client the app calls |
+| `keymate-recovery` | lib `keymate_recovery` (`cli_main`), dev bin `keymate-recovery`, example `recovery_fixture` | inside `KeyMate.exe` (`--recovery`, `--recover`, `--watch`) | Restore normal input: cursors, stuck modifiers and buttons, leftover Hook32Host, stale heartbeats. Watchdog, safe-mode launch, settings reset, uninstall cleanup. |
+| `keymate-uia` | lib `keymate_uia` (`host::worker_main`), dev bin `keymate-automation-host` | inside `KeyMate.exe` (`--automation-host`) | Disposable UI Automation worker (Invoke / Toggle / Select / Scroll / SetValue, never SetFocus) and the client the app calls |
 | `keymate-sample-whiteboard` | lib + bin `keymate-sample-whiteboard` | not shipped (sample) | Multi-user whiteboard built on the `keymate-ipc` SDK client |
 
-Cargo does not allow `.` in target names, so `scripts/build-release-rust.ps1` renames the binaries to the names fixed by the contract.
+Since 0.4 the release ships one program, `KeyMate.exe`; recovery, the watchdog, the UIA worker, the MCP server (`--mcp`) and the relay (`--relay`) are modes of it (`crates/keymate-app/src/modes.rs`). Helper-mode processes mark themselves with a `Local\KeyMateHelper-<pid>` event so recovery never mistakes them for the app (`keymate_recovery::helper`). The dev bins exist for tests only. Cargo does not allow `.` in target names, so `scripts/build-release-rust.ps1` renames the hook binaries.
 
-### Recovery CLI (`KeyMate.Recovery.exe`)
+### Recovery CLI (`KeyMate.exe --recovery <command>`)
 ```
 --recover [--keep-app] [--json]   stop KeyMate (current session), restore cursors, release stuck input, stop Hook32Host
 --restore-input [--json]          restore cursors + release stuck input only
@@ -29,13 +29,13 @@ Cargo does not allow `.` in target names, so `scripts/build-release-rust.ps1` re
 - Library: `keymate_recovery::{recover, status, watch, safe_mode, reset_settings, restore, uninstall}`.
 
 ### UIA client (`keymate_uia::client`)
-`run(&WorkerRequest) -> WorkerResponse`, or `run_with(req, worker_path, timeout, Option<&AtomicBool>)`. The default timeout is 4 s, after which the worker is killed. The worker exe defaults to the one beside the current exe. The protocol is one JSON line in and one out, using the C# field names (`X, Y, Action, Value, ExpectedTargetId`), so it is wire-compatible with the 0.2 worker. `Target.Name` is always empty.
+`run(&WorkerRequest) -> WorkerResponse`, or `run_with(req, worker_path, timeout, Option<&AtomicBool>)`. The default timeout is 4 s, after which the worker is killed. The worker defaults to the current `KeyMate.exe` started with `--automation-host` (`keymate-automation-host.exe` beside a dev/test exe). The protocol is one JSON line in and one out, using the C# field names (`X, Y, Action, Value, ExpectedTargetId`), so it is wire-compatible with the 0.2 worker. `Target.Name` is always empty.
 
 ## Packaging
 
 `scripts/build-release-rust.ps1` (PowerShell 7):
 1. `cargo build --release --workspace` (x64), then `cargo build --release --target i686-pc-windows-msvc -p keymate-hook -p keymate-hook32host`. The build uses `-C control-flow-guard=checks -C link-arg=/CETCOMPAT` (`-NoHardening` turns this off).
-2. Stage `dist/portable`: `KeyMate.exe`, `KeyMate.Recovery.exe`, `KeyMate.AutomationHost.exe`, `KeyMate.Hook64.dll`, `KeyMate.Hook32.dll`, `KeyMate.Hook32Host.exe`, `README.md`, `docs/*.md`.
+2. Stage `dist/portable`: `KeyMate.exe`, `KeyMate.Hook64.dll`, `KeyMate.Hook32.dll`, `KeyMate.Hook32Host.exe`, `README.md`, `docs/*.md`.
 3. `dist/KeyMate-Portable-x64.zip`. Then WiX 5 (`installer/KeyMate.wxs`, local `.tools/wix.exe` or `dotnet tool install wix 5.0.2`) builds `dist/KeyMate-Setup-x64.msi`. Finally `dist/SHA256SUMS.txt`.
 
 The MSI is per-user and installs to `%LOCALAPPDATA%\KeyMate\Application`. It uses the same UpgradeCode as the C# package, `DC7BF24D-F3EE-42EF-B529-750B9C985B5B`, so 0.3.0 does a major upgrade over 0.2.0. It creates Start menu shortcuts **KeyMate** and **Restore normal input**. A desktop shortcut (`DESKTOPSHORTCUT=1`) and start with Windows (`STARTUP=1`, Run value `"…\KeyMate.exe" --safe`) are opt-in. `util:CloseApplication` closes KeyMate.exe and the legacy KeyMate.App.exe. Custom actions:

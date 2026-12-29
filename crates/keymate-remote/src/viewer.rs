@@ -1,6 +1,7 @@
-//! Shared remote-desktop viewer used inside KeyMate and by the optional standalone viewer.
+//! Remote-desktop viewer shown on KeyMate's Remote Desktop page.
 //!
-//! Usage: `KeyMate.Remote.exe [--connect <host[:port]>] [--code <123456>] [--name <your name>]`
+//! `KeyMate.exe --connect <host[:port]> [--code <123456>] [--name <your name>]` opens that page and connects
+//! (see [`Viewer::prefill`]). There is no separate viewer program.
 
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -12,42 +13,24 @@ use eframe::egui::{
     self, Color32, Key, PointerButton, RichText, Sense, TextureHandle, TextureOptions,
 };
 
-pub fn run_standalone() -> eframe::Result<()> {
-    let mut app = Viewer::load();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut i = 0;
-    let mut auto = false;
-    while i < args.len() {
-        let v = args.get(i + 1).cloned().unwrap_or_default();
-        match args[i].as_str() {
-            "--connect" => {
-                app.addr = v;
-                auto = true;
-                i += 1;
-            }
-            "--code" => {
-                app.code = v;
-                i += 1;
-            }
-            "--name" => {
-                app.name = v;
-                i += 1;
-            }
-            _ => {}
+impl Viewer {
+    /// Fills the connect form (from `KeyMate.exe --connect ... --code ... --name ...`) and, when `addr` is set and
+    /// the code is complete, connects straight away.
+    pub fn prefill(&mut self, addr: Option<String>, code: Option<String>, name: Option<String>) {
+        let auto = addr.is_some();
+        if let Some(a) = addr {
+            self.addr = a;
         }
-        i += 1;
+        if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
+            self.name = n;
+        }
+        if let Some(c) = code {
+            self.code = c;
+        }
+        if auto && self.code.len() >= 6 && !matches!(self.state, State::Live(_)) {
+            self.start_connect();
+        }
     }
-    if auto && app.code.len() >= 6 {
-        app.start_connect();
-    }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("KeyMate Remote")
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([480.0, 320.0]),
-        ..Default::default()
-    };
-    eframe::run_native("KeyMate Remote", options, Box::new(|_cc| Ok(Box::new(app))))
 }
 
 enum State {

@@ -104,7 +104,7 @@ Settings live in `%LOCALAPPDATA%\KeyMate\config.json` (same format as earlier Ke
 |---|---|
 | Stop sharing | **Stop sharing** on Overview, the header button, or tray → **Pause sharing** |
 | Stop immediately from any keyboard | **Ctrl+Alt+F11** (works even if the window is busy) |
-| Restore input if KeyMate is gone | **Start → Restore normal input** (or `KeyMate.Recovery.exe --recover`) |
+| Restore input if KeyMate is gone | **Start → Restore normal input** (or `KeyMate.exe --recover`) |
 | Start without sharing | `KeyMate.exe --safe` |
 | Developer console with a live log | `KeyMate.exe -dev` |
 | Force a theme | `KeyMate.exe --theme Light` / `Dark` / `System` |
@@ -118,7 +118,7 @@ KeyMate starts a recovery watchdog. If KeyMate crashes or hangs, the watchdog re
 
 | Symptom | What to try |
 |---|---|
-| Windows pointer invisible after a crash | Start → *Restore normal input*, or Ctrl+Alt+Del → Task Manager → *Run new task* → `KeyMate.Recovery.exe --recover`. |
+| Windows pointer invisible after a crash | Start → *Restore normal input*, or Ctrl+Alt+Del → Task Manager → *Run new task* → `%LOCALAPPDATA%\KeyMate\Application\KeyMate.exe --recover`. |
 | "Ctrl+Alt+F11 is taken by another program" | Close the program that registered it; KeyMate will not share without its emergency stop. |
 | A key seems held | Press and release it on every keyboard; if it persists, press Ctrl+Alt+F11. |
 | A device moves the normal pointer | It is unassigned or cannot be told apart (some precision touchpads). Check **Devices** and use Identify. |

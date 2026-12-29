@@ -29,7 +29,7 @@ target/app/release/KeyMate.exe --capture <dir>                 # screenshot ever
 | `logic.rs` | pure view-model logic: palettes, WCAG contrast notes, shortcut chords and conflicts, executable normalisation and rule matching, workspace presets, region parsing, hero/pill/person state text |
 | `collab.rs` | multi-caret shared text surface |
 | `sdk.rs` | hosts CORE's `keymate_ipc::SdkServer` (feature `sdk`, default on; server itself off until Settings enables it): publishes people, routing state, pointer positions + keyboard targets and routed key/button packets of assigned devices; the router's `claimed_window` asks it so claimed windows are not injected into. Tested with a real `KeyMateClient` round trip |
-| `automation.rs` | Applications → *Accessibility actions at a pointer*: inspects the control under a person's KeyMate pointer and runs Invoke/Toggle/Select/Scroll through `keymate_uia::client::run` (out-of-process `KeyMate.AutomationHost.exe`, 4 s timeout) on a background thread; refuses password fields; never shows control names |
+| `automation.rs` | Applications → *Accessibility actions at a pointer*: inspects the control under a person's KeyMate pointer and runs Invoke/Toggle/Select/Scroll through `keymate_uia::client::run` (out-of-process `KeyMate.exe --automation-host`, 4 s timeout) on a background thread; refuses password fields; never shows control names |
 | `selftest.rs` | `--selftest-routing` |
 | `platform.rs` | Win32 helpers: theme/registry, Start with Windows (`HKCU\...\Run\KeyMate = "<exe>" --safe`), dialogs, monitors, top-level windows, process metrics, watchdog spawn, heartbeat |
 | `theme.rs` | custom egui style (Segoe UI / Segoe UI Semibold / Segoe Fluent Icons, light and dark palettes from the legacy design, cards, switch, banners, pills) |
@@ -37,7 +37,7 @@ target/app/release/KeyMate.exe --capture <dir>                 # screenshot ever
 
 Accessibility: eframe's AccessKit integration is on; custom widgets (switch, cards with buttons, nav rail) publish `WidgetInfo` with roles, labels and selected state; every page is reachable with Ctrl+1…8 and Tab.
 
-Recovery: on start (including `--safe`, which Start with Windows uses; not in `--capture`) KeyMate spawns `KeyMate.Recovery.exe --watch <pid> <heartbeat> <startTicks>` (falls back to `keymate-recovery.exe` next to the exe) and writes `%LOCALAPPDATA%\KeyMate\heartbeat-<pid>.txt` every 2 s from a background thread; it is deleted on clean exit.
+Recovery: on start (including `--safe`, which Start with Windows uses; not in `--capture`) KeyMate spawns a hidden second process of itself, `KeyMate.exe --watch <pid> <heartbeat> <startTicks>` and writes `%LOCALAPPDATA%\KeyMate\heartbeat-<pid>.txt` every 2 s from a background thread; it is deleted on clean exit.
 
 Per-app rules: each `ApplicationRule.CompatibilityLevel` maps to `RouterOptions.keyboard_delivery_by_process` (lowercase name without `.exe`): FullyIndependent→Posted, Targetable→Auto, Coordinated→Coordinated, MonitorOnly/Unsupported→Native.
 

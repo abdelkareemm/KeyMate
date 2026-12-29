@@ -1,20 +1,6 @@
-#[cfg(target_os = "macos")]
-mod main_macos;
-#[cfg(windows)]
-mod main_windows;
+//! Development/test build of the recovery commands. Not shipped: users run `KeyMate.exe --recovery ...`.
+//! scripts/test-recovery-rust.ps1 stages it next to a crash fixture named KeyMate.exe.
 
 fn main() -> std::process::ExitCode {
-    #[cfg(windows)]
-    {
-        main_windows::main()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        main_macos::main()
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        eprintln!("Recovery is available on Windows and macOS.");
-        std::process::ExitCode::from(2)
-    }
+    keymate_recovery::cli_main(&std::env::args().skip(1).collect::<Vec<_>>())
 }

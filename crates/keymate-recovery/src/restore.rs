@@ -353,11 +353,10 @@ pub fn release_stuck_input(r: &mut RecoveryReport) {
 
 // ---- processes / files ---------------------------------------------------------------------------
 
-/// Any live KeyMate app in this session other than `exclude_pid`.
+/// Any live KeyMate app in this session other than `exclude_pid` (helper-mode KeyMate.exe processes do not count).
 pub fn any_live_app(exclude_pid: u32) -> bool {
-    [paths::APP_EXE, paths::LEGACY_APP_EXE]
-        .iter()
-        .flat_map(|n| procs::by_name_in_session(n))
+    crate::helper::app_processes()
+        .into_iter()
         .any(|p| p.pid != exclude_pid && Proc::open(p.pid).is_some_and(|h| !h.has_exited()))
 }
 

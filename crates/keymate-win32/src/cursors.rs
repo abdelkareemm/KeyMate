@@ -2,7 +2,7 @@
 //!
 //! Hiding replaces every standard system cursor with a blank one and writes
 //! `%LOCALAPPDATA%\KeyMate\cursor-hidden.marker` (our process id). If KeyMate dies without restoring, the next start
-//! (or keymate-recovery) sees the marker and calls [`restore_system_cursor`].
+//! (or the recovery watchdog, `KeyMate.exe --watch`) sees the marker and calls [`restore_system_cursor`].
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};

@@ -123,6 +123,14 @@ pub struct Options {
     pub theme: Option<Theme>,
     pub safe: bool,
     pub capture: Option<PathBuf>,
+    /// `--connect <addr> [--code <code>] [--name <name>]`: open Remote Desktop and connect to another computer.
+    pub connect: Option<Connect>,
+}
+
+pub struct Connect {
+    pub addr: String,
+    pub code: Option<String>,
+    pub name: Option<String>,
 }
 
 /// A program started for one person from the Applications page, waiting for its first window.
@@ -447,6 +455,13 @@ impl App {
             #[cfg(feature = "sdk")]
             remote_viewer: keymate_remote::viewer::Viewer::load(),
         };
+        #[cfg(feature = "sdk")]
+        if let Some(c) = opts.connect {
+            app.remote_viewer.prefill(Some(c.addr), c.code, c.name);
+            app.page = Page::RemoteDesktop;
+        }
+        #[cfg(not(feature = "sdk"))]
+        let _ = opts.connect;
         app.devices = app.host.devices();
         app.sync_host();
         crate::seats::init_app(&app.host, &cc.egui_ctx, app.capture.is_none() && !app.safe);

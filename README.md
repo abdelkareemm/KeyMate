@@ -21,7 +21,7 @@ Driverless input isolation, fail-open virtual API snapshots, drag arbitration an
 | ![First-run setup](docs/media/setup-wizard.png) | **Set up in a minute.** The first-run setup asks who is sharing the PC, then has each person move their mouse and press a key to claim their devices, choose a colour and try a live isolation test. Nothing you type is kept. |
 | ![People page](docs/media/people.png) | **Your own pointer.** Each person has a colour (with a contrast check), a name label, pointer size, shape, speed, scroll speed, trails and click ripples. Profiles can be exported and imported. |
 | ![Devices page](docs/media/devices.png) | **Every device belongs to someone.** Assign each mouse, touchpad and keyboard by picking a person and using the device. Hot-plugged and reconnected devices keep their owner. |
-| ![Collaboration page](docs/media/collaboration.png) | **Work together.** A shared note where everyone types at once with their own caret, per-person clipboards, and optional **AI agent seats** (Claude Code, Codex and others via `KeyMate.Mcp.exe`) and **remote seats** on your local network. They are off until you allow them, and each new connection asks you first. |
+| ![Collaboration page](docs/media/collaboration.png) | **Work together.** A shared note where everyone types at once with their own caret, per-person clipboards, and optional **AI agent seats** (Claude Code, Codex and others via `KeyMate.exe --mcp`) and **remote seats** on your local network. They are off until you allow them, and each new connection asks you first. |
 | ![Diagnostics in the light theme](docs/media/diagnostics-light.png) | **Light and dark themes, honest diagnostics.** Router and hook counters, input-service health, device counts, memory and CPU are shown live, and you can export a report. Diagnostics never contain typed text. |
 
 ### What you can do
@@ -50,7 +50,7 @@ Uninstalling stops KeyMate and restores normal input first. Your settings in `%L
 macOS builds are published next to the Windows ones in every release. They come from the same source code, and the app has the same pages, settings and behaviour.
 
 1. Download `KeyMate-macOS-universal.dmg` (or `KeyMate-macOS-universal.zip`) and check it against `SHA256SUMS.txt`. One build runs on both Apple silicon and Intel Macs, macOS 11 or later.
-2. Open the DMG and drag **KeyMate** to **Applications**. **KeyMate Remote** (the viewer for joining another computer) is in the same DMG.
+2. Open the DMG and drag **KeyMate** to **Applications**. Joining another computer is the **Remote Desktop** page inside KeyMate; there is no second app.
 3. The build is ad-hoc signed and **not notarized**, so Gatekeeper blocks it the first time. Right-click (or Control-click) the app, choose **Open**, then **Open** again. Or run `xattr -dr com.apple.quarantine /Applications/KeyMate.app` in Terminal.
 4. In **System Settings → Privacy & Security**, give KeyMate the permissions it asks for:
    - **Accessibility**, so it can move the pointers, click and type for each person.
@@ -87,12 +87,12 @@ Default mode is **shared desktop**: anyone can use any window. Window/app owners
 ## Safety and emergency restore
 
 - **Ctrl+Alt+F11** — emergency stop from any keyboard: routing stops, hooks are removed, the normal Windows cursor comes back.
-- **Start menu → "Restore normal input"** (`KeyMate.Recovery.exe --recover`) — stops KeyMate, restores the system cursors and releases any stuck Shift/Ctrl/Alt/Win keys or mouse buttons.
+- **Start menu → "Restore normal input"** (`KeyMate.exe --recover`) — stops KeyMate, restores the system cursors and releases any stuck Shift/Ctrl/Alt/Win keys or mouse buttons.
 - The tray icon menu has **Pause** and **Emergency restore**.
-- If KeyMate crashes or hangs for more than 15 seconds, the watchdog (`KeyMate.Recovery.exe --watch`) restores cursors and stuck input automatically and writes `%LOCALAPPDATA%\KeyMate\recovery.log`.
+- If KeyMate crashes or hangs for more than 15 seconds, the watchdog (a hidden second `KeyMate.exe --watch` process) restores cursors and stuck input automatically and writes `%LOCALAPPDATA%\KeyMate\recovery.log`.
 - `KeyMate.exe --safe` starts KeyMate paused (this is how the "Start with Windows" entry launches it).
 - `KeyMate.exe -dev` (or `--dev`) opens a developer console with a live log: startup, devices connecting and who they belong to, each person's pointer and typing target, sharing on/off, router counters and errors. The same log goes to `%LOCALAPPDATA%\KeyMate\logs\dev.log` (`~/Library/Application Support/KeyMate/logs/dev.log` on a Mac, where `KeyMate.app/Contents/MacOS/KeyMate -dev` shows it in Terminal). A normal launch opens no terminal. Typed characters are never logged.
-- `KeyMate.Recovery.exe --reset` moves the configuration aside as a dated backup so the next start uses defaults.
+- `KeyMate.exe --recovery --reset` moves the configuration aside as a dated backup so the next start uses defaults.
 
 ## Build
 
@@ -123,7 +123,7 @@ Architecture and per-component docs: `docs/rust/` (start with `MIGRATION-CONTRAC
 ## Install and run (details)
 
 - **Installer:** run `dist/KeyMate-Setup-x64.msi` (per-user, installs to `%LOCALAPPDATA%\KeyMate\Application`, no admin rights). It adds Start-menu entries "KeyMate" and "Restore normal input"; uninstalling stops KeyMate and restores input first.
-- **Portable:** unzip `dist/KeyMate-Portable-x64.zip` and run `KeyMate.exe`; run `KeyMate.Recovery.exe --recover` to restore input.
+- **Portable:** unzip `dist/KeyMate-Portable-x64.zip` and run `KeyMate.exe`; run `KeyMate.exe --recover` to restore input.
 - Settings live in `%LOCALAPPDATA%\KeyMate\config.json` (versioned, written atomically, with a `.bak` backup). Typed text, clipboard contents and key state are never written to disk.
 
 Then follow the setup wizard: [docs/user-guide.md](docs/user-guide.md).
@@ -138,12 +138,12 @@ Then follow the setup wizard: [docs/user-guide.md](docs/user-guide.md).
 | `crates/keymate-hook`, `keymate-hook32host` | Global keyboard hook DLL (x64 + x86) and 32-bit host |
 | `crates/keymate-overlay` | Per-user cursor overlays and presentation ink |
 | `crates/keymate-app` | `KeyMate.exe` dashboard (egui), tray, emergency hotkey, self-test |
-| `crates/keymate-recovery` | `KeyMate.Recovery.exe` recovery tool and watchdog |
-| `crates/keymate-uia` | `KeyMate.AutomationHost.exe` UI Automation worker |
+| `crates/keymate-recovery` | Recovery modes and watchdog (`KeyMate.exe --recover`, `--watch`) |
+| `crates/keymate-uia` | UI Automation worker (`KeyMate.exe --automation-host`) |
 | `crates/keymate-sample-whiteboard` | KeyMate-aware sample app |
 | `crates/keymate-e2e` | Router end-to-end, perf and compatibility harness |
-| `crates/keymate-mcp` | `KeyMate.Mcp.exe` MCP server for AI agent seats |
-| `crates/keymate-remote` | Encrypted LAN screen stream and `KeyMate.Remote.exe` viewer |
+| `crates/keymate-mcp` | MCP server for AI agent seats (`KeyMate.exe --mcp`) |
+| `crates/keymate-remote` | Encrypted screen stream, the Remote Desktop viewer page and the relay (`KeyMate.exe --relay`) |
 | `installer/`, `scripts/` | WiX MSI and build/test scripts |
 | `docs/media/` | README screenshots and demo video |
 

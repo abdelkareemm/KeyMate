@@ -12,6 +12,7 @@ mod findpointer;
 mod host;
 mod icon;
 mod logic;
+mod modes;
 mod os;
 mod ownership;
 mod pages;
@@ -43,6 +44,9 @@ struct Args {
     safe: bool,
     capture: Option<PathBuf>,
     dev: bool,
+    connect: Option<String>,
+    code: Option<String>,
+    name: Option<String>,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -53,6 +57,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
         safe: false,
         capture: None,
         dev: false,
+        connect: None,
+        code: None,
+        name: None,
     };
     let mut it = args.peekable();
     while let Some(arg) = it.next() {
@@ -86,6 +93,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--capture" => {
                 a.capture = Some(PathBuf::from(it.next().ok_or("--capture needs a folder")?))
             }
+            "--connect" => a.connect = Some(it.next().ok_or("--connect needs host[:port] or relay://...")?),
+            "--code" => a.code = Some(it.next().ok_or("--code needs the pairing code")?),
+            "--name" => a.name = Some(it.next().ok_or("--name needs your name")?),
             other => return Err(format!("Unknown argument '{other}'.")),
         }
     }
@@ -95,13 +105,24 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
 /// Smallest window size (logical points) the pages are laid out for.
 const MIN_SIZE: [f32; 2] = [900.0, 560.0];
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    // Helper modes (--mcp, --recovery/--watch, --automation-host, --relay) run before anything else: they are
+    // separate processes of this same executable and must never open a window or take the single-instance lock.
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = modes::run(&raw) {
+        return code;
+    }
+    run_app();
+    std::process::ExitCode::SUCCESS
+}
+
+fn run_app() {
     let started = std::time::Instant::now();
     let args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
             platform::attach_console();
-            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [-dev] [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>]");
+            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [-dev] [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>] [--connect <host[:port]> [--code <code>] [--name <name>]]\n       KeyMate.exe --mcp [--name N] [--remote A --code C] | --recovery <command> | --recover | --restore-input | --status | --relay [bind]");
             std::process::exit(2);
         }
     };
@@ -189,6 +210,11 @@ fn main() {
         theme: args.theme,
         safe: args.safe,
         capture: args.capture,
+        connect: args.connect.map(|addr| app::Connect {
+            addr,
+            code: args.code,
+            name: args.name,
+        }),
     };
     dev!(
         "start",

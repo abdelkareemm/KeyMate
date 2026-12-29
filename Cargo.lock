@@ -1561,8 +1561,10 @@ dependencies = [
  "keymate-core",
  "keymate-ipc",
  "keymate-macos",
+ "keymate-mcp",
  "keymate-overlay",
  "keymate-platform",
+ "keymate-recovery",
  "keymate-remote",
  "keymate-uia",
  "keymate-win32",
@@ -1637,7 +1639,6 @@ dependencies = [
 name = "keymate-mcp"
 version = "0.4.0"
 dependencies = [
- "embed-resource",
  "jpeg-encoder",
  "keymate-ipc",
  "keymate-remote",

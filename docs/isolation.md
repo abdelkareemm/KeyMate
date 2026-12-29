@@ -2,7 +2,7 @@
 
 Shared Desktop remains the default and does not depend on virtual machines. Guest isolation is optional and cannot correct a host application's single global keyboard focus by itself.
 
-`KeyMate.Recovery.exe --isolation-status` checks whether Windows Sandbox and VMConnect executables exist. This is prerequisite discovery, not proof the features are enabled or licensed. `KeyMate.Recovery.exe --sandbox guest.wsb` writes a supported Windows Sandbox configuration with network, clipboard, microphone, camera and printer redirection disabled. Add `--clipboard` only when intentional host/guest clipboard sharing is desired. Double-click the .wsb file to launch after prerequisites are installed by the machine owner.
+`KeyMate.exe --recovery --isolation-status` checks whether Windows Sandbox and VMConnect executables exist. This is prerequisite discovery, not proof the features are enabled or licensed. `KeyMate.exe --recovery --sandbox guest.wsb` writes a supported Windows Sandbox configuration with network, clipboard, microphone, camera and printer redirection disabled. Add `--clipboard` only when intentional host/guest clipboard sharing is desired. Double-click the .wsb file to launch after prerequisites are installed by the machine owner.
 
 Sandbox requires a supported Pro/Enterprise/Education Windows edition, enabled virtualization, sufficient memory and the optional Windows Sandbox feature. Guest state is discarded on close. KeyMate does not enable Windows features or change firmware settings automatically. Configuration generation and parsing can be verified without a guest; actual launch remains conditional on the host.
 

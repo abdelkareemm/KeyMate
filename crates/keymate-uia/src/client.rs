@@ -1,7 +1,7 @@
 //! Client used by KeyMate.exe: one request per short-lived worker process, bounded by a timeout.
 
 use crate::protocol::{WorkerRequest, WorkerResponse};
-use crate::{MAX_RESPONSE_CHARS, MAX_VALUE_CHARS, WORKER_EXE};
+use crate::{MAX_RESPONSE_CHARS, MAX_VALUE_CHARS, WORKER_ARG, WORKER_EXE};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,11 +23,18 @@ pub const MSG_INVALID: &str = "The automation worker returned invalid data.";
 pub const MSG_NO_RESULT: &str = "The automation worker returned no result.";
 pub const MSG_FAILED: &str = "The automation worker failed. The desktop remains available.";
 
-/// `KeyMate.AutomationHost.exe` next to the running executable.
+/// The worker executable: KeyMate itself (run as `KeyMate.exe --automation-host`). When the running executable is
+/// something else (a test binary), the development worker `KeyMate.AutomationHost.exe` next to it.
 pub fn default_worker_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
+    let exe = std::env::current_exe().unwrap_or_default();
+    if exe
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("KeyMate"))
+    {
+        return exe;
+    }
+    exe.parent()
+        .map(Path::to_path_buf)
         .unwrap_or_default()
         .join(WORKER_EXE)
 }
@@ -59,7 +66,9 @@ pub fn run_with(
         return WorkerResponse::fail(MSG_FAILED);
     };
     let mut cmd = Command::new(worker);
-    cmd.stdin(Stdio::piped())
+    // KeyMate.exe needs the mode argument; the development worker binary ignores its arguments.
+    cmd.arg(WORKER_ARG)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]

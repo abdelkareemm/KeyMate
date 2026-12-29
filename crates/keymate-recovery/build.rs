@@ -70,4 +70,4 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </assembly>
 "#;
 const DESCRIPTION: &str = "KeyMate Recovery";
-const FILE_NAME: &str = "KeyMate.Recovery.exe";
+const FILE_NAME: &str = "keymate-recovery.exe";

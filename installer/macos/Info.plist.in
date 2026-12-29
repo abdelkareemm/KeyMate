@@ -22,6 +22,6 @@
 	<key>NSAccessibilityUsageDescription</key><string>KeyMate needs Accessibility access to move each person's pointer, click and type for them.</string>
 	<key>NSInputMonitoringUsageDescription</key><string>KeyMate needs Input Monitoring to tell which keyboard and mouse each person is using. Typed text is never stored.</string>
 	<key>NSScreenCaptureUsageDescription</key><string>KeyMate sends your screen to people you invite from another computer. Nothing is recorded.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>KeyMate Remote connects to KeyMate on computers on your local network.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>KeyMate Remote Desktop connects to KeyMate on other computers on your local network.</string>
 </dict>
 </plist>

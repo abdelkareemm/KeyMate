@@ -295,7 +295,7 @@ pub fn process_metrics() -> (f64, f64, f64) {
     }
 }
 
-/// Process creation time as .NET ticks (UTC), the format KeyMate.Recovery expects.
+/// Process creation time as .NET ticks (UTC), the format the recovery watchdog expects.
 pub fn process_start_ticks() -> i64 {
     // SAFETY: pseudo-handle of the current process.
     unsafe {
@@ -494,21 +494,14 @@ pub fn open_folder(path: &Path) {
     let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
 }
 
-/// Recovery watchdog next to the exe: `KeyMate.Recovery.exe --watch <pid> <heartbeat> <startTicks>`.
+/// Recovery watchdog: a second, hidden process of this same executable,
+/// `KeyMate.exe --watch <pid> <heartbeat> <startTicks>`. It outlives a crash of this process and restores input.
 pub fn spawn_watchdog(heartbeat: &Path) -> Result<std::process::Child, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().unwrap_or(Path::new("."));
-    let candidates = [
-        dir.join("KeyMate.Recovery.exe"),
-        dir.join("keymate-recovery.exe"),
-    ];
-    let Some(watch) = candidates.iter().find(|p| p.exists()) else {
-        return Err("KeyMate.Recovery.exe was not found next to KeyMate.exe.".into());
-    };
     use std::os::windows::process::CommandExt;
-    // The watchdog is a console program; CREATE_NO_WINDOW keeps it from opening a terminal window.
+    // No console and no inherited -dev console window.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new(watch)
+    std::process::Command::new(exe)
         .arg("--watch")
         .arg(std::process::id().to_string())
         .arg(heartbeat)
@@ -643,11 +636,20 @@ pub fn now_rfc3339() -> String {
     )
 }
 
-/// Attaches to the parent console (if any) so `--selftest-routing` can print results.
+/// Attaches to the parent console (if any) so command-line modes (`--selftest-routing`, `--recover`, `--mcp --help`)
+/// can print results. KeyMate.exe is a GUI-subsystem program, so it has no console of its own; but when the caller
+/// redirected stdout (a pipe from an MCP client, `| Out-String`, `> file`), those handles already work and are kept.
 pub fn attach_console() {
-    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
-    // SAFETY: harmless if there is no parent console.
-    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: GetStdHandle only reads the process parameters; AttachConsole is harmless without a parent console.
+    unsafe {
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if out.is_null() || out == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
 }
 
 /// Opens the `-dev` console: a dedicated terminal window that shows the live developer log.

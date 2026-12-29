@@ -1,4 +1,4 @@
-//! Client end of the seat pipe, used by `KeyMate.Mcp.exe`, remote-seat bridges and tests.
+//! Client end of the seat pipe, used by `KeyMate.exe --mcp`, remote-seat bridges and tests.
 use crate::pipe::{self, ConnectError, Pipe};
 use crate::seat::{
     read_seat_frame, seat_frame_bytes, seat_pipe_name_for_session, SeatButton, SeatInfo, SeatKind,

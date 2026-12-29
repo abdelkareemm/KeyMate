@@ -101,7 +101,7 @@ try {
   [void]$sb.AppendLine()
   [void]$sb.AppendLine('- `KeyMate-Setup-x64.msi`: per-user installer, no admin rights needed. It adds **KeyMate** and **Restore normal input** to the Start menu.')
   [void]$sb.AppendLine('- `KeyMate-Portable-x64.zip`: unzip it and run `KeyMate.exe`.')
-  [void]$sb.AppendLine('- `KeyMate-macOS-universal.dmg`: macOS 11 or later, Apple silicon and Intel. Drag **KeyMate** and **KeyMate Remote** to Applications.')
+  [void]$sb.AppendLine('- `KeyMate-macOS-universal.dmg`: macOS 11 or later, Apple silicon and Intel. Drag **KeyMate** to Applications (Remote Desktop is a page inside it).')
   [void]$sb.AppendLine('- `KeyMate-macOS-universal.zip`: the same two apps as a zip.')
   [void]$sb.AppendLine('- `SHA256SUMS.txt`: checksums for every file.')
   [void]$sb.AppendLine()

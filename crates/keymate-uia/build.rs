@@ -70,4 +70,4 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </assembly>
 "#;
 const DESCRIPTION: &str = "KeyMate Automation worker";
-const FILE_NAME: &str = "KeyMate.AutomationHost.exe";
+const FILE_NAME: &str = "keymate-automation-host.exe";

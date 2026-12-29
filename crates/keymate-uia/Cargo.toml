@@ -1,6 +1,6 @@
 [package]
 name = "keymate-uia"
-description = "KeyMate.AutomationHost.exe (killable UI Automation worker) and the client the KeyMate app uses to drive it"
+description = "Killable UI Automation worker (KeyMate.exe --automation-host) and the client the KeyMate app uses to drive it"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,7 @@ name = "keymate_uia"
 path = "src/lib.rs"
 
 [[bin]]
-# Shipped as KeyMate.AutomationHost.exe (renamed by scripts/build-release-rust.ps1; cargo forbids '.' in names).
+# Development/test worker only; the release runs the same code as `KeyMate.exe --automation-host`.
 name = "keymate-automation-host"
 path = "src/main.rs"
 

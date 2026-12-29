@@ -21,10 +21,9 @@ $zip = Get-Item (Join-Path $Dist 'KeyMate-Portable-x64.zip')
 $portableBytes = ($files | Measure-Object Length -Sum).Sum
 
 # Legacy managed builds ship an apphost .exe plus the IL .dll for each program; compare their sum.
+# The Rust KeyMate.exe also contains what were separate Recovery and AutomationHost programs.
 $pairs = [ordered]@{
-    'KeyMate.exe'                = @('KeyMate.App.exe', 'KeyMate.App.dll', 'KeyMate.Windows.dll', 'KeyMate.Core.dll')
-    'KeyMate.Recovery.exe'       = @('KeyMate.Recovery.exe', 'KeyMate.Recovery.dll')
-    'KeyMate.AutomationHost.exe' = @('KeyMate.AutomationHost.exe', 'KeyMate.AutomationHost.dll')
+    'KeyMate.exe'                = @('KeyMate.App.exe', 'KeyMate.App.dll', 'KeyMate.Windows.dll', 'KeyMate.Core.dll', 'KeyMate.Recovery.exe', 'KeyMate.Recovery.dll', 'KeyMate.AutomationHost.exe', 'KeyMate.AutomationHost.dll')
     'KeyMate.Hook64.dll'         = @('KeyMate.Hook64.dll')
     'KeyMate.Hook32.dll'         = @('KeyMate.Hook32.dll')
     'KeyMate.Hook32Host.exe'     = @('KeyMate.Hook32Host.exe')
@@ -43,7 +42,7 @@ function Cmp($legacy, $rust) { [ordered]@{ Legacy = $legacy; Rust = $rust; Ratio
 $report = [ordered]@{
     TimestampUtc     = [DateTime]::UtcNow.ToString('o')
     LegacyVersion    = $b.Version
-    RustVersion      = (Get-Item (Join-Path $portable 'KeyMate.Recovery.exe')).VersionInfo.ProductVersion
+    RustVersion      = (Get-Item (Join-Path $portable 'KeyMate.exe')).VersionInfo.ProductVersion
     Note             = 'Legacy = .NET 8 self-contained (runtime included). Rust = static CRT, LTO thin, stripped; per-exe legacy figure is apphost + managed assemblies of that program (runtime excluded).'
     MsiBytes         = Cmp $b.MsiBytes $msi.Length
     PortableZipBytes = Cmp $b.PortableZipBytes $zip.Length

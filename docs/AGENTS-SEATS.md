@@ -3,7 +3,7 @@
 KeyMate can give an **AI agent** (Claude Code, Codex or any program) its own seat on the shared desktop: its own
 coloured cursor, its own keyboard target, and its own clicks and typing — while the people at the PC keep using
 their own mice and keyboards at the same time. The same mechanism ("external seats") carries **remote
-participants** (see `KeyMate.Remote.exe`).
+participants** (see the Remote Desktop page).
 
 Seats are **off by default**.
 
@@ -40,7 +40,7 @@ Seats are **off by default**.
 
 ## Connecting Claude Code or Codex (MCP)
 
-`KeyMate.Mcp.exe` (installed next to `KeyMate.exe`) is a stdio [Model Context Protocol](https://modelcontextprotocol.io)
+`KeyMate.exe --mcp` (the same KeyMate program, started by your agent client) is a stdio [Model Context Protocol](https://modelcontextprotocol.io)
 server. It connects to the running KeyMate as an agent seat when its first tool is called.
 
 1. Start KeyMate, turn on sharing, and on **Collaboration** turn on **Allow AI agents and remote seats**.
@@ -49,21 +49,21 @@ server. It connects to the running KeyMate as an agent seat when its first tool 
    **Claude Code**
 
    ```
-   claude mcp add keymate -- "%LOCALAPPDATA%\Programs\KeyMate\KeyMate.Mcp.exe" --name "Claude"
+   claude mcp add keymate -- "%LOCALAPPDATA%\KeyMate\Application\KeyMate.exe" --mcp --name "Claude"
    ```
 
    **Codex** (`%USERPROFILE%\.codex\config.toml`)
 
    ```toml
    [mcp_servers.keymate]
-   command = 'C:\Users\<you>\AppData\Local\Programs\KeyMate\KeyMate.Mcp.exe'
-   args = ["--name", "Codex"]
+   command = 'C:\Users\<you>\AppData\Local\KeyMate\Application\KeyMate.exe'
+   args = ["--mcp", "--name", "Codex"]
    ```
 
-   (Use the folder you installed to; the portable build works the same way.)
+   (Use the folder you installed to; the portable build works the same way. On macOS the command is `/Applications/KeyMate.app/Contents/MacOS/KeyMate --mcp`. Older releases shipped a separate `KeyMate.Mcp.exe`; replace it with `KeyMate.exe --mcp`.)
 3. When the agent first acts, approve it in KeyMate.
 
-Arguments: `--name <display name>` (or `KEYMATE_SEAT_NAME`), `--help`, `--version`.
+Arguments after `--mcp`: `--name <display name>` (or `KEYMATE_SEAT_NAME`), `--help`, `--version`.
 
 ### Tools
 

@@ -75,9 +75,14 @@ $report.HasApp = $hasApp
 
 Check 'Static.ProductMetadata' ($map.ProductName -eq 'KeyMate' -and $map.ProductVersion -eq $ExpectedVersion -and $map.ALLUSERS -ne '1' -and $map.UpgradeCode -eq '{DC7BF24D-F3EE-42EF-B529-750B9C985B5B}') @{ Version = $map.ProductVersion; ALLUSERS = $map.ALLUSERS; UpgradeCode = $map.UpgradeCode }
 Check 'Static.OptInDefaults' ($map.STARTUP -eq '0' -and $map.DESKTOPSHORTCUT -eq '0')
-$required = 'KeyMate.Remote.exe', 'KeyMate.Relay.exe', 'KeyMate.Mcp.exe', 'KeyMate.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe', 'KeyMate.Hook64.dll', 'KeyMate.Hook32.dll', 'KeyMate.Hook32Host.exe'
+# One program (KeyMate.exe) plus the hook support files Windows loads into other programs.
+$required = 'KeyMate.exe', 'KeyMate.Hook64.dll', 'KeyMate.Hook32.dll', 'KeyMate.Hook32Host.exe'
+$retired = 'KeyMate.Remote.exe', 'KeyMate.Relay.exe', 'KeyMate.Mcp.exe', 'KeyMate.Recovery.exe', 'KeyMate.AutomationHost.exe'
 $missing = @($required | Where-Object { $names -notcontains $_ -and ($hasApp -or $_ -ne 'KeyMate.exe') })
 Check 'Static.PayloadIncludesNativeHooks' ($missing.Count -eq 0) @{ Missing = $missing; AppIncluded = $hasApp }
+$extraExes = @($names | Where-Object { $_ -like '*.exe' -and $_ -notin 'KeyMate.exe', 'KeyMate.Hook32Host.exe' })
+Check 'Static.SingleProgram' ($extraExes.Count -eq 0 -and -not ($names | Where-Object { $_ -in $retired })) @{ OtherExecutables = $extraExes }
+Check 'Static.ShortcutsStartKeyMateExe' (-not ($shortcuts | Where-Object { $_[1] -notmatch 'KeyMate\.exe' })) ($shortcuts | ForEach-Object { $_ -join ' ; ' })
 Check 'Static.RestoreShortcut' ([bool]($shortcuts | Where-Object { ($_[0] -split '\|')[-1] -eq 'Restore normal input' -and $_[2] -eq '--recover' })) ($shortcuts | ForEach-Object { $_ -join ' ; ' })
 $uninstallCa = $caRows | Where-Object { $_[0] -eq 'RestoreInputOnUninstall' }
 Check 'Static.UninstallRecoveryAction' ([bool]($actions | Where-Object { $_[0] -eq 'RestoreInputOnUninstall' -and $_[1] -match 'REMOVE' }) -and $uninstallCa -and $uninstallCa[1] -eq '--uninstall') @{ Target = $(if ($uninstallCa) { $uninstallCa[1] }) }
@@ -104,11 +109,11 @@ function Msiexec([string[]]$a) { (Start-Process msiexec.exe -ArgumentList $a -Wa
 function FromAppDir([string[]]$procNames) { @(Get-Process $procNames -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -like "$appDir*" } catch { $false } }) }
 # Cursor state comes from a recovery build outside the install dir (the installed one is removed by uninstall).
 if (-not $RecoveryExe) {
-    foreach ($c in 'artifacts/recovery-fixture-rust/KeyMate.Recovery.exe', 'dist/portable/KeyMate.Recovery.exe') { if (Test-Path $c) { $RecoveryExe = (Resolve-Path $c).Path; break } }
+    foreach ($c in 'dist/portable/KeyMate.exe', 'artifacts/recovery-fixture-rust/KeyMate.Recovery.exe') { if (Test-Path $c) { $RecoveryExe = (Resolve-Path $c).Path; break } }
 }
 $probeDir = Join-Path $env:TEMP "keymate-installer-test-$PID"
 New-Item -ItemType Directory -Force $probeDir | Out-Null
-$probe = Join-Path $probeDir 'KeyMate.Recovery.exe'
+$probe = Join-Path $probeDir (Split-Path $RecoveryExe -Leaf)
 Copy-Item $RecoveryExe $probe -Force
 function Cursor { (& $probe --status --json | Out-String | ConvertFrom-Json).CursorState }
 
@@ -149,9 +154,9 @@ try {
     $wsh = New-Object -ComObject WScript.Shell
     $lnk = @{}
     foreach ($n in 'KeyMate', 'Restore normal input') { $f = Join-Path $menu "$n.lnk"; if (Test-Path $f) { $s = $wsh.CreateShortcut($f); $lnk[$n] = "$($s.TargetPath) $($s.Arguments)".Trim() } }
-    Check 'Live.StartMenuShortcuts' ((-not $hasApp -or $lnk['KeyMate'] -like '*\KeyMate.exe') -and $lnk['Restore normal input'] -like '*KeyMate.Recovery.exe --recover') $lnk
+    Check 'Live.StartMenuShortcuts' ((-not $hasApp -or $lnk['KeyMate'] -like '*\KeyMate.exe') -and $lnk['Restore normal input'] -like '*\KeyMate.exe --recover' -and -not (Test-Path (Join-Path $menu 'KeyMate Remote.lnk'))) $lnk
     Check 'Live.NoDesktopShortcutOrStartupByDefault' (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'KeyMate.lnk')) -and -not (Get-ItemProperty $runKey -Name KeyMate -ErrorAction SilentlyContinue))
-    $verExe = if ($hasApp) { $appExe } else { Join-Path $appDir 'KeyMate.Recovery.exe' }
+    $verExe = if ($hasApp) { $appExe } else { Join-Path $appDir 'KeyMate.Hook32Host.exe' }
     $ver = (Get-Item $verExe).VersionInfo.ProductVersion
     Check 'Live.BinaryVersion' ($ver -like "$ExpectedVersion*") @{ File = (Split-Path $verExe -Leaf); ProductVersion = $ver }
 
@@ -162,7 +167,7 @@ try {
         $window = $false; for ($i = 0; $i -lt 40 -and -not $window; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh(); $window = $p.MainWindowHandle -ne 0 -or $p.HasExited }
         $timings.LaunchToWindowMs = $sw.ElapsedMilliseconds
         $alive = -not $p.HasExited
-        $watch = @(); for ($i = 0; $i -lt 20 -and $watch.Count -eq 0; $i++) { $watch = FromAppDir 'KeyMate.Recovery'; if ($watch.Count -eq 0) { Start-Sleep -Milliseconds 250 } }
+        $watch = @(); for ($i = 0; $i -lt 20 -and $watch.Count -eq 0; $i++) { $watch = @(FromAppDir 'KeyMate' | Where-Object { $_.CommandLine -match '--watch' }); if ($watch.Count -eq 0) { Start-Sleep -Milliseconds 250 } }
         Check 'Live.LaunchSafeMode' ($alive -and $p.MainWindowHandle -ne 0) @{ Alive = $alive; MainWindow = ($p.MainWindowHandle -ne 0); WatchdogProcesses = $watch.Count }
         Check 'Live.WatchdogSpawned' ($watch.Count -ge 1) @{ WatchdogProcesses = $watch.Count; CommandLine = @($watch | ForEach-Object { $_.CommandLine }) }
         [void]$p.CloseMainWindow()
@@ -207,7 +212,7 @@ try {
     Check 'Live.UserDataPreserved' ((Test-Path $sentinel) -and ($null -eq $configHashBefore -or (Test-Path $configPath)) -and $markers.Count -eq 0) @{ SentinelPreserved = (Test-Path $sentinel); ConfigExistedBefore = [bool]$configHashBefore; ConfigPresentAfter = (Test-Path $configPath); ConfigUnchangedByUninstall = ($configHashBefore -eq $configHashAfter -or -not $configHashBefore); MarkersLeft = $markers }
 }
 finally {
-    FromAppDir 'KeyMate', 'KeyMate.App', 'KeyMate.Recovery', 'KeyMate.Hook32Host', 'KeyMate.AutomationHost' | Stop-Process -Force -ErrorAction SilentlyContinue
+    FromAppDir 'KeyMate', 'KeyMate.App', 'KeyMate.Hook32Host' | Stop-Process -Force -ErrorAction SilentlyContinue
     foreach ($leftover in (Arp)) { Msiexec @('/x', $leftover.ProductCode, '/qn') | Out-Null }
     $run = (Get-ItemProperty $runKey -Name KeyMate -ErrorAction SilentlyContinue).KeyMate
     if ($run -and $run -like "*$appDir*") { Remove-ItemProperty $runKey -Name KeyMate -ErrorAction SilentlyContinue }

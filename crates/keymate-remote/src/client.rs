@@ -1,4 +1,4 @@
-//! Client side of a remote session (used by `KeyMate.Remote.exe` and the loopback tests).
+//! Client side of a remote session (used by the Remote Desktop page of KeyMate.exe and the loopback tests).
 //!
 //! [`connect`] performs the pairing handshake and returns a [`Connection`]: a receiver of
 //! [`ClientEvent`]s (status, decoded frames, latency) filled by a background thread, and a cloneable

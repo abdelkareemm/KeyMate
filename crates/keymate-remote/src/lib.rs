@@ -10,7 +10,7 @@
 //! * [`proto`]: message types and framing.
 //! * [`capture`]: GDI desktop capture (scaled) and JPEG encoding.
 //! * [`host`]: listener, invites, approval, sessions, permission levels, kick.
-//! * [`client`]: connection used by `KeyMate.Remote.exe`.
+//! * [`client`]: connection used by the Remote Desktop page ([`viewer`]).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 

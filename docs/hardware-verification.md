@@ -10,8 +10,8 @@ Do not type passwords or private text during the tests. Use Notepad windows.
 
 1. Build or install KeyMate (see the Build section of `README.md`). The MSI installs per-user to `%LOCALAPPDATA%\KeyMate\Application`.
 2. Open a Command Prompt and keep it open; copy this line into it but do not press Enter:
-   `"%LOCALAPPDATA%\KeyMate\Application\KeyMate.Recovery.exe" --recover`
-   (Portable/dev build: `dist\portable\KeyMate.Recovery.exe`, or `target\release\keymate-recovery.exe` after `cargo build --release` (the release script renames it).)
+   `"%LOCALAPPDATA%\KeyMate\Application\KeyMate.exe" --recover`
+   (Portable/dev build: `dist\portable\KeyMate.exe --recover`, or `target\release\KeyMate.exe --recover` after `cargo build --release`.)
 3. Confirm **Ctrl+Alt+Del → Task Manager** works. That path is always native Windows input.
 4. PASS: you have three independent ways out — Ctrl+Alt+F11, the prepared `--recover` command, Task Manager.
 

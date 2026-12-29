@@ -48,7 +48,7 @@ Bugs fixed:
 | 4 | Architecture research, legitimate APIs only | verified | docs/architecture-feasibility.md, docs/rust/ROUTER.md |
 | 5A | Shared desktop: independent pointers, targets, ownership, conflicts, coordinated focus without thrash | verified | E2E, selftest; ownership checks in E2E |
 | 5B | Workspaces: monitors, split, custom regions, assigned windows, launchers, keep-inside | verified (launcher: implemented) | selftest "workspace confinement"; Workspaces page; Applications → Launch for |
-| 5C | Isolated workstations | limited | Windows Sandbox `.wsb` + prerequisite check (`KeyMate.Recovery --isolation-status/--sandbox`); no Hyper-V VM automation (docs/isolation.md) |
+| 5C | Isolated workstations | limited | Windows Sandbox `.wsb` + prerequisite check (`KeyMate.exe --recovery --isolation-status/--sandbox`); no Hyper-V VM automation (docs/isolation.md) |
 | 5D | Presentation: colours, annotations, trails, click indicators, labels, highlight, laser, draw/erase | verified | selftest "presentation pointer-only", overlay ink tests |
 | 6 | Enumeration, stable ids, hot-plug, reconnect keeps assignment, no stuck keys on disconnect | verified (virtual devices) / awaiting hardware | E2E "device disconnect", stress 100 disconnect cycles |
 | 6 | Built-in touchpad | awaiting hardware | handle-less pseudo-device |

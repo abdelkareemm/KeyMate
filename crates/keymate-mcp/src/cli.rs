@@ -1,16 +1,17 @@
-//! `KeyMate.Mcp.exe` — stdio MCP server that gives an AI agent (Claude Code, Codex, any MCP client) its own
-//! KeyMate seat. Add it with `claude mcp add keymate -- "C:\...\KeyMate\KeyMate.Mcp.exe"`.
+//! `KeyMate.exe --mcp`: stdio MCP server that gives an AI agent (Claude Code, Codex, any MCP client) its own
+//! KeyMate seat. Add it with `claude mcp add keymate -- "%LOCALAPPDATA%\KeyMate\Application\KeyMate.exe" --mcp`.
 //!
 //! It connects to the running KeyMate lazily, on the first tool call, and registers a seat; KeyMate shows the
 //! person at the PC an Approve / Deny prompt. Nothing happens unless "Allow AI agents and remote seats" is on.
 
-mod remote_seat;
+use crate::remote_seat;
+use std::process::ExitCode;
 
 #[cfg(windows)]
 mod live {
     use keymate_ipc::seat::{SeatButton, SeatKind, SeatRect, SeatStatus, SeatWindow};
     use keymate_ipc::{SeatClient, SeatError};
-    use keymate_mcp::Seat;
+    use crate::Seat;
     use std::time::Duration;
 
     pub struct LiveSeat {
@@ -117,12 +118,13 @@ mod live {
     }
 }
 
-const HELP: &str = "KeyMate.Mcp.exe - MCP server that gives an AI agent its own KeyMate seat.
+const HELP: &str = "KeyMate.exe --mcp - MCP server that gives an AI agent its own KeyMate seat.
 
-Usage: KeyMate.Mcp.exe [--name <seat name>] [--remote <host[:port]> --code <code>]
+Usage: KeyMate.exe --mcp [--name <seat name>] [--remote <host[:port]> --code <code>]
 
 Speaks MCP (JSON-RPC) on stdin/stdout. Start it from an MCP client, for example:
-  claude mcp add keymate -- \"%LOCALAPPDATA%\\Programs\\KeyMate\\KeyMate.Mcp.exe\"
+  claude mcp add keymate -- \"%LOCALAPPDATA%\\KeyMate\\Application\\KeyMate.exe\" --mcp
+  (macOS: claude mcp add keymate -- /Applications/KeyMate.app/Contents/MacOS/KeyMate --mcp --remote <addr> --code <code>)
 KeyMate must be running with \"Allow AI agents and remote seats\" turned on (Collaboration page);
 the first tool call asks the person at the PC to approve the seat.
 
@@ -132,8 +134,8 @@ the first tool call asks the person at the PC to approve the seat.
   --code <code>   The pairing code shown on that computer
   --version       Print the version";
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+/// Runs the MCP server on stdin/stdout. `args` are the arguments after `--mcp`.
+pub fn main(args: &[String]) -> ExitCode {
     let mut name = std::env::var("KEYMATE_SEAT_NAME").unwrap_or_else(|_| "AI agent".into());
     let mut remote: Option<String> = None;
     let mut code: Option<String> = None;
@@ -142,11 +144,11 @@ fn main() {
         match args[i].as_str() {
             "-h" | "--help" | "/?" => {
                 println!("{HELP}");
-                return;
+                return ExitCode::SUCCESS;
             }
             "--version" => {
-                println!("KeyMate.Mcp {}", env!("CARGO_PKG_VERSION"));
-                return;
+                println!("KeyMate MCP {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
             }
             "--name" if i + 1 < args.len() => {
                 name = args[i + 1].clone();
@@ -162,7 +164,7 @@ fn main() {
             }
             other => {
                 eprintln!("keymate-mcp: unknown argument {other}\n\n{HELP}");
-                std::process::exit(2);
+                return ExitCode::from(2);
             }
         }
         i += 1;
@@ -178,22 +180,22 @@ fn main() {
         (None, None) => run(name),
         _ => {
             eprintln!("keymate-mcp: --remote and --code go together\n\n{HELP}");
-            std::process::exit(2);
+            ExitCode::from(2)
         }
     }
 }
 
 #[cfg(windows)]
-fn run(name: String) {
+fn run(name: String) -> ExitCode {
     serve(live::LiveSeat::new(
         name,
         keymate_ipc::seat::SeatKind::Agent,
-    ));
+    ))
 }
 
-fn serve(seat: impl keymate_mcp::Seat) {
+fn serve(seat: impl crate::Seat) -> ExitCode {
     use std::io::{BufRead, Write};
-    let mut server = keymate_mcp::Server::new(seat);
+    let mut server = crate::Server::new(seat);
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -219,12 +221,13 @@ fn serve(seat: impl keymate_mcp::Seat) {
         }
     }
     // stdin closed: the client ended the session; dropping the server unregisters the seat
+    ExitCode::SUCCESS
 }
 
 #[cfg(not(windows))]
-fn run(_name: String) {
+fn run(_name: String) -> ExitCode {
     eprintln!(
-        "On this OS KeyMate.Mcp only drives other computers: use --remote <addr> --code <code>"
+        "On this OS the KeyMate MCP server only drives other computers: use --mcp --remote <addr> --code <code>"
     );
-    std::process::exit(1);
+    ExitCode::from(1)
 }

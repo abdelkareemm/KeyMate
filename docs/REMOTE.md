@@ -1,7 +1,7 @@
 # Remote participants
 
 A person on another computer on a reachable local, VPN or Internet network can join a KeyMate desktop. They see the screen in
-**Remote Desktop** in the main KeyMate app (or the optional **KeyMate.Remote.exe** viewer) and, if the person at the PC allows it, get their own coloured pointer and their own keyboard
+**Remote Desktop** in the main KeyMate app  and, if the person at the PC allows it, get their own coloured pointer and their own keyboard
 target, exactly like a local person with their own mouse and keyboard.
 
 ## Hosting (the PC running KeyMate)
@@ -27,7 +27,7 @@ cannot connect.
 
 Open **Remote Desktop** in the main app, enter the address, the code and
 your name, and click **Connect**. You can also start it with
-`KeyMate.Remote.exe --connect 192.168.1.20 --code 123456 --name Sam`.
+`KeyMate.exe --connect 192.168.1.20 --code 123456 --name Sam` (opens the Remote Desktop page and connects).
 
 - The picture scales to the window. Your pointer moves your seat's pointer while it is over the picture; clicks,
   drags and the wheel go to the window under it.

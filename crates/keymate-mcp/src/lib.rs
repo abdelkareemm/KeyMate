@@ -1,12 +1,15 @@
-//! MCP (Model Context Protocol) server logic for `KeyMate.Mcp.exe`.
+//! MCP (Model Context Protocol) server behind `KeyMate.exe --mcp` ([`cli::main`]).
 //!
-//! The binary speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. Every tool call goes to the running KeyMate
+//! The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. Every tool call goes to the running KeyMate
 //! over its seat pipe, so the agent gets its own KeyMate seat: a coloured pointer and keyboard target that the
 //! person at the PC approved, routed through the same router as physical mice and keyboards. The agent never
 //! moves the shared Windows cursor directly.
 //!
 //! This module is transport-free: [`Server::handle`] maps one JSON-RPC message to at most one reply and uses a
-//! [`Seat`] implementation, which the binary backs with [`keymate_ipc::SeatClient`] and tests back with a fake.
+//! [`Seat`] implementation, which [`cli`] backs with [`keymate_ipc::SeatClient`] and tests back with a fake.
+
+pub mod cli;
+mod remote_seat;
 
 use keymate_ipc::seat::{base64_encode, SeatButton, SeatRect, SeatStatus, SeatWindow};
 use serde_json::{json, Value};

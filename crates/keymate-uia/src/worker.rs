@@ -1,4 +1,4 @@
-//! The UI Automation side, run only inside KeyMate.AutomationHost.exe.
+//! The UI Automation side, run only inside the worker process (`KeyMate.exe --automation-host`).
 //!
 //! Uses control patterns exclusively. There is deliberately no code path that calls `SetFocus`, moves the
 //! system caret, or synthesises keyboard/mouse input: other people may be typing in other windows.
