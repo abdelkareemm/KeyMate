@@ -723,7 +723,15 @@ mod imp {
     fn handle(seat: u8, req: &SeatRequest) -> Result<SeatReply, String> {
         let (host, _name, x, y) = check(seat, req)?;
         let uid = user_id(seat);
+        #[cfg(windows)]
         let fail = || Err::<SeatReply, String>("Windows refused the input".into());
+        #[cfg(not(windows))]
+        let fail = || {
+            dev!("seat", "seat {seat}: the router refused {}", req.log_line());
+            Err::<SeatReply, String>(
+                "the Mac refused the input: sharing is not routing (check KeyMate's macOS permissions)".into(),
+            )
+        };
         match req {
             SeatRequest::Move { x, y } => {
                 let (vx, vy, vw, vh) = inj::virtual_screen();

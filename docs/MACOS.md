@@ -10,11 +10,23 @@ Remote people and AI agents ("seats") use the same routing as a local person: `r
 
 Remaining limits: process-directed posting has no acceptance acknowledgement. Focus fallback therefore requires the explicit `set_focus_fallback_processes` compatibility override; it is never inferred from timing. Its 80 ms lease restores the previous app only if the leased app is still foreground, refuses activation during another user's lease or a native mouse press, and restores on stop/Secure Input. These paths require native application testing.
 
-The router uses the shared core drag arbiter, including the hard timeout and emergency/disconnect releases. Secondary events continue through AX/PID dispatch during another user's drag. The HID run loop maintains expiry even when no device is moving. Capture selection acknowledges failures and rolls back every seized interface if any requested device cannot be opened.
+The router uses the shared core drag arbiter, including the hard timeout and emergency/disconnect releases. Secondary events continue through AX/PID dispatch during another user's drag. The HID run loop maintains expiry even when no device is moving. Capture selection is best effort while sharing: a device macOS will not hand over (built-in keyboard or trackpad, a refused `IOHIDDeviceOpen`) is named in a status message and keeps driving the normal pointer, while the other people's devices are still captured. The capture-backend API (`isolate`) keeps the all-or-nothing rollback.
 
 `cargo run -p keymate-macos --bin keymate-macos-verify` reports permissions, device identities, isolation classifications and Secure Input status without seizing or injecting. Add `--x 100 --y 100` to probe AX hit-testing. To explicitly test background typing into a disposable target, add `--pid <pid> --text test --confirm-background-input`; posting does not prove that the app accepted the event. Toggle Secure Keyboard Entry and repeat the diagnostics to observe auto-pause status.
 
 Validation on the Windows host: 82 core tests and 19 portable macOS tests pass; Windows workspace check/build pass; production Apple Silicon and Intel metadata checks pass. Native smoke tests are opt-in on macOS and were not executed here. Cross-target metadata checks do not link Apple frameworks or validate Objective-C selectors at runtime.
+
+## First real-Mac install (2026-12-29)
+
+The first install of the release DMG on a Mac showed: every icon as an empty box, no shared pointers after starting sharing, and a connected remote person unable to move the pointer or type. Causes and fixes:
+
+- Icons: the app drew icons from the Windows Segoe Fluent Icons font. It now bundles `crates/keymate-app/assets/keymate-icons.ttf` (a 17-glyph Lucide subset, ISC, rebuilt with `assets/make-icons.py`) at the same code points, on every OS.
+- Sharing and remote input: `SharedDesktopRouter::start` on macOS never switched routing on (the Windows router does it inside `start`), so the router dropped every packet from local devices, remote people and agents. It now activates routing and returns a permission error when Accessibility or Input Monitoring is missing.
+- Pointers: overlay windows were only updated when the KeyMate window repainted. They are now pumped on the main dispatch queue, flipped against the primary (menu-bar) screen, and the host refreshes them on a 33 ms timer so remote and agent pointers appear without local input.
+- Visibility: Overview, Diagnostics and setup show a live permission checklist with Open System Settings and Ask macOS buttons. The input service starts by itself once Input Monitoring is allowed. Each new ad-hoc signed build counts as a new app to macOS, so a permission that looks switched on may need removing and adding again.
+- `KeyMate.app/Contents/MacOS/KeyMate -dev` logs the permission state, HID service start, every device found, which devices were captured or refused, router start/activation, dropped input with the reason, every click and key with the target app, and when pointer overlays first appear.
+
+Still unverified on a Mac (none of this has run there yet): that the bundled font renders, that the overlay windows appear above other apps and in full-screen Spaces, that `CGEventPostToPid` clicks and keys are accepted by ordinary apps, and that seized external devices still report values to the manager callback.
 
 ## Required hardware checks
 
