@@ -82,7 +82,20 @@ fn watch(pid: u32, heartbeat: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Running KeyMate app processes of this installation (helper modes such as this one excluded by `identity`).
+/// The helper mode a KeyMate process runs in (`--watch`, `--mcp`, a self-test ...), or `None` for the app itself.
+fn helper_mode(pid: u32) -> Option<String> {
+    let o = Command::new("/bin/ps")
+        .args(["-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&o.stdout)
+        .split_whitespace()
+        .skip(1)
+        .find(|a| a.starts_with("--"))
+        .map(str::to_string)
+}
+
+/// KeyMate processes of this installation: the app and its helpers (watchdog, seats, self-tests).
 fn instances() -> Vec<u32> {
     Command::new("/usr/bin/pgrep")
         .args(["-x", "KeyMate"])
@@ -115,6 +128,10 @@ fn status() {
         println!("KeyMate is not running.");
     }
     for pid in &pids {
+        if let Some(mode) = helper_mode(*pid) {
+            println!("KeyMate pid {pid}: helper ({mode})");
+            continue;
+        }
         let hb = root.join(format!("heartbeat-{pid}.txt"));
         match age(&hb) {
             Some(a) => println!(
@@ -180,7 +197,10 @@ fn self_test() -> Result<(), String> {
         !stop(pid, "x"),
         "this helper process is never a stop target".into(),
     ));
-    for p in instances() {
+    for p in instances()
+        .into_iter()
+        .filter(|p| helper_mode(*p).is_none())
+    {
         let hb = root.join(format!("heartbeat-{p}.txt"));
         let a = age(&hb);
         checks.push((
