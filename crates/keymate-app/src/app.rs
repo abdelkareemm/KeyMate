@@ -1648,6 +1648,11 @@ impl App {
                             self.host.identifying().is_some(),
                         );
                         theme::pill(ui, &p, &text, p.tone(tone));
+                        // People connected from other computers, left of the sharing pill.
+                        if let Some((short, all)) = crate::remote::indicator() {
+                            ui.add_space(8.0);
+                            theme::pill(ui, &p, &short, p.warning).on_hover_text(all);
+                        }
                     });
                 });
             });

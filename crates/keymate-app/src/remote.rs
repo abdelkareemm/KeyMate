@@ -228,37 +228,21 @@ mod imp {
             .collect()
     }
 
+    /// Who is connected from another computer, for the header ("Remote: A, B +2 more"), and every
+    /// name for its tooltip. `None` when nobody is.
+    pub fn indicator() -> Option<(String, String)> {
+        let names = connected_names();
+        let short = match names.len() {
+            0 => return None,
+            1 | 2 => names.join(", "),
+            n => format!("{}, {} +{} more", names[0], names[1], n - 2),
+        };
+        Some((format!("Remote: {short}"), names.join("\n")))
+    }
+
     /// Approve/Deny prompt for a person who entered the right code.
     pub fn approval_window(ctx: &egui::Context, p: &Palette) {
         tick();
-        let names = connected_names();
-        if !names.is_empty() {
-            // One line just above the status bar: at the top right it covered the sharing pill and
-            // Start/Stop sharing, and four names wrapped into a tall box.
-            let text = match names.len() {
-                1 | 2 => names.join(", "),
-                n => format!("{}, {} +{} more", names[0], names[1], n - 2),
-            };
-            egui::Area::new(egui::Id::new("keymate-remote-indicator"))
-                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -40.0))
-                .interactable(false)
-                .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(p.warning)
-                        .corner_radius(10.0)
-                        .inner_margin(egui::Margin::symmetric(10, 4))
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(format!("Remote: {text}"))
-                                        .color(egui::Color32::BLACK)
-                                        .strong(),
-                                )
-                                .extend(),
-                            );
-                        });
-                });
-        }
         if dev_remote() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -510,6 +494,9 @@ mod stub {
     pub fn stop_all(_r: &str) {}
     pub fn shutdown() {}
     pub fn approval_window(_c: &eframe::egui::Context, _p: &crate::theme::Palette) {}
+    pub fn indicator() -> Option<(String, String)> {
+        None
+    }
     pub fn section(_u: &mut eframe::egui::Ui, _p: &crate::theme::Palette, _s: bool) {}
 }
 

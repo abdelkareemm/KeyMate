@@ -645,13 +645,6 @@ impl App {
                                 edit.initials = logic::initials_for(&edit.name);
                             }
                         });
-                        theme::field_row(ui, &p, "Initials", LABEL_W, |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut edit.initials)
-                                    .desired_width(80.0)
-                                    .char_limit(12),
-                            );
-                        });
                         theme::field_row(ui, &p, "Colour", LABEL_W, |ui| {
                             let mut pal = logic::palette_of(&edit.color);
                             let opts: Vec<(usize, String)> = logic::PALETTES
