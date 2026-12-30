@@ -1878,6 +1878,14 @@ impl eframe::App for App {
         self.power_events(ctx);
         crate::seats::approval_window(ctx, &self.p);
         crate::remote::approval_window(ctx, &self.p);
+        // Unattended remote testing (-dev with KEYMATE_DEV_REMOTE=1): start sharing once at launch, because
+        // nobody is at the computer to press Start sharing and remote seats only act while sharing.
+        {
+            static DEV_SHARE: std::sync::Once = std::sync::Once::new();
+            if crate::remote::dev_remote() && !self.host.sharing() {
+                DEV_SHARE.call_once(|| self.start_sharing());
+            }
+        }
         self.updates_ui(ctx);
         if crate::seats::take_tray_dirty() {
             self.publish_tray();
