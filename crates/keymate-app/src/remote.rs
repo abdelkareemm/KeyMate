@@ -207,9 +207,16 @@ mod imp {
             }
             if h.current_invite().is_none() {
                 let inv = h.invite(Permission::FullInput);
-                let path = crate::config::data_dir().join("logs").join("dev-invite.txt");
+                let path = crate::config::data_dir()
+                    .join("logs")
+                    .join("dev-invite.txt");
                 let _ = std::fs::write(&path, format!("{}\n", inv.code));
-                dev!("remote", "dev remote: new invite {} on port {}", inv.code, h.port());
+                dev!(
+                    "remote",
+                    "dev remote: new invite {} on port {}",
+                    inv.code,
+                    h.port()
+                );
             }
         });
     }
