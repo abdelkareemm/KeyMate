@@ -116,6 +116,12 @@ pub enum Msg {
     Pong {
         t: u64,
     },
+    /// Client → host (protocol version 3 and newer only; older hosts end the session on an unknown
+    /// message): the size in pixels the viewer shows the picture at, so the host can downscale on the GPU.
+    ViewSize {
+        width: u16,
+        height: u16,
+    },
     /// Either way: orderly close.
     Bye {
         reason: String,

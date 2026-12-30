@@ -16,7 +16,13 @@ use eframe::egui::{
 impl Viewer {
     /// Fills the connect form (from `KeyMate.exe --connect ... --code ... --name ...`) and, when `addr` is set and
     /// the code is complete, connects straight away.
-    pub fn prefill(&mut self, addr: Option<String>, code: Option<String>, name: Option<String>) {
+    pub fn prefill(
+        &mut self,
+        ctx: &egui::Context,
+        addr: Option<String>,
+        code: Option<String>,
+        name: Option<String>,
+    ) {
         let auto = addr.is_some();
         if let Some(a) = addr {
             self.addr = a;
@@ -28,7 +34,7 @@ impl Viewer {
             self.code = c;
         }
         if auto && self.code.len() >= 6 && !matches!(self.state, State::Live(_)) {
-            self.start_connect();
+            self.start_connect(ctx);
         }
     }
 }
@@ -47,8 +53,16 @@ struct Live {
     texture: Option<TextureHandle>,
     frame_size: [usize; 2],
     latency: Option<u32>,
-    frames: (Instant, u32, f32),
+    /// (window start, count in window, rate of the last full window): pictures decoded, pictures shown, bytes.
+    decoded: (Instant, u32, f32),
+    shown: (Instant, u32, f32),
     kbps: (Instant, usize, f32),
+    /// Protocol version negotiated with the host (0 until known).
+    host_version: u32,
+    /// Last view size sent to the host, in physical pixels, and when.
+    view_sent: Option<([u16; 2], Instant)>,
+    /// A picture arrived that has not been painted yet.
+    fresh: bool,
     last_move: Option<(f32, f32)>,
     buttons_down: Vec<Button>,
     keyboard_active: bool,
@@ -141,13 +155,19 @@ impl Viewer {
         });
     }
 
-    fn start_connect(&mut self) {
+    fn start_connect(&mut self, ctx: &egui::Context) {
         self.save();
+        let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         let (addr, code, name) = (self.addr.clone(), self.code.clone(), self.name.clone());
         std::thread::spawn(move || {
-            let r = client::connect(&addr, &code, &name, Duration::from_secs(5))
+            let wake: client::Wake = {
+                let ctx = ctx.clone();
+                std::sync::Arc::new(move || ctx.request_repaint())
+            };
+            let r = client::connect_with_wake(&addr, &code, &name, Duration::from_secs(5), wake)
                 .map_err(|e| e.to_string());
+            ctx.request_repaint();
             if let Err(mpsc::SendError(Ok(connection))) = tx.send(r) {
                 connection.input.disconnect();
             }
@@ -188,7 +208,7 @@ impl Viewer {
                         if ui.add_enabled(ready, egui::Button::new("Connect").min_size([140.0, 30.0].into())).clicked()
                             || (ready && ui.input(|i| i.key_pressed(Key::Enter)))
                         {
-                            self.start_connect();
+                            self.start_connect(ctx);
                         }
                         if let Some(e) = error {
                             ui.add_space(12.0);
@@ -210,8 +230,12 @@ impl Viewer {
                             texture: None,
                             frame_size: [0, 0],
                             latency: None,
-                            frames: (Instant::now(), 0, 0.0),
+                            decoded: (Instant::now(), 0, 0.0),
+                            shown: (Instant::now(), 0, 0.0),
                             kbps: (Instant::now(), 0, 0.0),
+                            host_version: 0,
+                            view_sent: None,
+                            fresh: false,
                             last_move: None,
                             buttons_down: Vec::new(),
                             keyboard_active: false,
@@ -316,9 +340,10 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
         l.buttons_down.clear();
         l.keyboard_active = false;
     }
-    if l.frames.0.elapsed() >= Duration::from_secs(1) {
-        let s = l.frames.0.elapsed().as_secs_f32();
-        l.frames = (Instant::now(), 0, l.frames.1 as f32 / s);
+    if l.decoded.0.elapsed() >= Duration::from_secs(1) {
+        let s = l.decoded.0.elapsed().as_secs_f32();
+        l.decoded = (Instant::now(), 0, l.decoded.1 as f32 / s);
+        l.shown = (Instant::now(), 0, l.shown.1 as f32 / s);
         l.kbps = (Instant::now(), 0, l.kbps.1 as f32 * 8.0 / 1000.0 / s);
     }
     let mut leave = false;
@@ -335,7 +360,10 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
             ui.separator();
             ui.label(l.permission.label());
             ui.separator();
-            ui.label(format!("{:.0} fps · {:.0} kbit/s", l.frames.2, l.kbps.2));
+            ui.label(format!(
+                "{:.0} fps shown · {:.0} decoded · {:.0} kbit/s",
+                l.shown.2, l.decoded.2, l.kbps.2
+            ));
             if let Some(ms) = l.latency {
                 ui.separator();
                 ui.label(format!("{ms} ms"));
@@ -388,6 +416,10 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
+            if std::mem::take(&mut l.fresh) {
+                l.shown.1 += 1;
+            }
+            send_view_size(ctx, l, rect);
             if ctx.input(|i| i.pointer.any_pressed()) {
                 l.keyboard_active = resp.hovered();
                 if l.keyboard_active {
@@ -396,6 +428,19 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
             }
             if l.permission.allows_pointer() {
                 pointer_input(ui, l, rect, resp.hovered());
+                // The person's own pointer is replaced by the remote one while it is over the picture.
+                let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+                let over = resp.hovered() || (!l.buttons_down.is_empty() && focused);
+                if focused && over {
+                    ctx.set_cursor_icon(egui::CursorIcon::None);
+                    if l.host_version >= crate::VIEW_SIZE_VERSION {
+                        if let Some(p) = ctx.input(|i| i.pointer.latest_pos()) {
+                            if rect.contains(p) {
+                                predicted_pointer(ui.painter(), p, l.color.as_deref());
+                            }
+                        }
+                    }
+                }
             }
             if l.permission.allows_keyboard()
                 && l.keyboard_active
@@ -404,11 +449,61 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
                 keyboard_input(ctx, l);
             }
         });
-    ctx.request_repaint_after(Duration::from_millis(15));
+    // Pictures wake the UI themselves; this only refreshes the numbers in the status bar.
+    ctx.request_repaint_after(Duration::from_millis(250));
     None
 }
 
+/// Tells hosts that understand it the size (physical pixels) the picture is shown at, so they can scale
+/// before encoding. Only when it changed noticeably, at most four times a second.
+fn send_view_size(ctx: &egui::Context, l: &mut Live, rect: egui::Rect) {
+    if l.host_version < crate::VIEW_SIZE_VERSION {
+        return;
+    }
+    let ppp = ctx.pixels_per_point();
+    let size = [
+        (rect.width() * ppp).round().clamp(1.0, 65535.0) as u16,
+        (rect.height() * ppp).round().clamp(1.0, 65535.0) as u16,
+    ];
+    let due = match l.view_sent {
+        None => true,
+        Some((old, at)) => {
+            at.elapsed() >= Duration::from_millis(250)
+                && (old[0].abs_diff(size[0]) >= 8 || old[1].abs_diff(size[1]) >= 8)
+        }
+    };
+    if due && l.conn.input.send_view_size(size[0], size[1]).is_ok() {
+        l.view_sent = Some((size, Instant::now()));
+    }
+}
+
+/// An arrow in the person's seat colour at the local pointer position, drawn the moment the pointer moves
+/// (the host's own picture of it arrives a round trip later).
+fn predicted_pointer(painter: &egui::Painter, at: egui::Pos2, color: Option<&str>) {
+    let fill = color
+        .map(hex)
+        .unwrap_or(Color32::from_rgb(0x16, 0x8B, 0xFF));
+    let pts: Vec<egui::Pos2> = [
+        (0.0, 0.0),
+        (0.0, 17.0),
+        (4.2, 13.2),
+        (7.0, 19.5),
+        (9.6, 18.4),
+        (6.9, 12.3),
+        (12.3, 12.3),
+    ]
+    .iter()
+    .map(|(x, y)| at + egui::vec2(*x, *y))
+    .collect();
+    painter.add(egui::Shape::convex_polygon(
+        pts,
+        fill,
+        egui::Stroke::new(1.5, Color32::WHITE),
+    ));
+}
+
 fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
+    let mut latest: Option<(usize, usize, Vec<u8>)> = None;
     while let Ok(ev) = l.conn.events.try_recv() {
         match ev {
             ClientEvent::Waiting => {}
@@ -423,6 +518,7 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
                 l.permission = permission;
                 l.color = color;
             }
+            ClientEvent::Negotiated(v) => l.host_version = v,
             ClientEvent::Permission(p) => l.permission = p,
             ClientEvent::Frame {
                 width,
@@ -431,20 +527,23 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
                 bytes,
                 ..
             } => {
-                let img = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
-                match &mut l.texture {
-                    Some(t) => t.set(img, TextureOptions::LINEAR),
-                    None => {
-                        l.texture = Some(ctx.load_texture("remote", img, TextureOptions::LINEAR))
-                    }
-                }
-                l.frame_size = [width, height];
-                l.frames.1 += 1;
+                // latest picture wins: older ones queued behind it are never uploaded
+                latest = Some((width, height, rgba));
+                l.decoded.1 += 1;
                 l.kbps.1 += bytes;
             }
             ClientEvent::Latency(ms) => l.latency = Some(ms),
             ClientEvent::Closed(reason) => return Some(format!("Disconnected: {reason}")),
         }
+    }
+    if let Some((width, height, rgba)) = latest {
+        let img = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
+        match &mut l.texture {
+            Some(t) => t.set(img, TextureOptions::LINEAR),
+            None => l.texture = Some(ctx.load_texture("remote", img, TextureOptions::LINEAR)),
+        }
+        l.frame_size = [width, height];
+        l.fresh = true;
     }
     None
 }

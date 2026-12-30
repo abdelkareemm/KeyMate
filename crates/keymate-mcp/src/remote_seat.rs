@@ -79,7 +79,7 @@ impl RemoteSeat {
                         rgba,
                         ..
                     } => s.frame = Some((width, height, Arc::new(rgba))),
-                    ClientEvent::Latency(_) => {}
+                    ClientEvent::Latency(_) | ClientEvent::Negotiated(_) => {}
                     ClientEvent::Closed(r) => {
                         eprintln!("keymate-mcp: session closed: {r}");
                         s.closed = Some(r);

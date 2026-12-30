@@ -33,6 +33,9 @@ pub const DEFAULT_PORT: u16 = 47411;
 ///   negotiated version in `Welcome`, and ⌘ Command (VK_LWIN) as an allowed key on Mac hosts.
 pub const PROTOCOL_VERSION: u32 = 2;
 
+/// First protocol version whose hosts understand [`proto::Msg::ViewSize`].
+pub const VIEW_SIZE_VERSION: u32 = 3;
+
 /// Oldest protocol version this build still accepts.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 

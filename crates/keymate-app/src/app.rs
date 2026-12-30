@@ -457,7 +457,8 @@ impl App {
         };
         #[cfg(feature = "sdk")]
         if let Some(c) = opts.connect {
-            app.remote_viewer.prefill(Some(c.addr), c.code, c.name);
+            app.remote_viewer
+                .prefill(&cc.egui_ctx, Some(c.addr), c.code, c.name);
             app.page = Page::RemoteDesktop;
         }
         #[cfg(not(feature = "sdk"))]

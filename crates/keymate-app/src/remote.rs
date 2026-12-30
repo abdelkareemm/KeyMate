@@ -84,7 +84,8 @@ mod imp {
         let mut c = SeatClient::connect(Duration::from_secs(2)).map_err(|e| e.to_string())?;
         let info = c
             .register(
-                &format!("{name} (remote)"),
+                // the seat label already appends " (remote)" for SeatKind::Remote
+                name,
                 SeatKind::Remote,
                 Duration::from_secs(150),
             )
