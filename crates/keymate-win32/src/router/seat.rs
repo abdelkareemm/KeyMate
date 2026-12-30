@@ -172,6 +172,16 @@ pub fn strokes_for(c: char) -> Option<(u16, bool, bool, bool)> {
     Some((vk, mods & 1 != 0, mods & 2 != 0, mods & 4 != 0))
 }
 
+/// Brings a top-level window to the foreground (restoring it if minimized). True when it is foreground afterwards.
+pub fn raise_window(h: isize) -> bool {
+    super::win::force_foreground(h)
+}
+
+/// The foreground window's top-level window (0 if none).
+pub fn foreground_top() -> isize {
+    super::win::root(super::win::foreground())
+}
+
 /// Types one character with the seat's keyboard (modifiers pressed around it). False when the layout cannot type
 /// it; the caller then delivers the character another way.
 pub fn type_char(seat: u8, c: char) -> bool {

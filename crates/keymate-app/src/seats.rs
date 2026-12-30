@@ -656,6 +656,79 @@ mod imp {
         }
     }
 
+    /// Types `text` with key strokes of the seat (no fixed sleeps); characters the layout cannot type are posted.
+    fn type_strokes(seat: u8, uid: &str, text: &str, host: &Host) -> Result<(), String> {
+        for (i, c) in text.chars().enumerate() {
+            if i % 32 == 0 && paused() {
+                return Err("paused while typing".into());
+            }
+            if !inj::type_char(seat, c) {
+                host.post_text(uid, &c.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a person (not a seat) is working in the current foreground window right now.
+    #[cfg(windows)]
+    fn person_in_foreground(host: &Host) -> bool {
+        let now = util::tick_ms();
+        let fg = inj::foreground_top();
+        host.snapshot().iter().any(|p| {
+            !is_seat_user(&p.user_id)
+                && p.last_activity_ms != 0
+                && now.saturating_sub(p.last_activity_ms) < YIELD_MS
+                && root_at(p.x as i32, p.y as i32) == fg
+        })
+    }
+
+    /// Typing into a coordinated-delivery window: foreground once, exact strokes in order, foreground back.
+    #[cfg(windows)]
+    fn type_foreground_session(
+        seat: u8,
+        uid: &str,
+        text: &str,
+        top: isize,
+        host: &Host,
+    ) -> Result<SeatReply, String> {
+        let prev = inj::foreground_top();
+        if prev != top {
+            let start = Instant::now();
+            while person_in_foreground(host) {
+                if start.elapsed() >= YIELD_WAIT || paused() {
+                    return Err(
+                        "deferred: a person is using the foreground window right now; try again in a moment"
+                            .into(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if !inj::raise_window(top) {
+                return Err("could not bring the target window forward to type into it".into());
+            }
+        }
+        let typed = type_strokes(seat, uid, text, host);
+        if prev != top {
+            // Let the target take what is queued before the foreground moves away.
+            std::thread::sleep(Duration::from_millis(40));
+            if inj::foreground_top() == top && is_window(prev) {
+                inj::raise_window(prev);
+            }
+        }
+        typed.map(|()| SeatReply::Done)
+    }
+
+    #[cfg(not(windows))]
+    fn type_foreground_session(
+        _seat: u8,
+        _uid: &str,
+        _text: &str,
+        _top: isize,
+        _host: &Host,
+    ) -> Result<SeatReply, String> {
+        Err("not supported on this platform".into())
+    }
+
     /// Whether a person (not a seat) used a pointer in the window under (x, y) within [`YIELD_MS`].
     pub fn human_busy(host: &Host, x: i32, y: i32) -> bool {
         let now = util::tick_ms();
@@ -843,18 +916,19 @@ mod imp {
                         "no keyboard target yet: click into a window or claim one first".into(),
                     );
                 }
-                for c in text.chars() {
-                    if paused() {
-                        return Err("paused while typing".into());
-                    }
-                    // A background target that takes posted keys gets the character directly; key strokes
-                    // through the system input queue would pass the person's foreground window first.
-                    let s = c.to_string();
-                    if !host.type_background(&uid, &s) && !inj::type_char(seat, c) {
-                        host.post_text(&uid, &s);
-                    }
-                    std::thread::sleep(Duration::from_millis(6));
+                // A target whose keys are delivered by focus swaps (Chromium) would swap the foreground for every
+                // single key; keys sent at full speed overtake those swaps and arrive scrambled or lost. Bring the
+                // window forward once, type with plain strokes and hand the foreground back afterwards.
+                let top = host.coordinated_text_top(&uid);
+                if top != 0 {
+                    return type_foreground_session(seat, &uid, text, top, &host);
                 }
+                // A background target that takes posted keys gets the whole text directly (key strokes through
+                // the system input queue would pass the person's foreground window first).
+                if host.type_background(&uid, text) {
+                    return Ok(SeatReply::Done);
+                }
+                type_strokes(seat, &uid, text, &host)?;
                 Ok(SeatReply::Done)
             }
             SeatRequest::ListWindows => Ok(SeatReply::Windows(list_windows(&host))),

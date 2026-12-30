@@ -270,6 +270,9 @@ pub mod router {
         pub fn post_text(&self, _user: &str, _text: &str) -> bool {
             false
         }
+        pub fn coordinated_text_top(&self, _user: &str) -> isize {
+            0
+        }
         pub fn type_background(&self, _user: &str, _text: &str) -> bool {
             false
         }

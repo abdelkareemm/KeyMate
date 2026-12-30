@@ -612,6 +612,9 @@ impl RouterHandle {
         }
     }
     /// Windows-only fast path for seat typing; macOS types seat text with key events.
+    pub fn coordinated_text_top(&self, _user: &str) -> isize {
+        0
+    }
     pub fn type_background(&self, _user: &str, _text: &str) -> bool {
         false
     }

@@ -411,6 +411,14 @@ impl RouterHandle {
             .unwrap_or(false)
     }
 
+    /// The top-level window that typing for `user` has to bring to the foreground (the keyboard target's keys are
+    /// delivered by coordinated focus swaps), or 0.
+    pub fn coordinated_text_top(&self, user: &str) -> isize {
+        let user: Arc<str> = Arc::from(user);
+        self.with(move |r, _| r.coordinated_text_top(&user))
+            .unwrap_or(0)
+    }
+
     /// Types seat text into `user`'s keyboard target without going through the system input queue, when that target
     /// is a background window that takes posted keys. False = not possible now; type key strokes instead.
     pub fn type_background(&self, user: &str, text: &str) -> bool {

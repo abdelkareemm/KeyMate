@@ -757,6 +757,10 @@ impl Host {
         }
     }
     /// Types seat text into `user`'s background keyboard target directly (Windows); false = type key strokes.
+    /// The window typing for `user` must bring forward first (coordinated delivery), or 0 (Windows only).
+    pub fn coordinated_text_top(&self, user: &str) -> isize {
+        self.shared.backend.coordinated_text_top(user)
+    }
     pub fn type_background(&self, user: &str, text: &str) -> bool {
         self.shared.backend.type_background(user, text)
     }
@@ -1175,6 +1179,11 @@ mod adapter {
                 .as_ref()
                 .is_some_and(|r| r.post_text(user, text))
         }
+        pub fn coordinated_text_top(&self, user: &str) -> isize {
+            lock(&self.router)
+                .as_ref()
+                .map_or(0, |r| r.coordinated_text_top(user))
+        }
         pub fn type_background(&self, user: &str, text: &str) -> bool {
             lock(&self.router)
                 .as_ref()
@@ -1332,6 +1341,9 @@ mod adapter {
         pub fn set_user_bounds(&self, _u: &str, _b: Option<crate::config::RectD>) {}
         pub fn release_user(&self, _u: &str) {}
         pub fn set_keyboard_target(&self, _u: &str, _h: isize) {}
+        pub fn coordinated_text_top(&self, _u: &str) -> isize {
+            0
+        }
         pub fn type_background(&self, _u: &str, _t: &str) -> bool {
             false
         }

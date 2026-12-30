@@ -855,6 +855,17 @@ impl Router {
         self.users[u].key_target
     }
 
+    /// The top-level window whose foreground the user's typed text needs when its keys would be delivered by
+    /// coordinated focus swaps (Chromium and friends), or 0 when they would not. Also 0 while earlier keys of the
+    /// user are still queued.
+    pub(super) fn coordinated_text_top(&mut self, user: &Arc<str>) -> isize {
+        let u = self.user(user);
+        if self.users[u].queued > 0 || self.route(u, 0x41) != ROUTE_COORDINATED {
+            return 0;
+        }
+        self.users[u].key_top
+    }
+
     /// Posts text as WM_CHAR to a user's keyboard target (seat text the layout cannot type).
     pub(super) fn post_text(
         &mut self,
