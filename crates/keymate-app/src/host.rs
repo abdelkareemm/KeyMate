@@ -732,6 +732,11 @@ impl Host {
     pub fn collab_active(&self) -> bool {
         self.shared.collab.load(Ordering::Relaxed)
     }
+    /// True when a seat's keys belong in the shared note: the Collaboration page is open and KeyMate is in front.
+    /// A seat typing into another app (KeyMate behind it) keeps its keys there.
+    pub fn collab_takes_seat_keys(&self) -> bool {
+        self.collab_active() && crate::platform::self_is_foreground()
+    }
     /// Sends a seat's key to the shared note (seat keys never pass the physical-device observer).
     pub fn collab_key(&self, user: &str, vk: u32, shift: bool, ctrl_or_alt: bool) {
         let ch = if ctrl_or_alt {

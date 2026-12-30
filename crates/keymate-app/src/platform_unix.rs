@@ -286,6 +286,12 @@ pub fn top_window_at(x: f64, y: f64) -> isize {
     crate::os::desktop::window_at(x.round() as i32, y.round() as i32)
 }
 
+/// True while one of KeyMate's own windows is the foreground window.
+pub fn self_is_foreground() -> bool {
+    let h = crate::os::desktop::foreground_window();
+    h != 0 && window_pid(h) == std::process::id()
+}
+
 /// True while the handle names an existing window.
 pub fn window_exists(hwnd: isize) -> bool {
     hwnd != 0

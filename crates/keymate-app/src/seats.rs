@@ -924,7 +924,7 @@ mod imp {
                 }
                 Ok(SeatReply::Done)
             }
-            SeatRequest::Key { vk, down } if host.collab_active() => {
+            SeatRequest::Key { vk, down } if host.collab_takes_seat_keys() => {
                 // The Collaboration page captures every keyboard: the key goes to the shared note, not to a window.
                 let held = with(|s| {
                     s.seats.get_mut(&seat).map(|st| {
@@ -944,7 +944,7 @@ mod imp {
                 }
                 Ok(SeatReply::Done)
             }
-            SeatRequest::Type { text } if host.collab_active() => {
+            SeatRequest::Type { text } if host.collab_takes_seat_keys() => {
                 host.collab_text(&uid, text);
                 Ok(SeatReply::Done)
             }
