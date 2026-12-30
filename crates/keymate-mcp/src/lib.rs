@@ -48,6 +48,34 @@ pub trait Seat {
     fn pause_ms(&mut self, _ms: u64) {}
 }
 
+/// Types `t` through the seat: whole chunks at full speed, or paced per character with `delay_ms` / `wpm`.
+pub(crate) fn type_paced<S: Seat>(seat: &mut S, t: &str, a: &Value) -> Result<(), String> {
+    let delay = a
+        .get("delay_ms")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            a.get("wpm")
+                .and_then(Value::as_f64)
+                .filter(|w| *w > 0.0)
+                .map(|w| (12_000.0 / w).round() as u64)
+        })
+        .unwrap_or(0)
+        .min(2000);
+    if delay == 0 {
+        for chunk in chunks(t, 2000) {
+            seat.type_text(chunk)?;
+        }
+        return Ok(());
+    }
+    for (i, (at, c)) in t.char_indices().enumerate() {
+        if i > 0 {
+            seat.pause_ms(delay);
+        }
+        seat.type_text(&t[at..at + c.len_utf8()])?;
+    }
+    Ok(())
+}
+
 /// The JSON-RPC/MCP dispatcher.
 pub struct Server<S: Seat> {
     pub seat: S,
@@ -269,9 +297,7 @@ impl<S: Seat> Server<S> {
                 if t.is_empty() {
                     return Ok(vec![text("Nothing to type.")]);
                 }
-                for chunk in chunks(t, 2000) {
-                    s.type_text(chunk)?;
-                }
+                type_paced(s, t, a)?;
                 Ok(vec![text(&format!(
                     "Typed {} characters into your keyboard target.",
                     t.chars().count()
@@ -544,7 +570,7 @@ pub fn tool_list() -> Vec<Value> {
             "inputSchema": schema(json!({"amount": num("Wheel notches, default -3 (down)."), "horizontal": {"type": "boolean"}, "x": num("Screen x (optional)."), "y": num("Screen y (optional).")}), &[])}),
         json!({"name": "type_text", "title": "Type text",
             "description": "Type Unicode text into your keyboard target (the window you last clicked or claimed), without disturbing other people's typing.",
-            "inputSchema": schema(json!({"text": {"type": "string"}}), &["text"])}),
+            "inputSchema": schema(json!({"text": {"type": "string"}, "wpm": json!({"type":"integer","description":"Optional typing speed in words per minute (5 characters per word); default is as fast as the target accepts."}), "delay_ms": json!({"type":"integer","description":"Optional pause between characters in milliseconds (overrides wpm)."})}), &["text"])}),
         json!({"name": "key", "title": "Press keys",
             "description": "Press a key or combination on your keyboard, e.g. \"enter\", \"tab\", \"ctrl+s\", \"ctrl+shift+t\", \"alt+f4\", \"down\".",
             "inputSchema": schema(json!({"keys": {"type": "string"}, "repeat": num("Press it this many times (default 1).")}), &["keys"])}),

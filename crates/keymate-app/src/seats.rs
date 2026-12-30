@@ -1089,7 +1089,72 @@ mod imp {
                 .unwrap_or("automation failed")
                 .to_string());
         }
+        if req.get("op").and_then(serde_json::Value::as_str) == Some("act") {
+            after_act(uid, &req, &v, host)?;
+        }
         Ok(v)
+    }
+
+    /// What an element action means for the seat's input: the window of the element becomes the keyboard target (a
+    /// click or focus inside a page must move typing there, away from e.g. the address bar), and a pointer click
+    /// that would land in a different window on top of it is never sent: the target is brought forward first
+    /// (after people using the foreground window are given time) or the action fails with a clear message.
+    #[cfg(windows)]
+    fn after_act(
+        uid: &str,
+        req: &serde_json::Value,
+        v: &serde_json::Value,
+        host: &Host,
+    ) -> Result<(), String> {
+        let action = req
+            .get("action")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let h = v
+            .get("hwnd")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0) as isize;
+        if h == 0
+            || action == "scroll_to"
+            || !is_window(h)
+            || util::window_pid(h) == std::process::id()
+        {
+            return Ok(());
+        }
+        let top = util::root(h);
+        let used = v
+            .get("used")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let focused = v.get("focused").and_then(serde_json::Value::as_bool) == Some(true);
+        let pointer = used == "pointer" || (used == "keyboard" && !focused);
+        if pointer {
+            let px = v.get("x").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+            let py = v.get("y").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+            if root_at(px, py) != top {
+                let start = Instant::now();
+                while person_in_foreground(host) && inj::foreground_top() != top {
+                    if start.elapsed() >= YIELD_WAIT || paused() {
+                        return Err("deferred: that window is covered and a person is using the foreground window right now; try again in a moment".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                inj::raise_window(top);
+                let t0 = Instant::now();
+                while root_at(px, py) != top && t0.elapsed() < Duration::from_millis(400) {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                let over = root_at(px, py);
+                if over != top {
+                    return Err(format!(
+                        "that element is covered by \"{}\" and the window could not be brought forward; use activate_window or move the other window",
+                        util::window_title(over)
+                    ));
+                }
+            }
+        }
+        host.set_keyboard_target(uid, top);
+        Ok(())
     }
 
     #[cfg(not(windows))]

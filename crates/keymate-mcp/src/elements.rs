@@ -85,6 +85,11 @@ fn used(v: &Value) -> &str {
     v.get("used").and_then(Value::as_str).unwrap_or("")
 }
 
+/// The seat focused the element itself (UIA focus): no pointer click is needed or wanted.
+fn focused(v: &Value) -> bool {
+    used(v) == "focus" || v.get("focused").and_then(Value::as_bool) == Some(true)
+}
+
 fn centre(v: &Value) -> Option<(i32, i32)> {
     Some((int(v, "x")?, int(v, "y")?))
 }
@@ -201,7 +206,7 @@ impl<S: Seat> Server<S> {
             "click_element" => {
                 let v = self.act_ref(a, "click", json!({}))?;
                 let c = centre(&v);
-                if used(&v) == "pointer" {
+                if used(&v) == "pointer" && !focused(&v) {
                     self.pointer_click(a, c)?;
                 } else if let Some((x, y)) = c {
                     let _ = self.seat.move_to(x, y); // show where it happened
@@ -210,7 +215,13 @@ impl<S: Seat> Server<S> {
             }
             "focus" => {
                 let v = self.act_ref(a, "focus", json!({}))?;
-                self.pointer_click(a, centre(&v))?;
+                if focused(&v) {
+                    if let Some((x, y)) = centre(&v) {
+                        let _ = self.seat.move_to(x, y);
+                    }
+                } else {
+                    self.pointer_click(a, centre(&v))?;
+                }
                 Ok(vec![text(&format!("Focused {r}."))])
             }
             "scroll_to" => {
@@ -242,16 +253,17 @@ impl<S: Seat> Server<S> {
                 let how = used(&v).to_string();
                 if how == "keyboard" || how == "pointer" || enter {
                     // real typing (or Enter) needs the element focused: click it with the seat pointer first
-                    let c = centre(&v);
-                    self.pointer_click(&json!({"settle_ms": a.get("settle_ms")}), c)?;
+                    // (a field the seat focused through UIA needs no click, and none can land in a covering window)
+                    if !focused(&v) {
+                        let c = centre(&v);
+                        self.pointer_click(&json!({"settle_ms": a.get("settle_ms")}), c)?;
+                    }
                 }
                 if how == "keyboard" || how == "pointer" {
                     if clear {
                         press_combo(&mut self.seat, &parse_combo("ctrl+a")?)?;
                     }
-                    for ch in super::chunks(t, 2000) {
-                        self.seat.type_text(ch)?;
-                    }
+                    super::type_paced(&mut self.seat, t, a)?;
                 } else if let Some((x, y)) = centre(&v) {
                     let _ = self.seat.move_to(x, y);
                 }
@@ -496,8 +508,8 @@ pub(crate) fn tool_defs() -> Vec<Value> {
             "description": "Click an element by ref. Uses its Invoke/Toggle/Select/Expand action when it has one (instant, works even when covered); otherwise clicks its centre with your own pointer. Your pointer moves to it either way.",
             "inputSchema": schema(json!({"ref": r, "button": {"type": "string", "enum": ["left", "right", "middle"]}, "count": n("1, 2 or 3 clicks (pointer clicks only)."), "mode": {"type": "string", "enum": ["auto", "pointer"], "description": "pointer = always a real click at the centre (e.g. to right-click or double-click)."}, "observe": observe}), &["ref"])}),
         json!({"name": "type_into", "title": "Type into element",
-            "description": "Put text into an input by ref: sets its value directly when possible, otherwise clicks it and types with your keyboard. clear replaces the existing text; enter presses Enter afterwards (submit a search or form).",
-            "inputSchema": schema(json!({"ref": r, "text": {"type": "string"}, "clear": {"type": "boolean"}, "enter": {"type": "boolean"}, "mode": {"type": "string", "enum": ["auto", "keyboard"], "description": "keyboard = always real key strokes."}, "observe": observe}), &["ref", "text"])}),
+            "description": "Put text into an input by ref: sets its value directly when possible, otherwise focuses it and types with your keyboard. Works on windows that are covered by others and needs no earlier click. clear replaces the existing text; enter presses Enter afterwards (submit a search or form). Optional wpm or delay_ms paces the typing.",
+            "inputSchema": schema(json!({"ref": r, "text": {"type": "string"}, "wpm": n("Optional typing speed in words per minute."), "delay_ms": n("Optional pause between characters (ms)."), "clear": {"type": "boolean"}, "enter": {"type": "boolean"}, "mode": {"type": "string", "enum": ["auto", "keyboard"], "description": "keyboard = always real key strokes."}, "observe": observe}), &["ref", "text"])}),
         json!({"name": "select_option", "title": "Select option",
             "description": "Choose an item of a dropdown/combo box/list by its visible text.",
             "inputSchema": schema(json!({"ref": r, "option": {"type": "string"}, "observe": observe}), &["ref", "option"])}),

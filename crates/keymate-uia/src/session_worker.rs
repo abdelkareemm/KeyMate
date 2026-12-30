@@ -154,7 +154,14 @@ impl Session {
     pub fn handle(&mut self, req: &Value) -> Value {
         match req["op"].as_str().unwrap_or("") {
             "snapshot" => self.snapshot(req),
-            "act" => self.act(req),
+            "act" => {
+                let mut r = self.act(req);
+                if r["ok"] == true && self.last_hwnd != 0 {
+                    // the window the ref belongs to (the table holds one snapshot): lets the app target it
+                    r["hwnd"] = json!(self.last_hwnd);
+                }
+                r
+            }
             "ping" => json!({"ok": true}),
             other => err(format!("unknown ui op {other:?}")),
         }
@@ -366,7 +373,15 @@ impl Session {
                     err(format!("e{id} cannot be scrolled into view; scroll its container with the scroll tool"))
                 }
             }
-            "focus" => pointer(&rect, "focus by clicking the element with the seat pointer"),
+            "focus" => {
+                // Real UIA focus reaches elements a pointer cannot (offscreen, tiny or covered inputs) and moves the
+                // page's focus without a click.
+                if unsafe { e.SetFocus() }.is_ok() {
+                    let (x, y) = rect.centre();
+                    return json!({"ok": true, "used": "focus", "focused": true, "x": x, "y": y});
+                }
+                pointer(&rect, "focus by clicking the element with the seat pointer")
+            }
             "click" => {
                 // offscreen: bring it on screen first so a pointer click lands
                 if unsafe { e.CurrentIsOffscreen() }
@@ -382,6 +397,15 @@ impl Session {
                 }
                 if req["mode"].as_str() == Some("pointer") {
                     return pointer(&rect, "pointer requested");
+                }
+                // still offscreen (a hidden input): no pointer can reach it, focus it instead
+                if unsafe { e.CurrentIsOffscreen() }
+                    .map(|b| b.as_bool())
+                    .unwrap_or(false)
+                    && unsafe { e.SetFocus() }.is_ok()
+                {
+                    let (x, y) = rect.centre();
+                    return json!({"ok": true, "used": "focus", "focused": true, "x": x, "y": y});
                 }
                 let (x, y) = rect.centre();
                 let done = |used: &str| json!({"ok": true, "used": used, "x": x, "y": y});
@@ -454,7 +478,9 @@ impl Session {
                     }
                 }
                 let (x, y) = rect.centre();
-                json!({"ok": true, "used": "keyboard", "x": x, "y": y})
+                // focus the field itself: no pointer click needed (and none can land in a window on top)
+                let focused = unsafe { e.SetFocus() }.is_ok();
+                json!({"ok": true, "used": "keyboard", "focused": focused, "x": x, "y": y})
             }
             "select_option" => {
                 self.select_option(e, req["value"].as_str().unwrap_or(""), id, &rect)
