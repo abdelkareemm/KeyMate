@@ -112,6 +112,63 @@ pub mod icon {
 /// Subset of Lucide (ISC, `assets/LICENSE-lucide.txt`) mapped to the [`icon`] code points.
 pub const ICON_FONT: &[u8] = include_bytes!("../assets/keymate-icons.ttf");
 
+/// Index of the face in a TrueType/OpenType collection (`.ttc`) whose subfamily name is `subfamily`
+/// (name ID 17, else 2; Windows UTF-16 or Mac Roman records).
+fn collection_face(b: &[u8], subfamily: &str) -> Option<u32> {
+    let u16_at = |o: usize| Some(u16::from_be_bytes(b.get(o..o + 2)?.try_into().ok()?));
+    let u32_at = |o: usize| Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?));
+    if b.get(0..4)? != b"ttcf" {
+        return None;
+    }
+    let count = u32_at(8)?.min(256);
+    for face in 0..count {
+        let dir = u32_at(12 + 4 * face as usize)? as usize;
+        let tables = u16_at(dir + 4)? as usize;
+        let Some(name) = (0..tables).find_map(|t| {
+            let rec = dir + 12 + 16 * t;
+            (b.get(rec..rec + 4)? == b"name").then(|| u32_at(rec + 8))?
+        }) else {
+            continue;
+        };
+        let name = name as usize;
+        let (n, strings) = (
+            u16_at(name + 2)? as usize,
+            name + u16_at(name + 4)? as usize,
+        );
+        let mut found: [Option<String>; 2] = [None, None];
+        for r in 0..n.min(1024) {
+            let rec = name + 6 + 12 * r;
+            let (platform, id) = (u16_at(rec)?, u16_at(rec + 6)?);
+            let slot = match id {
+                17 => 0,
+                2 => 1,
+                _ => continue,
+            };
+            let (len, off) = (u16_at(rec + 8)? as usize, u16_at(rec + 10)? as usize);
+            let raw = b.get(strings + off..strings + off + len)?;
+            let text = match platform {
+                0 | 3 => String::from_utf16_lossy(
+                    &raw.chunks_exact(2)
+                        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                        .collect::<Vec<_>>(),
+                ),
+                1 => raw.iter().map(|&c| c as char).collect(),
+                _ => continue,
+            };
+            found[slot].get_or_insert(text);
+        }
+        if found
+            .iter()
+            .flatten()
+            .next()
+            .is_some_and(|f| f == subfamily)
+        {
+            return Some(face);
+        }
+    }
+    None
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let load = |name: &str| std::fs::read(crate::platform::font_path(name)).ok();
@@ -151,6 +208,26 @@ pub fn install_fonts(ctx: &egui::Context) {
         FontFamily::Monospace,
         true,
     );
+    // San Francisco ships only as a variable font, which egui draws at its default (regular) weight, so
+    // headings lost their weight on macOS. Take a real Medium face from Helvetica Neue for the semibold family.
+    if cfg!(target_os = "macos") {
+        let path = "/System/Library/Fonts/HelveticaNeue.ttc";
+        if let Some((bytes, index)) = std::fs::read(path)
+            .ok()
+            .and_then(|b| collection_face(&b, "Medium").map(|i| (b, i)))
+        {
+            let mut data = egui::FontData::from_owned(bytes);
+            data.index = index;
+            fonts
+                .font_data
+                .insert("mac-medium".into(), std::sync::Arc::new(data));
+            fonts
+                .families
+                .entry(FontFamily::Name(SEMIBOLD.into()))
+                .or_default()
+                .insert(0, "mac-medium".into());
+        }
+    }
     // Bundled icon font first: macOS has no Segoe icon font, so every icon rendered as a box there.
     fonts.font_data.insert(
         "keymate-icons".into(),
@@ -642,4 +719,18 @@ pub fn color_swatch(
     });
     resp.on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn collection_face_finds_named_faces() {
+        assert_eq!(super::collection_face(b"not a collection", "Regular"), None);
+        // Nirmala.ttc ships with Windows and holds Regular, Bold and other faces.
+        if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\Nirmala.ttc") {
+            let bold = super::collection_face(&b, "Bold").expect("bold face");
+            let regular = super::collection_face(&b, "Regular").expect("regular face");
+            assert_ne!(bold, regular);
+        }
+    }
 }

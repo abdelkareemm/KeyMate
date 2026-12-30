@@ -68,6 +68,53 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     out
 }
 
+/// Menu-bar (template) artwork: the same two pointers in black on transparent, no tile, so macOS can tint
+/// it for light/dark menu bars. The back pointer is drawn hollow so the two stay distinct in one colour.
+#[allow(dead_code)]
+pub fn template_rgba(size: u32) -> Vec<u8> {
+    use keymate_overlay::{Canvas, Rgba};
+    let s = size as f32;
+    let mut c = Canvas::new(size as usize, size as usize);
+    let arrow: [(f32, f32); 7] = [
+        (0.0, 0.0),
+        (0.0, 0.74),
+        (0.18, 0.57),
+        (0.30, 0.84),
+        (0.42, 0.79),
+        (0.30, 0.52),
+        (0.54, 0.52),
+    ];
+    let pts = |ox: f32, oy: f32, k: f32| -> Vec<(f32, f32)> {
+        arrow
+            .iter()
+            .map(|(x, y)| (ox + x * k * s, oy + y * k * s))
+            .collect()
+    };
+    let w = (s * 0.07).max(1.0);
+    c.polygon(
+        &pts(s * 0.49, s * 0.28, 0.70),
+        Rgba::BLACK.with_alpha(0.0),
+        Some((Rgba::BLACK, w)),
+    );
+    // Clear a margin around the front pointer so the hollow one reads as behind it.
+    let front = pts(s * 0.13, s * 0.12, 0.86);
+    c.polygon(&front, Rgba::WHITE, Some((Rgba::WHITE, w * 2.2)));
+    let mut out = Vec::with_capacity(c.px.len() * 4);
+    for p in &c.px {
+        // Premultiplied: white (the cleared margin) adds red, black ink does not.
+        let ink = ((p >> 24) & 0xFF).saturating_sub((p >> 16) & 0xFF);
+        out.extend_from_slice(&[0, 0, 0, ink as u8]);
+    }
+    // Front pointer: solid ink over the cleared margin.
+    let mut f = Canvas::new(size as usize, size as usize);
+    f.polygon(&front, Rgba::BLACK, None);
+    for (i, p) in f.px.iter().enumerate() {
+        let a = ((p >> 24) & 0xFF) as u8;
+        out[i * 4 + 3] = out[i * 4 + 3].max(a);
+    }
+    out
+}
+
 /// A Windows .ico holding 32-bit DIB images of the given sizes (used by build.rs, which includes this file).
 #[allow(dead_code)]
 pub fn ico_bytes(sizes: &[u32]) -> Vec<u8> {

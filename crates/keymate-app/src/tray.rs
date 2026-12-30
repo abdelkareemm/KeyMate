@@ -145,7 +145,16 @@ pub fn menu(s: &TrayState) -> Vec<MenuEntry> {
         false,
         true,
     ));
-    m.push(item(ID_EXIT, "Exit KeyMate", false, true));
+    m.push(item(
+        ID_EXIT,
+        if cfg!(target_os = "macos") {
+            "Quit KeyMate"
+        } else {
+            "Exit KeyMate"
+        },
+        false,
+        true,
+    ));
     m
 }
 
@@ -237,7 +246,7 @@ mod other {
             let initial = TrayState::default();
             let item = StatusItem::start(
                 &tip_text(&initial),
-                crate::icon::icon_rgba(36),
+                crate::icon::template_rgba(36),
                 36,
                 Box::new(on_event),
             )

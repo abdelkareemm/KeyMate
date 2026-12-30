@@ -150,9 +150,23 @@ impl std::fmt::Display for Chord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (bit, name) in [
             (MOD_CTRL, "Ctrl"),
-            (MOD_ALT, "Alt"),
+            (
+                MOD_ALT,
+                if cfg!(target_os = "macos") {
+                    "Option"
+                } else {
+                    "Alt"
+                },
+            ),
             (MOD_SHIFT, "Shift"),
-            (MOD_WIN, "Win"),
+            (
+                MOD_WIN,
+                if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Win"
+                },
+            ),
         ] {
             if self.mods & bit != 0 {
                 write!(f, "{name}+")?;
@@ -200,10 +214,10 @@ impl Chord {
                 return None;
             }
             let bit = match t.to_ascii_uppercase().as_str() {
-                "CTRL" | "CONTROL" => Some(MOD_CTRL),
-                "ALT" => Some(MOD_ALT),
-                "SHIFT" => Some(MOD_SHIFT),
-                "WIN" | "WINDOWS" | "META" => Some(MOD_WIN),
+                "CTRL" | "CONTROL" | "⌃" => Some(MOD_CTRL),
+                "ALT" | "OPTION" | "OPT" | "⌥" => Some(MOD_ALT),
+                "SHIFT" | "⇧" => Some(MOD_SHIFT),
+                "WIN" | "WINDOWS" | "META" | "CMD" | "COMMAND" | "⌘" => Some(MOD_WIN),
                 _ => None,
             };
             if let Some(b) = bit {

@@ -119,6 +119,15 @@ pub fn hide_pointer_label() -> &'static str {
 }
 
 /// Where the tray lives.
+/// An example personal shortcut, in the OS's modifier names.
+pub fn shortcut_example() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Ctrl+Option+L"
+    } else {
+        "Ctrl+Alt+L"
+    }
+}
+
 pub fn tray_area() -> &'static str {
     if cfg!(target_os = "macos") {
         "menu bar"

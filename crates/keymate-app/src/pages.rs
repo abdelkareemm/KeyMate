@@ -2715,7 +2715,7 @@ impl App {
                 self.routing_changed();
             }
             ui.label(
-                RichText::new("Only the person who tapped sees their pointer pulse, with their name. Ctrl used in shortcuts or with a click never triggers it. \"Find my pointer\" can also be a personal shortcut, and the tray has \"Show everyone's pointer\".")
+                RichText::new(format!("Only the person who tapped sees their pointer pulse, with their name. Ctrl used in shortcuts or with a click never triggers it. \"Find my pointer\" can also be a personal shortcut, and the {} menu has \"Show everyone's pointer\".", crate::platform_text::tray_area()))
                     .size(12.5)
                     .color(p.muted),
             );
@@ -2822,7 +2822,7 @@ impl App {
                     ui.add_space(18.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut text)
-                            .hint_text("e.g. Ctrl+Alt+L")
+                            .hint_text(format!("e.g. {}", crate::platform_text::shortcut_example()))
                             .desired_width(150.0),
                     );
                     theme::combo(ui, ("sc-action", &prof.id), 200.0, &mut idx, &actions);
@@ -2839,9 +2839,12 @@ impl App {
                     .clicked();
                     if !text.trim().is_empty() && parsed.is_none() {
                         ui.label(
-                            RichText::new("Use modifiers plus one key, like Ctrl+Alt+L.")
-                                .size(12.0)
-                                .color(p.warning),
+                            RichText::new(format!(
+                                "Use modifiers plus one key, like {}.",
+                                crate::platform_text::shortcut_example()
+                            ))
+                            .size(12.0)
+                            .color(p.warning),
                         );
                     }
                 });

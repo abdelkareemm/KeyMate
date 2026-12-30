@@ -6,7 +6,7 @@ use crate::config::RectD;
 use crate::logic::Monitor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub const WINDOW_TITLE: &str = "KeyMate";
 /// Tray / menu-bar emergency item.
@@ -62,17 +62,36 @@ fn q(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// macOS appearance (`AppleInterfaceStyle == Dark`).
+/// macOS appearance (`AppleInterfaceStyle == Dark`). Called every frame, so the answer comes from a
+/// background thread that re-reads it every two seconds instead of starting `defaults` on the UI thread.
 pub fn system_prefers_dark() -> bool {
-    Command::new("defaults")
-        .args(["read", "-g", "AppleInterfaceStyle"])
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .eq_ignore_ascii_case("dark")
-        })
-        .unwrap_or(false)
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static DARK: AtomicU8 = AtomicU8::new(2); // 2 = not read yet
+    fn read() -> bool {
+        Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .eq_ignore_ascii_case("dark")
+            })
+            .unwrap_or(false)
+    }
+    match DARK.load(Ordering::Relaxed) {
+        2 => {
+            let now = read();
+            DARK.store(now as u8, Ordering::Relaxed);
+            let _ = std::thread::Builder::new()
+                .name("appearance".into())
+                .spawn(|| loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    DARK.store(read() as u8, Ordering::Relaxed);
+                });
+            now
+        }
+        v => v == 1,
+    }
 }
 
 const AGENT_LABEL: &str = "com.keymate.app";
@@ -111,6 +130,11 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         };
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let shown = exe.display().to_string();
+    // A copy run from the DMG or from Gatekeeper's randomised read-only copy disappears after this session.
+    if shown.starts_with("/Volumes/") || shown.contains("/AppTranslocation/") {
+        return Err("Move KeyMate to the Applications folder and open it from there first, so it can start at login.".into());
+    }
     let plist = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{AGENT_LABEL}</string>\n  <key>ProgramArguments</key><array><string>{}</string><string>--safe</string></array>\n  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n",
         xml_escape(&exe.display().to_string())
@@ -167,8 +191,22 @@ pub fn file_dialog(
         .map(PathBuf::from)
 }
 
-/// (working set MB, private MB, total CPU ms).
+/// (working set MB, private MB, total CPU ms). Diagnostics asks ten times a second; `ps` is a process
+/// start on the UI thread, so the answer is reused for half a second.
 pub fn process_metrics() -> (f64, f64, f64) {
+    static LAST: Mutex<Option<(std::time::Instant, (f64, f64, f64))>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((at, m)) = *last {
+        if at.elapsed() < std::time::Duration::from_millis(500) {
+            return m;
+        }
+    }
+    let m = read_process_metrics();
+    *last = Some((std::time::Instant::now(), m));
+    m
+}
+
+fn read_process_metrics() -> (f64, f64, f64) {
     let out = Command::new("ps")
         .args(["-o", "rss=,time=", "-p", &std::process::id().to_string()])
         .output();

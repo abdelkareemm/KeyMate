@@ -84,13 +84,29 @@ cp README.md "$volume/README.md"
 cat >"$volume/First open.txt" <<'TXT'
 KeyMate is not notarized by Apple, so macOS blocks it the first time.
 
-1. Drag KeyMate to Applications. (Remote Desktop, for joining another computer, is a page inside KeyMate.)
-2. Right-click (or Control-click) the app and choose Open, then Open again.
+1. Drag KeyMate onto Applications. (Remote Desktop, for joining another computer, is a page inside KeyMate.)
+2. Open KeyMate from Applications. When macOS says it cannot check it, click Done, then open
+   System Settings > Privacy & Security, scroll down and click "Open Anyway" next to KeyMate.
+   (On macOS 14 and earlier you can instead Control-click the app and choose Open.)
    Or run in Terminal:  xattr -dr com.apple.quarantine /Applications/KeyMate.app
-3. In System Settings > Privacy & Security, allow KeyMate in Accessibility and Input Monitoring
-   (and Screen Recording if remote people join this Mac), then restart KeyMate.
+3. KeyMate's setup asks for Accessibility and Input Monitoring (and Screen Recording if remote people
+   join this Mac). Turn KeyMate on in each, then reopen KeyMate.
 
-Emergency restore: Ctrl+Option+F11.
+KeyMate lives in the menu bar while it runs. Emergency restore: Ctrl+Option+F11.
+
+To update: download the new DMG and drag KeyMate onto Applications again (Replace); settings and
+permissions are kept. KeyMate can also update itself from Settings > Updates.
+TXT
+cat >"$volume/Uninstall.txt" <<'TXT'
+To remove KeyMate from this Mac:
+
+1. Click the KeyMate icon in the menu bar and choose Quit KeyMate.
+2. Drag /Applications/KeyMate.app to the Trash.
+3. Optional, to remove its settings and logs too, run in Terminal:
+     rm -rf ~/Library/Application\ Support/KeyMate
+     launchctl bootout gui/$(id -u)/com.keymate.app 2>/dev/null; rm -f ~/Library/LaunchAgents/com.keymate.app.plist
+4. Optional: remove KeyMate from System Settings > Privacy & Security > Accessibility,
+   Input Monitoring and Screen Recording (select it, click -).
 TXT
 
 hdiutil create -volname "KeyMate $version" -srcfolder "$volume" -fs HFS+ -format UDZO -ov \
@@ -101,7 +117,7 @@ hdiutil verify "$dist/KeyMate-macOS-universal.dmg"
 zipdir="$stage/zip"
 mkdir -p "$zipdir"
 cp -R "$volume/KeyMate.app" "$zipdir/"
-cp "$volume/First open.txt" "$zipdir/"
+cp "$volume/First open.txt" "$volume/Uninstall.txt" "$zipdir/"
 ditto -c -k --sequesterRsrc "$zipdir" "$dist/KeyMate-macOS-universal.zip"
 
 (cd "$dist" && shasum -a 256 KeyMate-macOS-universal.dmg KeyMate-macOS-universal.zip >SHA256SUMS-macOS.txt)

@@ -1,7 +1,7 @@
 //! Native AppKit menu-bar status item. All methods run on the application main thread.
 pub use keymate_platform::tray::{MenuEntry, TrayCallback, TrayEvent};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, ClassType, MainThreadMarker};
-use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSSize, NSString};
 use std::cell::RefCell;
 thread_local! {static CALLBACK:RefCell<Option<TrayCallback>>=RefCell::default();}
 objc2::define_class!(
@@ -53,11 +53,40 @@ fn build_menu(entries: &[MenuEntry], target: &AnyObject) -> Retained<AnyObject> 
         menu
     }
 }
+/// An 18-point template image from straight-alpha RGBA at `size` pixels (36 = @2x), so the menu bar
+/// draws it sharp on Retina and tints it for light and dark menu bars.
+fn template_image(rgba: &[u8], size: u32) -> Option<Retained<AnyObject>> {
+    let n = size as usize;
+    if size == 0 || rgba.len() != n * n * 4 {
+        return None;
+    }
+    unsafe {
+        let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSBitmapImageRep), alloc];
+        let color = NSString::from_str("NSDeviceRGBColorSpace");
+        // bitmapFormat 2 = NSBitmapFormatAlphaNonpremultiplied.
+        let rep: Option<Retained<AnyObject>> = msg_send![alloc,initWithBitmapDataPlanes:std::ptr::null_mut::<*mut u8>(),pixelsWide:n as isize,pixelsHigh:n as isize,bitsPerSample:8isize,samplesPerPixel:4isize,hasAlpha:true,isPlanar:false,colorSpaceName:&*color,bitmapFormat:2usize,bytesPerRow:(n*4) as isize,bitsPerPixel:32isize];
+        let rep = rep?;
+        let dst: *mut u8 = msg_send![&*rep, bitmapData];
+        if dst.is_null() {
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(rgba.as_ptr(), dst, rgba.len());
+        let points = 18.0f64;
+        let _: () = msg_send![&*rep, setSize: NSSize::new(points, points)];
+        let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+        let image: Retained<AnyObject> =
+            msg_send![alloc, initWithSize: NSSize::new(points, points)];
+        let _: () = msg_send![&*image, addRepresentation:&*rep];
+        let _: () = msg_send![&*image, setTemplate: true];
+        Some(image)
+    }
+}
+
 impl StatusItem {
     pub fn start(
         tooltip: &str,
-        _icon_rgba: Vec<u8>,
-        _size: u32,
+        icon_rgba: Vec<u8>,
+        size: u32,
         on_event: TrayCallback,
     ) -> super::Result<Self> {
         if MainThreadMarker::new().is_none() {
@@ -69,7 +98,15 @@ impl StatusItem {
             let alloc: objc2::rc::Allocated<AnyObject> = msg_send![MenuTarget::class(), alloc];
             let target: Retained<AnyObject> = msg_send![alloc, init];
             let button: *mut AnyObject = msg_send![&*item, button];
-            let _: () = msg_send![button,setTitle:&*NSString::from_str("KeyMate")];
+            match template_image(&icon_rgba, size) {
+                Some(image) => {
+                    let _: () = msg_send![button, setImage:&*image];
+                    let _: () = msg_send![button, setTitle:&*NSString::from_str("")];
+                }
+                None => {
+                    let _: () = msg_send![button,setTitle:&*NSString::from_str("KeyMate")];
+                }
+            }
             CALLBACK.with(|c| *c.borrow_mut() = Some(on_event));
             let result = Self { item, target };
             result.set_tooltip(tooltip);

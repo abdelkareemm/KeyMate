@@ -259,11 +259,15 @@ impl Handle {
             if count==0{mlog!("overlay","no screens");return;}
             let screen:*mut AnyObject=msg_send![screens,objectAtIndex:0usize];
             let main:NSRect=msg_send![screen,frame];
+            // Draw at the sharpest screen's pixel density (2 on Retina) and size the window in points.
+            let mut scale:f64=1.0;
+            for i in 0..count{let sc:*mut AnyObject=msg_send![screens,objectAtIndex:i];let f:f64=msg_send![sc,backingScaleFactor];if f.is_finite(){scale=scale.max(f.min(4.0));}}
             for f in frames.iter().filter(|f|f.visible){
                 let label_px=(f.style.size*0.46).clamp(11.0,22.0).round() as f64;
-                let label=if f.style.label.is_empty(){None}else{text_mask(&f.style.label.chars().take(64).collect::<String>(),label_px)};
-                let sprite=keymate_overlay::sprite::render(&f.style,1.0,&keymate_overlay::SpriteState{pressed:f.buttons!=0,ripple:located.1.get(&f.id).map(|t|(t.elapsed().as_secs_f32()/0.36).min(1.0)),locate:located.0.get(&f.id).map(|t|t.elapsed().as_secs_f32().min(1.0)),..Default::default()},label.as_ref());
-                let rect=NSRect::new(NSPoint::new(f.x-sprite.hot_x as f64,main.size.height-f.y-sprite.canvas.height as f64+sprite.hot_y as f64),NSSize::new(sprite.canvas.width as f64,sprite.canvas.height as f64));
+                let label=if f.style.label.is_empty(){None}else{text_mask(&f.style.label.chars().take(64).collect::<String>(),label_px*scale)};
+                let sprite=keymate_overlay::sprite::render(&f.style,scale as f32,&keymate_overlay::SpriteState{pressed:f.buttons!=0,ripple:located.1.get(&f.id).map(|t|(t.elapsed().as_secs_f32()/0.36).min(1.0)),locate:located.0.get(&f.id).map(|t|t.elapsed().as_secs_f32().min(1.0)),..Default::default()},label.as_ref());
+                let (pw,ph)=(sprite.canvas.width as f64/scale,sprite.canvas.height as f64/scale);
+                let rect=NSRect::new(NSPoint::new(f.x-sprite.hot_x as f64/scale,main.size.height-f.y-ph+sprite.hot_y as f64/scale),NSSize::new(pw,ph));
                 let w=windows.entry(f.id.clone()).or_insert_with(||{
                     let alloc:objc2::rc::Allocated<AnyObject>=msg_send![PointerWindow::class(),alloc];
                     let w:Retained<AnyObject>=msg_send![alloc,initWithContentRect:rect,styleMask:0usize,backing:2usize,defer:false];
@@ -288,8 +292,9 @@ impl Handle {
                 let dst:*mut u8=msg_send![&*rep,bitmapData];
                 if dst.is_null(){continue;}
                 for (i,p) in sprite.canvas.px.iter().enumerate(){let b=p.to_le_bytes();std::ptr::copy_nonoverlapping([b[2],b[1],b[0],b[3]].as_ptr(),dst.add(i*4),4);}
-                let image_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSImage),alloc];let image:Retained<AnyObject>=msg_send![image_alloc,initWithSize:NSSize::new(sprite.canvas.width as f64,sprite.canvas.height as f64)];let _:()=msg_send![&*image,addRepresentation:&*rep];
-                let view_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSImageView),alloc];let view:Retained<AnyObject>=msg_send![view_alloc,initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(sprite.canvas.width as f64,sprite.canvas.height as f64))];let _:()=msg_send![&*view,setImage:&*image];
+                let image_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSImage),alloc];let _:()=msg_send![&*rep,setSize:NSSize::new(pw,ph)];
+                let image:Retained<AnyObject>=msg_send![image_alloc,initWithSize:NSSize::new(pw,ph)];let _:()=msg_send![&*image,addRepresentation:&*rep];
+                let view_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSImageView),alloc];let view:Retained<AnyObject>=msg_send![view_alloc,initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(pw,ph))];let _:()=msg_send![&*view,setImageScaling:1usize];let _:()=msg_send![&*view,setImage:&*image];
                 let container_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSView),alloc];
                 let container:Retained<AnyObject>=msg_send![container_alloc,initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),rect.size)];
                 let _:()=msg_send![&*container,addSubview:&*view];
