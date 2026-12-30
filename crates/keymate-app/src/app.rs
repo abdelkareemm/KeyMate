@@ -971,7 +971,12 @@ impl App {
         };
         let who = self.person_name(&d.user);
         let owner = self.person_name(&d.owner);
-        let app = d.exe.rsplit('\\').next().unwrap_or(&d.exe).to_string();
+        let app = d
+            .exe
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(&d.exe)
+            .to_string();
         let restricted = crate::ownership::snapshot()
             .owner_of(d.window, &d.exe)
             .is_some_and(|(_, r)| r);

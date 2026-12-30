@@ -1483,7 +1483,7 @@ impl App {
                             egui::Label::new(theme::semibold(&w.title, 13.5).color(p.text))
                                 .truncate(),
                         );
-                        let exe = w.exe.rsplit('\\').next().unwrap_or(&w.exe).to_string();
+                        let exe = w.exe.rsplit(['\\', '/']).next().unwrap_or(&w.exe).to_string();
                         let rule = logic::match_rule(&self.config.application_rules, &w.exe);
                         let claim = crate::ownership::snapshot().windows.get(&w.hwnd).cloned();
                         let owner = match &claim {
@@ -1813,7 +1813,7 @@ impl App {
         if key.is_empty() {
             return;
         }
-        let name = key.rsplit('\\').next().unwrap_or(&key).to_string();
+        let name = key.rsplit(['\\', '/']).next().unwrap_or(&key).to_string();
         match self
             .config
             .application_rules
