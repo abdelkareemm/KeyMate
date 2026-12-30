@@ -64,6 +64,8 @@ pub struct PruneStats {
     pub kept: usize,
     pub hidden_offscreen: usize,
     pub truncated: bool,
+    /// The backend never fetched offscreen elements (so there is no count to report).
+    pub offscreen_filtered: bool,
 }
 
 const STRUCTURAL: [&str; 9] = [
@@ -151,55 +153,68 @@ fn union(a: &Rect, b: &Rect) -> Rect {
     }
 }
 
-/// How two plain text nodes join: `Same` (no separator), `Space` (word gap) or `Break` (different row).
-enum Join {
-    Same,
-    Space,
-    Break,
-}
-
-fn join_kind(prev: &Node, next: &Node) -> Join {
-    let (p, q) = (&prev.rect, &next.rect);
+fn same_row(p: &Rect, q: &Rect) -> bool {
     let row_h = p.h.min(q.h).max(1);
-    if ((q.y + q.h / 2) - (p.y + p.h / 2)).abs() * 2 > row_h || q.x + q.w <= p.x {
-        return Join::Break;
-    }
-    if prev.name.ends_with(char::is_whitespace) || next.name.starts_with(char::is_whitespace) {
-        return Join::Same;
-    }
-    let avg = |n: &Node| n.rect.w as f32 / n.name.chars().count().max(1) as f32;
-    let char_w = (avg(prev) + avg(next)) / 2.0;
-    let gap = (q.x - (p.x + p.w)) as f32;
-    if gap > char_w * 0.45 {
-        Join::Space
-    } else {
-        Join::Same
-    }
+    ((q.y + q.h / 2) - (p.y + p.h / 2)).abs() * 2 <= row_h && q.x + q.w > p.x
 }
 
-/// Merges runs of adjacent plain text siblings into one text node per row, inserting a space at word gaps.
+fn char_w(n: &Node) -> f32 {
+    n.rect.w as f32 / n.name.chars().count().max(1) as f32
+}
+
+/// Joins one row of plain text nodes into a single node, putting a space at every word gap. A gap counts as a word
+/// gap when it is wider than the row's tightest gap by almost half a character; for rows made of single-character
+/// spans the tightest gap is the letter spacing, otherwise it is zero.
+fn join_row(row: Vec<Node>) -> Node {
+    let gap = |p: &Node, q: &Node| (q.rect.x - (p.rect.x + p.rect.w)) as f32;
+    let chars: usize = row.iter().map(|n| n.name.chars().count()).sum();
+    let base = if chars <= row.len() * 3 / 2 {
+        row.windows(2)
+            .map(|w| gap(&w[0], &w[1]))
+            .fold(f32::MAX, f32::min)
+            .clamp(0.0, f32::MAX / 2.0)
+    } else {
+        0.0
+    };
+    let mut it = row.into_iter();
+    let mut acc = it.next().expect("rows are never empty");
+    for n in it {
+        let tight = acc.name.ends_with(char::is_whitespace)
+            || n.name.starts_with(char::is_whitespace)
+            || gap(&acc, &n) - base <= (char_w(&acc) + char_w(&n)) / 2.0 * 0.45;
+        if !tight {
+            acc.name.push(' ');
+        }
+        acc.name.push_str(&n.name);
+        acc.rect = union(&acc.rect, &n.rect);
+    }
+    acc
+}
+
+/// Merges runs of adjacent plain text siblings into one text node per row.
 fn merge_text_runs(nodes: Vec<Node>) -> Vec<Node> {
     let mut out: Vec<Node> = Vec::with_capacity(nodes.len());
+    let mut row: Vec<Node> = Vec::new();
     for n in nodes {
         if is_plain_text(&n) {
-            if let Some(last) = out.last_mut().filter(|l| is_plain_text(l)) {
+            if let Some(last) = row.last() {
                 if last.rect == n.rect && last.name == n.name {
                     continue; // the same element reported twice
                 }
-                match join_kind(last, &n) {
-                    Join::Break => {}
-                    j => {
-                        if matches!(j, Join::Space) {
-                            last.name.push(' ');
-                        }
-                        last.name.push_str(&n.name);
-                        last.rect = union(&last.rect, &n.rect);
-                        continue;
-                    }
+                if !same_row(&last.rect, &n.rect) {
+                    out.push(join_row(std::mem::take(&mut row)));
                 }
             }
+            row.push(n);
+        } else {
+            if !row.is_empty() {
+                out.push(join_row(std::mem::take(&mut row)));
+            }
+            out.push(n);
         }
-        out.push(n);
+    }
+    if !row.is_empty() {
+        out.push(join_row(row));
     }
     out
 }
@@ -256,6 +271,18 @@ fn collect(
             stats,
         );
         n.children = kids;
+        // a container whose name only repeats its children's names (a list item "Item 0Btn 0") needs no name
+        if !n.actionable
+            && !n.name.is_empty()
+            && !n.children.is_empty()
+            && squash(&n.name)
+                == n.children
+                    .iter()
+                    .map(|c| squash(&c.name))
+                    .collect::<String>()
+        {
+            n.name.clear();
+        }
         // an empty, non-actionable, nameless leaf says nothing
         if !n.actionable && n.name.is_empty() && n.value.is_none() && n.children.is_empty() {
             *budget += 1;
@@ -265,6 +292,33 @@ fn collect(
         out.push(n);
     }
     out
+}
+
+/// Shortens link targets that start with the page's own origin ("https://x.com/a" becomes "/a").
+pub fn shorten_links(root: &mut Node, page_url: &str) {
+    let Some(i) = page_url.find("://") else {
+        return;
+    };
+    if !page_url.starts_with("http") {
+        return;
+    }
+    let origin_end = page_url[i + 3..]
+        .find('/')
+        .map_or(page_url.len(), |j| i + 3 + j);
+    let origin = &page_url[..origin_end];
+    walk_mut(root, &mut |n| {
+        if n.role == "link" {
+            if let Some(v) = n.value.as_mut() {
+                if let Some(rest) = v.strip_prefix(origin) {
+                    *v = if rest.is_empty() {
+                        "/".into()
+                    } else {
+                        rest.to_string()
+                    };
+                }
+            }
+        }
+    });
 }
 
 /// Sets `key` = `role|name|nth` (nth counts equal role+name pairs in document order).
@@ -383,7 +437,11 @@ pub fn render_with(h: &Header, root: &Node, stats: &PruneStats, bounds: bool) ->
     for k in &root.children {
         go(k, 0, bounds, &mut s);
     }
-    if stats.hidden_offscreen > 0 {
+    if stats.offscreen_filtered {
+        s.push_str(
+            "(offscreen items not listed; scroll_to a ref or snapshot with include_offscreen)\n",
+        );
+    } else if stats.hidden_offscreen > 0 {
         let _ = writeln!(
             s,
             "({} offscreen items hidden; scroll_to a ref or snapshot with include_offscreen)",
@@ -685,6 +743,35 @@ mod tests {
         ];
         let (root, _) = prune(n("window", "W", false, kids), &Options::default());
         assert_eq!(texts(&root), vec!["", "Save"]);
+    }
+
+    #[test]
+    fn spaced_words_as_separate_nodes_keep_their_gaps() {
+        // proportional text: whole words as nodes, gap = a space
+        let kids = vec![leaf("hello", 0, 0, 100), leaf("world", 120, 0, 100)];
+        let (root, _) = prune(n("window", "W", false, kids), &Options::default());
+        assert_eq!(texts(&root), vec!["hello world"]);
+    }
+
+    #[test]
+    fn container_named_after_children_loses_the_name() {
+        let kids = vec![
+            n("link", "Item 0", true, vec![]),
+            n("button", "Btn 0", true, vec![]),
+        ];
+        let li = n("listitem", "Item 0Btn 0", false, kids);
+        let (root, _) = prune(n("window", "W", false, vec![li]), &Options::default());
+        assert_eq!(root.children[0].name, "");
+        assert_eq!(root.children[0].children.len(), 2);
+    }
+
+    #[test]
+    fn links_lose_the_page_origin() {
+        let mut l = n("link", "x", true, vec![]);
+        l.value = Some("https://a.com/p?q=1".into());
+        let mut w = n("window", "W", false, vec![l]);
+        shorten_links(&mut w, "https://a.com/home");
+        assert_eq!(w.children[0].value.as_deref(), Some("/p?q=1"));
     }
 
     #[test]

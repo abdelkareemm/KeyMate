@@ -10,19 +10,29 @@
 //!   element centre and the caller performs the action through the seat's own pointer and keyboard.
 //!
 //! Chrome, Edge and Electron only build their accessibility tree after a UIA client asks for it, so the first snapshot
-//! of such a window can come back nearly empty; the worker then retries for up to ~1.5 s (once per window).
+//! of such a window can come back nearly empty; the worker nudges the window (WM_GETOBJECT) and polls every 20 ms for up
+//! to ~2 s (once per window).
+//!
+//! Speed: only on-screen elements are fetched (a tree filter on `IsOffscreen`, unless `include_offscreen`), the raw
+//! tree of the last window is cached, and UIA structure/property events (plus a max age and every `act`) invalidate it,
+//! so back-to-back `snapshot`/`find` calls cost one prune instead of a cross-process walk.
 
 use keymate_ui::{Header, Node, Options, Rect};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::core::{Interface, BSTR};
-use windows::Win32::Foundation::HWND;
+use windows::core::{implement, Interface, Ref, BSTR, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, SAFEARRAY,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_GETOBJECT,
+};
 
 const MAX_RAW_NODES: usize = 8000;
 const MAX_RAW_DEPTH: usize = 60;
@@ -83,6 +93,68 @@ struct Entry {
     chromium: bool,
 }
 
+/// Raw (unpruned) tree of one window, reusable until something changes.
+struct TreeCache {
+    hwnd: i64,
+    include_offscreen: bool,
+    raw: Node,
+    elems: Vec<IUIAutomationElement>,
+    raw_count: usize,
+    chromium: bool,
+    at: Instant,
+}
+
+struct Fetched {
+    raw: Node,
+    elems: Vec<IUIAutomationElement>,
+    raw_count: usize,
+    chromium: bool,
+    root: IUIAutomationElement,
+}
+
+/// How long a cached tree may be reused even when no change event arrived (events are not reliable everywhere).
+const CACHE_MAX_AGE: Duration = Duration::from_millis(2500);
+
+#[implement(IUIAutomationStructureChangedEventHandler)]
+struct StructureDirty(Arc<AtomicBool>);
+
+impl IUIAutomationStructureChangedEventHandler_Impl for StructureDirty_Impl {
+    fn HandleStructureChangedEvent(
+        &self,
+        _sender: Ref<'_, IUIAutomationElement>,
+        _change: StructureChangeType,
+        _runtime_id: *const SAFEARRAY,
+    ) -> windows::core::Result<()> {
+        self.0.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+#[implement(IUIAutomationPropertyChangedEventHandler)]
+struct PropertyDirty(Arc<AtomicBool>);
+
+impl IUIAutomationPropertyChangedEventHandler_Impl for PropertyDirty_Impl {
+    fn HandlePropertyChangedEvent(
+        &self,
+        _sender: Ref<'_, IUIAutomationElement>,
+        _property: UIA_PROPERTY_ID,
+        _value: &VARIANT,
+    ) -> windows::core::Result<()> {
+        self.0.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+const WATCHED: [UIA_PROPERTY_ID; 7] = [
+    UIA_NamePropertyId,
+    UIA_BoundingRectanglePropertyId,
+    UIA_IsOffscreenPropertyId,
+    UIA_ValueValuePropertyId,
+    UIA_ToggleToggleStatePropertyId,
+    UIA_IsEnabledPropertyId,
+    UIA_HasKeyboardFocusPropertyId,
+];
+
 pub struct Session {
     uia: IUIAutomation,
     refs: HashMap<String, u32>,
@@ -90,6 +162,10 @@ pub struct Session {
     table: HashMap<u32, Entry>,
     primed: HashSet<i64>,
     last_hwnd: i64,
+    cache: Option<TreeCache>,
+    /// Set by UIA events of the watched window; cleared before every fetch.
+    dirty: Arc<AtomicBool>,
+    watched: i64,
 }
 
 fn bool_of(v: windows::core::Result<VARIANT>) -> bool {
@@ -119,7 +195,6 @@ fn pattern_cache_props() -> Vec<UIA_PROPERTY_ID> {
         UIA_IsEnabledPropertyId,
         UIA_HasKeyboardFocusPropertyId,
         UIA_IsPasswordPropertyId,
-        UIA_ClassNamePropertyId,
         UIA_ValueValuePropertyId,
         UIA_ValueIsReadOnlyPropertyId,
         UIA_ToggleToggleStatePropertyId,
@@ -148,6 +223,9 @@ impl Session {
             table: HashMap::new(),
             primed: HashSet::new(),
             last_hwnd: 0,
+            cache: None,
+            dirty: Arc::new(AtomicBool::new(false)),
+            watched: 0,
         })
     }
 
@@ -167,7 +245,10 @@ impl Session {
         }
     }
 
-    fn cache_request(&self) -> windows::core::Result<IUIAutomationCacheRequest> {
+    fn cache_request(
+        &self,
+        include_offscreen: bool,
+    ) -> windows::core::Result<IUIAutomationCacheRequest> {
         // SAFETY: plain UIA calls on owned COM references.
         unsafe {
             let req = self.uia.CreateCacheRequest()?;
@@ -176,28 +257,101 @@ impl Session {
             }
             req.SetTreeScope(TreeScope_Subtree)?;
             req.SetAutomationElementMode(AutomationElementMode_Full)?;
-            req.SetTreeFilter(&self.uia.ControlViewCondition()?)?;
+            let control = self.uia.ControlViewCondition()?;
+            if include_offscreen {
+                req.SetTreeFilter(&control)?;
+            } else {
+                // offscreen elements are never cached or marshalled: on a long page that is most of the tree
+                let on = self
+                    .uia
+                    .CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
+                req.SetTreeFilter(&self.uia.CreateAndCondition(&control, &on)?)?;
+            }
             Ok(req)
         }
     }
 
-    fn fetch(
-        &self,
-        hwnd: i64,
-        elems: &mut Vec<IUIAutomationElement>,
-    ) -> windows::core::Result<(Node, usize, bool)> {
-        let req = self.cache_request()?;
+    fn fetch(&self, hwnd: i64, include_offscreen: bool) -> windows::core::Result<Fetched> {
+        let req = self.cache_request(include_offscreen)?;
         // SAFETY: valid cache request; the window handle is only used for the lookup.
         let root = unsafe {
             self.uia
                 .ElementFromHandleBuildCache(HWND(hwnd as isize as *mut _), &req)?
         };
-        let chromium = unsafe { root.CachedClassName() }
+        let chromium = unsafe { root.CurrentClassName() }
             .map(|c| c.to_string().starts_with("Chrome_WidgetWin"))
             .unwrap_or(false);
-        let mut count = 0usize;
-        let node = build(&root, elems, 0, &mut count);
-        Ok((node, count, chromium))
+        let mut elems = Vec::new();
+        let mut raw_count = 0usize;
+        let raw = build(&root, &mut elems, 0, &mut raw_count);
+        Ok(Fetched {
+            raw,
+            elems,
+            raw_count,
+            chromium,
+            root,
+        })
+    }
+
+    /// Chromium builds its accessibility tree only after a UIA/MSAA client asks the window for it.
+    fn nudge(hwnd: i64) {
+        let top = HWND(hwnd as isize as *mut _);
+        let class: Vec<u16> = "Chrome_RenderWidgetHostHWND\0".encode_utf16().collect();
+        // SAFETY: plain window messages with a short timeout to a window of another process.
+        unsafe {
+            let child = FindWindowExW(Some(top), None, PCWSTR(class.as_ptr()), PCWSTR::null())
+                .unwrap_or_default();
+            for w in [top, child] {
+                if !w.is_invalid() {
+                    // UiaRootObjectId = -25
+                    let _ = SendMessageTimeoutW(
+                        w,
+                        WM_GETOBJECT,
+                        WPARAM(0),
+                        LPARAM(-25),
+                        SMTO_ABORTIFHUNG,
+                        150,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Watches the window for changes so the cached tree can be trusted until something happens.
+    fn watch(&mut self, hwnd: i64, root: &IUIAutomationElement) {
+        if self.watched == hwnd {
+            return;
+        }
+        // SAFETY: handlers are COM objects owned by UIA after registration; failures only mean "no events".
+        unsafe {
+            let _ = self.uia.RemoveAllEventHandlers();
+            let sh: IUIAutomationStructureChangedEventHandler =
+                StructureDirty(self.dirty.clone()).into();
+            let ph: IUIAutomationPropertyChangedEventHandler =
+                PropertyDirty(self.dirty.clone()).into();
+            let a = self
+                .uia
+                .AddStructureChangedEventHandler(root, TreeScope_Subtree, None, &sh);
+            let b = self.uia.AddPropertyChangedEventHandlerNativeArray(
+                root,
+                TreeScope_Subtree,
+                None,
+                &ph,
+                &WATCHED,
+            );
+            self.watched = if a.is_ok() && b.is_ok() { hwnd } else { 0 };
+        }
+    }
+
+    fn cached(&self, hwnd: i64, include_offscreen: bool) -> Option<&TreeCache> {
+        self.cache.as_ref().filter(|c| {
+            c.hwnd == hwnd
+                && (c.include_offscreen || !include_offscreen)
+                && self.watched == hwnd
+                && !self.dirty.load(Ordering::Acquire)
+                && c.at.elapsed() < CACHE_MAX_AGE
+        })
     }
 
     fn snapshot(&mut self, req: &Value) -> Value {
@@ -206,40 +360,75 @@ impl Session {
             return err("snapshot needs a window handle");
         }
         let t0 = Instant::now();
-        let mut elems: Vec<IUIAutomationElement> = Vec::new();
-        let mut fetched = self.fetch(hwnd, &mut elems);
-        if let Ok((_, count, true)) = &fetched {
-            if *count < 40 && !self.primed.contains(&hwnd) {
-                // Chromium builds its tree lazily after the first UIA client request.
-                for _ in 0..15 {
-                    std::thread::sleep(Duration::from_millis(100));
-                    elems.clear();
-                    fetched = self.fetch(hwnd, &mut elems);
-                    if !matches!(&fetched, Ok((_, c, _)) if *c < 40) {
-                        break;
+        let include_offscreen = req["include_offscreen"].as_bool().unwrap_or(false);
+        let name = req["name"].as_str().filter(|s| !s.is_empty());
+        let role = req["role"].as_str().filter(|s| !s.is_empty());
+        let finding = name.is_some() || role.is_some();
+        let fresh = req["fresh"].as_bool().unwrap_or(false);
+        let from_cache = !fresh && self.cached(hwnd, include_offscreen).is_some();
+        if !from_cache {
+            self.dirty.store(false, Ordering::Release);
+            let mut fetched = self.fetch(hwnd, include_offscreen);
+            if let Ok((chromium, count)) = fetched.as_ref().map(|f| (f.chromium, f.raw_count)) {
+                if chromium && count < 40 && !self.primed.contains(&hwnd) {
+                    Self::nudge(hwnd);
+                    let end = Instant::now() + Duration::from_millis(2000);
+                    while Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(20));
+                        fetched = self.fetch(hwnd, include_offscreen);
+                        if !matches!(&fetched, Ok(f) if f.raw_count < 40) {
+                            break;
+                        }
                     }
                 }
+                if chromium {
+                    self.primed.insert(hwnd);
+                }
             }
-            self.primed.insert(hwnd);
+            match fetched {
+                Ok(f) => {
+                    self.watch(hwnd, &f.root);
+                    self.cache = Some(TreeCache {
+                        hwnd,
+                        include_offscreen,
+                        raw: f.raw,
+                        elems: f.elems,
+                        raw_count: f.raw_count,
+                        chromium: f.chromium,
+                        at: Instant::now(),
+                    });
+                }
+                Err(e) => {
+                    self.cache = None;
+                    return err(format!(
+                        "cannot read that window's accessibility tree ({}); use screenshot instead",
+                        crate::worker::message_for(e.code())
+                    ));
+                }
+            }
         }
-        let (raw, raw_count, chromium) = match fetched {
-            Ok(v) => v,
-            Err(e) => {
-                return err(format!(
-                    "cannot read that window's accessibility tree ({}); use screenshot instead",
-                    crate::worker::message_for(e.code())
-                ))
-            }
-        };
+        let c = self.cache.as_ref().expect("filled above");
+        let (raw, raw_count, chromium) = (c.raw.clone(), c.raw_count, c.chromium);
+        let elems: Vec<IUIAutomationElement> = c.elems.clone();
         let fetch_ms = t0.elapsed().as_millis() as u64;
         let opts = Options {
             max_depth: req["max_depth"].as_u64().unwrap_or(24) as usize,
-            max_nodes: req["max_nodes"].as_u64().unwrap_or(400) as usize,
-            include_offscreen: req["include_offscreen"].as_bool().unwrap_or(false),
+            // `find` searches the whole cached tree, not just the part a snapshot would print
+            max_nodes: if finding {
+                MAX_RAW_NODES
+            } else {
+                req["max_nodes"].as_u64().unwrap_or(400) as usize
+            },
+            include_offscreen,
         };
+        let bounds = req["bounds"].as_bool().unwrap_or(true);
         let title = raw.name.clone();
         let url = find_url(&raw);
-        let (mut root, stats) = keymate_ui::prune(raw, &opts);
+        let (mut root, mut stats) = keymate_ui::prune(raw, &opts);
+        stats.offscreen_filtered = !self.cache.as_ref().is_some_and(|c| c.include_offscreen);
+        if let Some(u) = &url {
+            keymate_ui::shorten_links(&mut root, u);
+        }
         keymate_ui::assign_keys(&mut root);
         // refs: stable by key across snapshots
         self.table.clear();
@@ -275,10 +464,8 @@ impl Session {
             process: req["process"].as_str().unwrap_or("").to_string(),
             url: url.clone(),
         };
-        let name = req["name"].as_str().filter(|s| !s.is_empty());
-        let role = req["role"].as_str().filter(|s| !s.is_empty());
         let mut matches = 0usize;
-        let text = if name.is_some() || role.is_some() {
+        let text = if finding {
             let limit = req["limit"].as_u64().unwrap_or(25) as usize;
             let hits = keymate_ui::find(&root, name, role, limit);
             matches = hits.len();
@@ -289,17 +476,23 @@ impl Session {
                 hwnd
             );
             for h in hits {
-                s.push_str(&keymate_ui::node_line(h));
+                s.push_str(&keymate_ui::node_line_with(h, bounds));
                 s.push('\n');
             }
             s
         } else {
-            keymate_ui::render(&header, &root, &stats)
+            keymate_ui::render_with(&header, &root, &stats, bounds)
         };
+        if finding && matches == 0 && !include_offscreen {
+            // nothing on screen: look at the whole window before giving up
+            let mut wide = req.clone();
+            wide["include_offscreen"] = json!(true);
+            return self.snapshot(&wide);
+        }
         json!({
             "ok": true, "matches": matches, "text": text, "title": title, "url": url, "hwnd": hwnd,
             "nodes": stats.kept, "raw_nodes": raw_count, "truncated": stats.truncated,
-            "fetch_ms": fetch_ms, "total_ms": t0.elapsed().as_millis() as u64,
+            "fetch_ms": fetch_ms, "cached": from_cache, "total_ms": t0.elapsed().as_millis() as u64,
         })
     }
 
@@ -328,6 +521,8 @@ impl Session {
     }
 
     fn act(&mut self, req: &Value) -> Value {
+        // whatever the action does, the next snapshot must look at the window again
+        self.cache = None;
         let (id, entry) = match self.entry(req) {
             Ok(v) => v,
             Err(e) => return e,
