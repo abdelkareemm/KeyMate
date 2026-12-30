@@ -218,18 +218,30 @@ pub fn run(report_path: &Path) -> i32 {
         format!("while paused {p:?}; after resume {r:?}"),
     );
 
-    let mut refused = 0;
-    for i in 0..400 {
-        if client.move_to(mx + (i % 40), my).is_err() {
+    // The seat limiter allows a burst of 240 actions, then 120 per second. Keep moving until it refuses (at most
+    // 4 s): a fixed count of moves only reaches the limit when each round trip is quick, which a busy Mac is not.
+    let (mut accepted, mut refused) = (0u32, 0u32);
+    let start = Instant::now();
+    let mut i = 0;
+    while refused < 20 && start.elapsed() < Duration::from_secs(4) {
+        if client.move_to(mx + (i % 40), my).is_ok() {
+            accepted += 1;
+        } else {
             refused += 1;
         }
+        i += 1;
     }
+    let secs = start.elapsed().as_secs_f64();
+    let allowed = 240.0 + 120.0 * secs;
     add(
         "Rate limit",
-        refused > 0,
-        format!("{refused} of 400 back-to-back moves refused"),
+        refused > 0 && f64::from(accepted) <= allowed + 2.0,
+        format!(
+            "{accepted} accepted, {refused} refused in {secs:.2} s ({:.0} moves/s; limit allows {allowed:.0})",
+            f64::from(accepted + refused) / secs.max(0.001)
+        ),
     );
-    std::thread::sleep(Duration::from_millis(1200));
+    std::thread::sleep(Duration::from_millis(2100));
 
     let log = crate::seats::recent_log();
     add(
