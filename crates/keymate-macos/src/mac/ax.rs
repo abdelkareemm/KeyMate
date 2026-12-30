@@ -108,7 +108,67 @@ fn ax_window(info: &WindowInfo) -> Option<Cf> {
     best.map(|(_, w)| w)
 }
 
+// libdispatch (libSystem). Accessibility calls into KeyMate's own process run synchronously on the calling thread,
+// so pressing one of our own AppKit controls (for example the window's minimise button) from the router thread
+// would run AppKit off the main thread, which macOS traps ("Must only be used from the main thread").
+#[repr(C)]
+struct DispatchQueue {
+    _private: [u8; 0],
+}
+extern "C" {
+    static _dispatch_main_q: DispatchQueue;
+    fn dispatch_async_f(
+        queue: *const DispatchQueue,
+        ctx: *mut std::ffi::c_void,
+        work: extern "C" fn(*mut std::ffi::c_void),
+    );
+    fn pthread_main_np() -> i32;
+}
+
+type MainJob = Box<dyn FnOnce() + Send>;
+
+extern "C" fn run_main_job(ctx: *mut std::ffi::c_void) {
+    // SAFETY: ctx is the Box leaked by `defer_to_main`; reclaimed exactly once here.
+    let job = unsafe { Box::from_raw(ctx as *mut MainJob) };
+    job();
+}
+
+/// True when `el` belongs to this process and we are not on the main thread, so the call must move there.
+fn own_off_main(el: CFTypeRef) -> bool {
+    // SAFETY: plain libSystem query.
+    pid_of(el) == std::process::id() && unsafe { pthread_main_np() } == 0
+}
+
+/// Retains `el` (and `value`) and runs `f` with them on the main thread. Reports success optimistically.
+fn defer_to_main(
+    el: CFTypeRef,
+    value: Option<CFTypeRef>,
+    f: impl FnOnce(CFTypeRef, CFTypeRef) + Send + 'static,
+) -> bool {
+    // SAFETY: el (and value) are valid CF objects; the retains are released by Cf's Drop.
+    let Some(el) = Cf::new(unsafe { ffi::CFRetain(el) }) else {
+        return false;
+    };
+    let value = value.and_then(|v| Cf::new(unsafe { ffi::CFRetain(v) }));
+    let job: MainJob = Box::new(move || {
+        f(
+            el.ptr(),
+            value.as_ref().map_or(std::ptr::null(), |v| v.ptr()),
+        )
+    });
+    let ctx = Box::into_raw(Box::new(job)) as *mut std::ffi::c_void;
+    // SAFETY: the main queue is static; run_main_job reclaims ctx.
+    unsafe { dispatch_async_f(std::ptr::addr_of!(_dispatch_main_q), ctx, run_main_job) };
+    true
+}
+
 fn set_value(el: CFTypeRef, name: &str, value: CFTypeRef) -> bool {
+    if own_off_main(el) {
+        let name = name.to_string();
+        return defer_to_main(el, Some(value), move |e, v| {
+            set_value(e, &name, v);
+        });
+    }
     let key = ffi::cfstr(name);
     // SAFETY: el and value are valid CF objects for the call.
     unsafe { ffi::AXUIElementSetAttributeValue(el, key.ptr(), value) == ffi::kAXErrorSuccess }
@@ -157,6 +217,12 @@ pub(crate) fn raise_window(info: &WindowInfo) -> bool {
 }
 
 pub(crate) fn perform(el: CFTypeRef, action: &str) -> bool {
+    if own_off_main(el) {
+        let action = action.to_string();
+        return defer_to_main(el, None, move |e, _| {
+            perform(e, &action);
+        });
+    }
     let a = ffi::cfstr(action);
     // SAFETY: el is valid; a short timeout keeps a busy or hung app from stalling the router.
     unsafe { ffi::AXUIElementSetMessagingTimeout(el, TIMEOUT_S) };

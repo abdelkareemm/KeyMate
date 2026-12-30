@@ -129,6 +129,34 @@ fn test_relaunch_args() -> Vec<String> {
 }
 
 /// Starts the helper as a detached copy of this executable and returns. The caller then quits the app.
+/// Copies the running KeyMate somewhere the update will not replace and returns the executable to run.
+/// On macOS the whole `.app` is copied: a main executable taken out of its signed bundle no longer matches its
+/// signature and the kernel kills it at launch ("Code Signature Invalid").
+fn stage_helper(exe: &Path, dir: &Path) -> Result<PathBuf> {
+    let name = exe.file_name().ok_or("bad executable name")?;
+    let bundle = exe
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .filter(|b| b.extension().is_some_and(|e| e == "app"));
+    if let (true, Some(bundle)) = (cfg!(target_os = "macos"), bundle) {
+        let copy = dir.join(bundle.file_name().ok_or("bad bundle name")?);
+        let ok = std::process::Command::new("/usr/bin/ditto")
+            .arg(bundle)
+            .arg(&copy)
+            .status()
+            .map_err(|e| format!("cannot stage the update helper: {e}"))?
+            .success();
+        if !ok {
+            return Err("cannot stage the update helper: ditto failed".into());
+        }
+        return Ok(copy.join("Contents").join("MacOS").join(name));
+    }
+    let helper = dir.join(name);
+    std::fs::copy(exe, &helper).map_err(|e| format!("cannot stage the update helper: {e}"))?;
+    Ok(helper)
+}
+
 pub fn launch_helper(
     plan: &Plan,
     asset_path: &Path,
@@ -142,8 +170,7 @@ pub fn launch_helper(
         .join("updates")
         .join(format!("helper-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let helper = dir.join(exe.file_name().ok_or("bad executable name")?);
-    std::fs::copy(&exe, &helper).map_err(|e| format!("cannot stage the update helper: {e}"))?;
+    let helper = stage_helper(&exe, &dir)?;
     let relaunch = match plan.kind {
         Kind::MacApp => plan.target.clone(),
         _ => plan
