@@ -1560,9 +1560,18 @@ mod imp {
                         crate::platform_text::seat_log_display()
                     ),
                 ));
-                for l in &log {
-                    ui.label(RichText::new(l).small().monospace().color(p.muted));
-                }
+                // Fixed height: a growing list pushed the buttons below it down between a click's press and
+                // release, so a remote person's click on "Invite remote person" landed on empty space.
+                egui::ScrollArea::vertical()
+                    .id_salt("seat-log")
+                    .min_scrolled_height(130.0)
+                    .max_height(130.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for l in &log {
+                            ui.label(RichText::new(l).small().monospace().color(p.muted));
+                        }
+                    });
             }
         });
     }
