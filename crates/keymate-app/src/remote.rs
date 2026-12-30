@@ -185,6 +185,33 @@ mod imp {
                 push_log(s, line);
             }
         });
+        if dev_remote() {
+            dev_remote_tick();
+        }
+    }
+
+    /// Unattended remote testing: only with the `-dev` console AND `KEYMATE_DEV_REMOTE=1` in the environment
+    /// of the launched app. KeyMate keeps one Pointer-and-keyboard invite open, writes its code to
+    /// `logs/dev-invite.txt` (in the per-user data folder) and approves whoever enters it. Never on by default.
+    pub fn dev_remote() -> bool {
+        crate::devlog::enabled()
+            && std::env::var("KEYMATE_DEV_REMOTE").is_ok_and(|v| v.trim() == "1")
+    }
+
+    fn dev_remote_tick() {
+        with(|s| {
+            let Some(h) = ensure_host(s) else { return };
+            for p in h.pending() {
+                h.approve(p.id, p.permission);
+                dev!("remote", "dev remote: approved {} ({})", p.name, p.addr);
+            }
+            if h.current_invite().is_none() {
+                let inv = h.invite(Permission::FullInput);
+                let path = crate::config::data_dir().join("logs").join("dev-invite.txt");
+                let _ = std::fs::write(&path, format!("{}\n", inv.code));
+                dev!("remote", "dev remote: new invite {} on port {}", inv.code, h.port());
+            }
+        });
     }
 
     fn perm_options() -> Vec<(Permission, String)> {
@@ -224,6 +251,9 @@ mod imp {
                             );
                         });
                 });
+        }
+        if dev_remote() {
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
         let first = with(|s| s.host.as_ref().and_then(|h| h.pending().into_iter().next()));
         let Some(pend) = first else {
