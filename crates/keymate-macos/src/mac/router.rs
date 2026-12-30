@@ -315,6 +315,17 @@ impl SharedDesktopRouter {
                         own_input::enabled() && if u.p.buttons != 0 { u.own } else { own_window };
                     if to_own {
                         let (x, y) = (u.p.x, u.p.y);
+                        if own_window {
+                            if let Some(w) = desktop::window_info(target) {
+                                let b = w.bounds;
+                                own_input::set_frame([
+                                    b.left as f64,
+                                    b.top as f64,
+                                    b.right as f64,
+                                    b.bottom as f64,
+                                ]);
+                            }
+                        }
                         let flags = keymate_core::keycodes::mac_flags_for_vks(
                             (0..256).filter(|v| u.keys[*v]).map(|v| v as u8),
                         );

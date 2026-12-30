@@ -32,6 +32,9 @@ pub enum OwnEvent {
 }
 
 static QUEUE: Mutex<Vec<OwnEvent>> = Mutex::new(Vec::new());
+/// Window-server frame (left, top, right, bottom points, title bar included) of KeyMate's window the last
+/// event was aimed at.
+static FRAME: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 type Wake = Box<dyn Fn() + Send + Sync>;
 static WAKE: OnceLock<Wake> = OnceLock::new();
 
@@ -62,6 +65,16 @@ pub(crate) fn push(e: OwnEvent) {
 }
 
 /// Everything queued since the last call, oldest first.
+pub(crate) fn set_frame(frame: [f64; 4]) {
+    *FRAME.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
+}
+
+/// Where the window server has KeyMate's window. The UI's own idea of its position can be stale (after a
+/// minimise and a restore from the Dock it is), so the app places events with this.
+pub fn frame() -> Option<[f64; 4]> {
+    *FRAME.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 pub fn drain() -> Vec<OwnEvent> {
     std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|p| p.into_inner()))
 }

@@ -46,11 +46,31 @@ impl OwnInput {
             return;
         }
         let vp = raw.viewport();
-        let (Some(inner), outer) = (vp.inner_rect, vp.outer_rect) else {
-            // Hidden or minimized: the events are dropped, so forget held buttons and drags too.
-            self.held = 0;
-            self.title_drag = None;
-            return;
+        // The window server's frame is the truth: egui's rects go stale after a minimise and a restore from
+        // the Dock, and then every press missed the content area. egui still gives the title bar height.
+        let title = match (vp.inner_rect, vp.outer_rect) {
+            (Some(i), Some(o)) => (i.min.y - o.min.y).clamp(0., 64.),
+            _ => 28.,
+        };
+        let (inner, outer) = match own_input::frame() {
+            Some([l, t, r, b]) => {
+                let outer = egui::Rect::from_min_max(
+                    Pos2::new(l as f32, t as f32),
+                    Pos2::new(r as f32, b as f32),
+                );
+                let mut inner = outer;
+                inner.min.y = (inner.min.y + title).min(inner.max.y);
+                (inner, Some(outer))
+            }
+            None => match vp.inner_rect {
+                Some(i) => (i, vp.outer_rect),
+                None => {
+                    // Hidden or minimized: the events are dropped, so forget held buttons and drags too.
+                    self.held = 0;
+                    self.title_drag = None;
+                    return;
+                }
+            },
         };
         let local = |x: f64, y: f64| Pos2::new(x as f32, y as f32) - inner.min.to_vec2();
         for e in events {

@@ -40,11 +40,13 @@ pub fn hide_system_cursor() -> bool {
     true
 }
 
+/// Shows the pointer again if this process hid it. The shared marker is dropped only then: another KeyMate
+/// process (the running app, while a self-test or the emergency stop runs here) may own it.
 pub fn restore_system_cursor() -> bool {
     if HIDDEN.swap(false, Ordering::SeqCst) {
         all_displays(true);
+        let _ = std::fs::remove_file(marker_path());
     }
-    let _ = std::fs::remove_file(marker_path());
     true
 }
 
