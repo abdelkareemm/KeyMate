@@ -48,6 +48,10 @@ pub trait VideoSource: Send {
     /// Size in pixels of the viewer's video area; the stream may be scaled to fit it.
     fn set_view_size(&mut self, _width: u32, _height: u32) {}
 
+    /// The viewer draws its own pointer (protocol 3): leave that person's seat pointer out of the picture if the
+    /// source can tell it apart. Default: ignored.
+    fn set_omit_viewer_pointer(&mut self, _omit: bool) {}
+
     /// Screen area the frames show (pointer input from the viewer is mapped onto it).
     fn screen(&self) -> ScreenRect {
         capture::virtual_screen()
@@ -56,6 +60,16 @@ pub trait VideoSource: Send {
 
 /// Makes the source for a session: `codecs` are what the viewer can decode, best first (never empty).
 pub type VideoFactory = Arc<dyn Fn(&[Codec], &VideoSettings) -> Box<dyn VideoSource> + Send + Sync>;
+
+/// A [`VideoFactory`] that fits in `HostConfig`.
+#[derive(Clone)]
+pub struct VideoHook(pub VideoFactory);
+
+impl std::fmt::Debug for VideoHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VideoHook")
+    }
+}
 
 /// Host settings a source starts from.
 #[derive(Debug, Clone, Copy)]
@@ -103,6 +117,8 @@ pub struct JpegSource {
     last_capture: Instant,
     last_emit: Instant,
     force: bool,
+    /// Benchmarks: send every capture even when the screen did not change.
+    always: bool,
 }
 
 impl JpegSource {
@@ -118,6 +134,7 @@ impl JpegSource {
             last_capture: Instant::now() - Duration::from_secs(10),
             last_emit: Instant::now() - Duration::from_secs(10),
             force: true,
+            always: std::env::var_os("KEYMATE_REMOTE_FORCE_FRAMES").is_some(),
         }
     }
 
@@ -165,7 +182,7 @@ impl VideoSource for JpegSource {
         };
         let fp = frame.fingerprint();
         let stale = self.last_emit.elapsed() >= Duration::from_secs(2);
-        if fp == self.last_fp && !stale && !self.force {
+        if fp == self.last_fp && !stale && !self.force && !self.always {
             return Ok(None);
         }
         let data = frame.to_jpeg(self.quality)?;

@@ -1589,6 +1589,7 @@ version = "0.4.0"
 dependencies = [
  "keymate-ipc",
  "keymate-overlay",
+ "keymate-remote",
  "keymate-win32",
  "serde",
  "serde_json",

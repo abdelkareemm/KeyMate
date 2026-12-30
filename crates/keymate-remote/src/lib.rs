@@ -15,6 +15,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod bench;
 pub mod capture;
 pub mod client;
 pub mod crypto;
@@ -22,6 +23,7 @@ pub mod host;
 pub mod keys;
 pub mod proto;
 pub mod relay;
+pub mod transport;
 pub mod video;
 pub mod viewer;
 
@@ -33,7 +35,7 @@ pub const DEFAULT_PORT: u16 = 47411;
 /// * 1: 0.3.0 builds up to 28 (Windows only).
 /// * 2: adds the OS names in `Hello`/`Welcome` (shortcut-key matching between Windows and macOS), the
 ///   negotiated version in `Welcome`, and ⌘ Command (VK_LWIN) as an allowed key on Mac hosts.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// First protocol version whose hosts understand [`proto::Msg::ViewSize`].
 pub const VIEW_SIZE_VERSION: u32 = 3;

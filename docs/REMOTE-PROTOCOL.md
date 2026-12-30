@@ -80,7 +80,23 @@ specified above.
 
 ## Contract for viewers (RD-VIEWER)
 
-`client::connect_with` takes the decodable codecs. JPEG is decoded in the client (`ClientEvent::Frame`).
+`client::connect_with(.., ConnectOptions{codecs, wake, ..})` takes the decodable codecs; `ClientEvent::Negotiated(version)` reports the protocol both sides speak (a predicted local remote pointer is only drawn for >= `VIEW_SIZE_VERSION` = 3). JPEG is decoded in the client (`ClientEvent::Frame`).
 H.264 access units arrive undecoded as `ClientEvent::Video{id, capture_ms, keyframe, width, height, data, ..}`
-for the viewer's decoder. The viewer calls `Connection::request_keyframe()` after a decode failure and
-`Connection::set_view_size(w, h)` on resize. The client sends `Report` itself.
+for the viewer's decoder. The viewer calls `InputSender::request_keyframe()` after a decode failure and
+`InputSender::send_view_size(w, h)` (u16 pixels) on resize. The client sends `Report` itself.
+
+## Cursor
+
+Hosts at protocol 3 call `VideoSource::set_omit_viewer_pointer(true)`: the viewer draws its own predicted pointer,
+so the viewer's seat pointer must not be in the captured picture (a source that cannot hide it yet leaves it in;
+the viewer is then drawing a second pointer, which is only cosmetic). Protocol 2 sessions keep the pointer in the
+picture. `PROTOCOL_VERSION` is 3, `MIN_PROTOCOL_VERSION` stays 1; a protocol 2 viewer gets `KIND_FRAME` JPEG with a
+per-frame `Ack` and a host window of 3 frames.
+
+## Benchmark
+
+`cargo run --release -p keymate-e2e -- --remote-bench [seconds]` (or the portable
+`cargo run --release -p keymate-remote --example remote_bench [seconds]`) starts a host and a viewer on this
+computer behind a delay and bandwidth proxy and prints fps, bitrate, glass-to-glass latency (capture -> decoded)
+and frame-interval jitter for jpeg and h264,jpeg at 0 ms / 40 ms RTT, free and 20 Mbit/s links. The host sends
+every capture (`KEYMATE_REMOTE_FORCE_FRAMES=1`), as a screen with moving content would.

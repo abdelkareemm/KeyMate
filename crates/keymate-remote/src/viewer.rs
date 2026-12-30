@@ -520,6 +520,8 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
             }
             ClientEvent::Negotiated(v) => l.host_version = v,
             ClientEvent::Permission(p) => l.permission = p,
+            // the viewer offers JPEG only until it has an H.264 decoder
+            ClientEvent::Video { .. } => {}
             ClientEvent::Frame {
                 width,
                 height,

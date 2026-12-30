@@ -1,6 +1,7 @@
 //! KeyMate router end-to-end harness (Rust port of tests/KeyMate.RouterE2E).
 //!
 //! Modes:  (default) [--json report.json]   functional E2E (54 checks)
+//!         --remote-bench [seconds]   Remote Desktop stream benchmark (fps, latency, bitrate, jitter; 0/40 ms RTT, jpeg + h264)
 //!         --perf perf.json [--baseline b]   latency / CPU (keyboard decide, hook round trip, mouse 1/2/4 users @1000 Hz)
 //!         --stress stress.json [--minutes N] stress + soak (§28)
 //!         --compat compat.json              real-application compatibility probe
@@ -251,6 +252,17 @@ fn main() {
         isolation::target()
     } else if args.iter().any(|a| a == "--isolation") {
         isolation::run()
+    } else if args.iter().any(|a| a == "--remote-bench") {
+        let seconds = arg("--remote-bench")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8);
+        for (o, r) in keymate_remote::bench::run_matrix(seconds) {
+            match r {
+                Ok(r) => println!("{}", r.line(&o)),
+                Err(e) => println!("rtt {} ms, link {} k: {e}", o.rtt_ms, o.bandwidth_kbps),
+            }
+        }
+        0
     } else if args.iter().any(|a| a == "--perf") {
         perf::run(arg("--perf"), arg("--baseline"))
     } else if args.iter().any(|a| a == "--stress") {

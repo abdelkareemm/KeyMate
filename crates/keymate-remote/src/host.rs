@@ -13,9 +13,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::capture::{self, Capturer, ScreenRect};
+use crate::capture::ScreenRect;
 use crate::crypto::{self, Opener, Role, Sealer};
-use crate::proto::{self, Button, Input, Msg, Permission, Record};
+use crate::proto::{self, Button, Codec, Input, Msg, Permission, Record};
+use crate::transport::{Congestion, OutQueue, Pop, VideoItem};
+use crate::video::{VideoHook, VideoSettings, VideoSource};
 use crate::{Error, Result};
 
 /// Where a remote person's input goes. KeyMate implements this with the seat API (one seat per
@@ -57,6 +59,11 @@ pub struct HostConfig {
     pub max_width: i32,
     pub fps: u32,
     pub jpeg_quality: u8,
+    /// Bitrate a stream starts at; congestion control moves it between 800 kbit/s and `max_bitrate_kbps`.
+    pub start_bitrate_kbps: u32,
+    pub max_bitrate_kbps: u32,
+    /// Replaces the screen capture + encoder (tests, benchmarks). `None` = [`crate::video::default_source`].
+    pub video: Option<VideoHook>,
     /// Shown to the remote person.
     pub host_name: String,
     /// How long an invite stays valid.
@@ -73,8 +80,11 @@ impl Default for HostConfig {
             lan_only: true,
             relay: None,
             max_width: 1600,
-            fps: 15,
+            fps: 30,
             jpeg_quality: 70,
+            start_bitrate_kbps: 6000,
+            max_bitrate_kbps: 40_000,
+            video: None,
             host_name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "KeyMate".into()),
             invite_ttl: Duration::from_secs(600),
             approval_timeout: Duration::from_secs(120),
@@ -511,6 +521,8 @@ struct Admitted {
     id: u64,
     /// Negotiated protocol version.
     version: u32,
+    /// Codecs the viewer can decode, best first (empty for protocol 1/2 viewers: JPEG).
+    codecs: Vec<String>,
 }
 
 /// Handshake, key confirmation and approval.
@@ -550,14 +562,17 @@ fn admit(sh: &Shared, stream: &mut TcpStream, addr: SocketAddr) -> Result<Admitt
         Err(e) => return Err(e),
     };
     let negotiated;
+    let viewer_codecs;
     let name =
         match proto::decode(&first)? {
             Record::Msg(Msg::Hello {
                 name,
                 version,
                 min_version,
+                codecs,
                 ..
             }) => {
+                viewer_codecs = codecs;
                 if crate::negotiate(version, min_version).is_none() {
                     let which = if version < crate::MIN_PROTOCOL_VERSION {
                         "update KeyMate Remote on your computer"
@@ -640,6 +655,7 @@ fn admit(sh: &Shared, stream: &mut TcpStream, addr: SocketAddr) -> Result<Admitt
     match decision {
         Some(permission) => Ok(Admitted {
             version: negotiated,
+            codecs: viewer_codecs,
             sealer,
             opener,
             name,
@@ -765,6 +781,7 @@ fn connection(sh: &Arc<Shared>, mut stream: TcpStream, addr: SocketAddr) {
         permission,
         id,
         version,
+        codecs,
     } = match admit(sh, &mut stream, addr) {
         Ok(v) => v,
         Err(_) => {
@@ -797,6 +814,34 @@ fn connection(sh: &Arc<Shared>, mut stream: TcpStream, addr: SocketAddr) {
     }));
     sync_seat(sh, id, &name, &slot, permission);
     let color = lock(&slot).sink.as_ref().and_then(|s| s.color());
+    // what the viewer can decode (protocol 1/2: JPEG only), and the source that makes it
+    let offered: Vec<Codec> = if version >= 3 {
+        codecs.iter().filter_map(|n| Codec::from_name(n)).collect()
+    } else {
+        Vec::new()
+    };
+    let offered = if offered.is_empty() {
+        vec![Codec::Jpeg]
+    } else {
+        offered
+    };
+    let source = {
+        let settings = VideoSettings {
+            max_width: sh.cfg.max_width,
+            fps: sh.cfg.fps,
+            jpeg_quality: sh.cfg.jpeg_quality,
+            bitrate_kbps: sh.cfg.start_bitrate_kbps,
+        };
+        match &sh.cfg.video {
+            Some(h) => (h.0)(&offered, &settings),
+            None => crate::video::default_source(&offered, &settings),
+        }
+    };
+    let codec = if version >= 3 {
+        source.codec().name().to_string()
+    } else {
+        String::new()
+    };
     sh.event(HostEvent::Connected {
         id,
         name: name.clone(),
@@ -810,10 +855,20 @@ fn connection(sh: &Arc<Shared>, mut stream: TcpStream, addr: SocketAddr) {
             color,
             os: crate::keys::Os::current().name().into(),
             version,
-            codec: String::new(),
+            codec,
         },
     ) {
-        Ok(()) => run_session(sh, &mut stream, sealer, opener, id, &name, &slot),
+        Ok(()) => run_session(
+            sh,
+            &mut stream,
+            sealer,
+            opener,
+            id,
+            &name,
+            &slot,
+            version,
+            source,
+        ),
         Err(e) => e.to_string(),
     };
     // release everything and remove the seat
@@ -901,10 +956,12 @@ fn sync_seat(sh: &Shared, id: u64, name: &str, slot: &Mutex<SeatSlot>, perm: Per
     }
 }
 
+/// Events for the session thread from the reader.
 enum ToWriter {
-    Pong(u64),
     Ack(u64),
     Rtt(u32),
+    KeyFrame,
+    ViewSize(u16, u16),
     Closed(String),
 }
 
@@ -916,41 +973,144 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Microseconds since the Unix epoch.
+pub fn now_us() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_micros() as u64)
+        .unwrap_or(0)
+}
+
+/// Writes queued records to the socket in order, control first, and counts the video payload bytes written.
+fn write_loop(
+    mut sealer: Sealer,
+    mut stream: TcpStream,
+    out: Arc<OutQueue>,
+    sent_payload: Arc<AtomicU64>,
+    dead: Arc<AtomicBool>,
+) {
+    loop {
+        let r = match out.pop(Duration::from_millis(200)) {
+            Pop::Control(rec) => sealer.send(&mut stream, &rec),
+            Pop::Video(mut v) => {
+                proto::stamp_sent_us(&mut v.record, now_us());
+                let r = sealer.send(&mut stream, &v.record);
+                sent_payload.fetch_add(v.payload as u64, Relaxed);
+                r
+            }
+            Pop::Idle => continue,
+            Pop::Closed => break,
+        };
+        if r.is_err() {
+            dead.store(true, Relaxed);
+            out.close();
+            break;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_session(
     sh: &Arc<Shared>,
     stream: &mut TcpStream,
-    mut sealer: Sealer,
+    sealer: Sealer,
     opener: Opener,
     id: u64,
     name: &str,
     slot: &Arc<Mutex<SeatSlot>>,
+    version: u32,
+    mut source: Box<dyn VideoSource>,
 ) -> String {
     let _ = stream.set_read_timeout(None);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let (tx, rx): (Sender<ToWriter>, Receiver<ToWriter>) = mpsc::channel();
-    let reader = match stream.try_clone() {
-        Ok(r) => r,
+    let (reader, writer_stream) = match (stream.try_clone(), stream.try_clone()) {
+        (Ok(r), Ok(w)) => (r, w),
+        (Err(e), _) | (_, Err(e)) => return e.to_string(),
+    };
+    let out = Arc::new(OutQueue::default());
+    let sent_payload = Arc::new(AtomicU64::new(0));
+    let acked_payload = Arc::new(AtomicU64::new(0));
+    let dead = Arc::new(AtomicBool::new(false));
+    let cc = Arc::new(Mutex::new(Congestion::new(
+        sh.cfg.start_bitrate_kbps,
+        800,
+        sh.cfg.max_bitrate_kbps.max(sh.cfg.start_bitrate_kbps),
+    )));
+    let screen = Arc::new(Mutex::new(source.screen()));
+    let writer = {
+        let (out, sent, dead) = (out.clone(), sent_payload.clone(), dead.clone());
+        std::thread::Builder::new()
+            .name("KeyMate Remote Send".into())
+            .spawn(move || write_loop(sealer, writer_stream, out, sent, dead))
+    };
+    let writer = match writer {
+        Ok(w) => w,
         Err(e) => return e.to_string(),
     };
-    let screen = Arc::new(Mutex::new(capture::virtual_screen()));
     {
-        let slot = slot.clone();
-        let screen = screen.clone();
+        let (slot, screen, out, cc, acked) = (
+            slot.clone(),
+            screen.clone(),
+            out.clone(),
+            cc.clone(),
+            acked_payload.clone(),
+        );
         let _ = std::thread::Builder::new()
             .name("KeyMate Remote Input".into())
-            .spawn(move || read_loop(reader, opener, tx, slot, screen));
+            .spawn(move || read_loop(reader, opener, tx, slot, screen, out, cc, acked));
     }
-    let frame_interval = Duration::from_millis(1000 / sh.cfg.fps.clamp(1, 60) as u64);
-    let mut capturer = Capturer::new();
+    let reason = produce(
+        sh,
+        id,
+        name,
+        slot,
+        version,
+        source.as_mut(),
+        &out,
+        &sent_payload,
+        &acked_payload,
+        &dead,
+        &cc,
+        &rx,
+        &screen,
+    );
+    // let the last control record (Bye) leave, then stop the writer
+    out.close();
+    let _ = writer.join();
+    reason
+}
+
+/// The session loop: control from the UI, then frames from the source into the send queue while the congestion
+/// window has room.
+#[allow(clippy::too_many_arguments)]
+fn produce(
+    sh: &Arc<Shared>,
+    id: u64,
+    name: &str,
+    slot: &Arc<Mutex<SeatSlot>>,
+    version: u32,
+    source: &mut dyn VideoSource,
+    out: &OutQueue,
+    sent_payload: &AtomicU64,
+    acked_payload: &AtomicU64,
+    dead: &AtomicBool,
+    cc: &Mutex<Congestion>,
+    rx: &Receiver<ToWriter>,
+    screen: &Mutex<ScreenRect>,
+) -> String {
+    let v3 = version >= 3;
     let mut seq: u64 = 0;
     let mut acked: u64 = 0;
-    let mut last_fp = 0u64;
-    let mut last_capture = Instant::now() - Duration::from_secs(10);
-    let mut last_frame = Instant::now() - Duration::from_secs(10);
     let mut last_ping = Instant::now() - Duration::from_secs(10);
     let mut fps_window = (Instant::now(), 0u32);
     let mut perm = lock(slot).perm;
     let mut perm_sent = perm;
+    let mut set_kbps = sh.cfg.start_bitrate_kbps;
+    source.set_bitrate_kbps(set_kbps);
+    source.set_fps(sh.cfg.fps);
+    // v3 viewers draw their own pointer locally
+    source.set_omit_viewer_pointer(v3);
     let lost = || "connection lost".to_string();
     loop {
         // control from the UI
@@ -962,13 +1122,9 @@ fn run_session(
             }
         };
         if let Some(reason) = kick {
-            let _ = send_msg(
-                &mut sealer,
-                stream,
-                &Msg::Bye {
-                    reason: reason.clone(),
-                },
-            );
+            out.push_control(proto::encode_msg(&Msg::Bye {
+                reason: reason.clone(),
+            }));
             return reason;
         }
         if want_perm != perm {
@@ -976,30 +1132,22 @@ fn run_session(
             sync_seat(sh, id, name, slot, perm);
         }
         if perm != perm_sent {
-            if send_msg(&mut sealer, stream, &Msg::Permission { permission: perm }).is_err() {
-                return lost();
-            }
+            out.push_control(proto::encode_msg(&Msg::Permission { permission: perm }));
             perm_sent = perm;
+        }
+        if dead.load(Relaxed) {
+            return lost();
         }
         // messages from the reader
         loop {
             match rx.try_recv() {
-                Ok(ToWriter::Pong(t)) => {
-                    if send_msg(
-                        &mut sealer,
-                        stream,
-                        &Msg::Pong {
-                            t,
-                            host_ms: now_ms(),
-                        },
-                    )
-                    .is_err()
-                    {
-                        return lost();
-                    }
-                }
                 Ok(ToWriter::Ack(s)) => acked = acked.max(s.min(seq)),
-                Ok(ToWriter::Rtt(ms)) => update_session(sh, id, |s| s.latency_ms = Some(ms)),
+                Ok(ToWriter::Rtt(ms)) => {
+                    lock(cc).note_rtt(ms);
+                    update_session(sh, id, |s| s.latency_ms = Some(ms));
+                }
+                Ok(ToWriter::KeyFrame) => source.request_keyframe(),
+                Ok(ToWriter::ViewSize(w, h)) => source.set_view_size(w as u32, h as u32),
                 Ok(ToWriter::Closed(reason)) => return reason,
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return lost(),
@@ -1007,46 +1155,77 @@ fn run_session(
         }
         if last_ping.elapsed() >= Duration::from_secs(1) {
             last_ping = Instant::now();
-            if send_msg(&mut sealer, stream, &Msg::Ping { t: now_ms() }).is_err() {
-                return lost();
-            }
-        }
-        // frames: at most 2 unacknowledged; unchanged ones skipped (refreshed every 2 s)
-        if last_capture.elapsed() >= frame_interval && seq.saturating_sub(acked) < 2 {
-            last_capture = Instant::now();
-            let src = capture::virtual_screen();
-            *lock(&screen) = src;
-            // the secure desktop (UAC prompt, lock screen) cannot be captured: keep trying
-            if let Ok(frame) = capturer.capture(src, sh.cfg.max_width) {
-                let fp = frame.fingerprint();
-                if fp != last_fp || last_frame.elapsed() >= Duration::from_secs(2) {
-                    last_fp = fp;
-                    if let Ok(jpeg) = frame.to_jpeg(sh.cfg.jpeg_quality) {
-                        seq += 1;
-                        let rec = proto::encode_frame(
-                            proto::FrameHeader {
-                                seq,
-                                width: frame.width as u16,
-                                height: frame.height as u16,
-                            },
-                            &jpeg,
-                        );
-                        if sealer.send(stream, &rec).is_err() {
-                            return lost();
-                        }
-                        last_frame = Instant::now();
-                        fps_window.1 += 1;
-                        update_session(sh, id, |s| s.frames_sent = seq);
-                    }
-                }
-            }
+            out.push_control(proto::encode_msg(&Msg::Ping { t: now_ms() }));
         }
         if fps_window.0.elapsed() >= Duration::from_secs(1) {
             let fps = fps_window.1 as f32 / fps_window.0.elapsed().as_secs_f32();
             update_session(sh, id, |s| s.fps = fps);
             fps_window = (Instant::now(), 0);
         }
-        std::thread::sleep(Duration::from_millis(4));
+        // room for another frame? v3: bytes in flight below the congestion window; older viewers: 3 unacked frames
+        let blocked = if v3 {
+            let inflight = sent_payload
+                .load(Relaxed)
+                .saturating_sub(acked_payload.load(Relaxed))
+                + out.queued_frames() as u64 * 20_000;
+            inflight >= lock(cc).window_bytes() || out.queued_frames() >= 2
+        } else {
+            seq.saturating_sub(acked) >= 3 || out.queued_frames() >= 2
+        };
+        if blocked {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        if v3 {
+            if out.take_need_key() {
+                source.request_keyframe();
+            }
+            let target = lock(cc).target_kbps();
+            if target.abs_diff(set_kbps) * 100 > set_kbps * 3 {
+                set_kbps = target;
+                source.set_bitrate_kbps(target);
+            }
+        }
+        match source.next_frame(Duration::from_millis(8)) {
+            Ok(Some(f)) => {
+                *lock(screen) = source.screen();
+                seq += 1;
+                let payload = f.data.len();
+                let record = if v3 {
+                    proto::encode_video(
+                        &proto::VideoHeader {
+                            id: seq,
+                            capture_ms: f.capture_ms,
+                            sent_us: 0,
+                            width: f.width,
+                            height: f.height,
+                            codec: f.codec,
+                            keyframe: f.keyframe,
+                        },
+                        &f.data,
+                    )
+                } else {
+                    proto::encode_frame(
+                        proto::FrameHeader {
+                            seq,
+                            width: f.width,
+                            height: f.height,
+                        },
+                        &f.data,
+                    )
+                };
+                if out.push_video(VideoItem {
+                    record,
+                    keyframe: f.keyframe,
+                    payload,
+                }) {
+                    fps_window.1 += 1;
+                    update_session(sh, id, |s| s.frames_sent = seq);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => return format!("screen capture failed: {e}"),
+        }
     }
 }
 
@@ -1095,12 +1274,16 @@ fn apply_loop(rx: Receiver<SeatInput>, slot: Arc<Mutex<SeatSlot>>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_loop(
     mut stream: TcpStream,
     mut opener: Opener,
     tx: Sender<ToWriter>,
     slot: Arc<Mutex<SeatSlot>>,
     screen: Arc<Mutex<ScreenRect>>,
+    out: Arc<OutQueue>,
+    cc: Arc<Mutex<Congestion>>,
+    acked_payload: Arc<AtomicU64>,
 ) {
     // Input is applied on its own thread so one slow or stuck delivery (an app that does not answer, a person
     // the seat must wait for) never freezes the session: reading, pings and acks keep flowing, and queued pointer
@@ -1133,9 +1316,20 @@ fn read_loop(
             Msg::Ack { seq } => {
                 let _ = tx.send(ToWriter::Ack(seq));
             }
-            Msg::Ping { t } => {
-                let _ = tx.send(ToWriter::Pong(t));
+            Msg::Report(r) => {
+                acked_payload.fetch_max(r.bytes_total, Relaxed);
+                lock(&cc).on_report(&r, out.dropped(), Instant::now());
             }
+            Msg::RequestKeyframe => {
+                let _ = tx.send(ToWriter::KeyFrame);
+            }
+            Msg::ViewSize { width, height } => {
+                let _ = tx.send(ToWriter::ViewSize(width, height));
+            }
+            Msg::Ping { t } => out.push_control(proto::encode_msg(&Msg::Pong {
+                t,
+                host_ms: now_ms(),
+            })),
             Msg::Pong { t, .. } => {
                 let rtt = now_ms().saturating_sub(t).min(60_000) as u32;
                 let _ = tx.send(ToWriter::Rtt(rtt));

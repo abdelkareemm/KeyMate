@@ -295,6 +295,21 @@ fn a_version_1_viewer_is_still_accepted() {
 }
 
 #[test]
+fn a_version_2_viewer_keeps_getting_jpeg_frames_with_per_frame_acks() {
+    let (h, _log) = host();
+    let inv = h.invite(Permission::ViewOnly);
+    let addr = format!("127.0.0.1:{}", h.port());
+    let c =
+        client::connect_speaking(&addr, &inv.code, "Old", Duration::from_secs(5), (0, 2)).unwrap();
+    let p = wait("pending", || h.pending().into_iter().next());
+    h.approve(p.id, Permission::ViewOnly);
+    for _ in 0..8 {
+        next_event(&c, |e| matches!(e, ClientEvent::Frame { .. }));
+    }
+    drop(h);
+}
+
+#[test]
 fn a_viewer_from_the_future_is_refused_with_a_clear_reason() {
     let (h, _log) = host();
     let inv = h.invite(Permission::FullInput);

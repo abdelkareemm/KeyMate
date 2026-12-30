@@ -7,10 +7,10 @@
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::crypto::{self, Role, Sealer};
-use crate::proto::{self, Input, Msg, Permission, Record};
+use crate::proto::{self, Codec, Input, Msg, Permission, Record, Report, VideoHeader};
 use crate::{Error, Result};
 
 /// What the viewer shows.
@@ -37,11 +37,86 @@ pub enum ClientEvent {
         height: usize,
         rgba: Vec<u8>,
         bytes: usize,
+        /// Host Unix milliseconds when the screen was captured (0 from protocol 1/2 hosts).
+        capture_ms: u64,
+    },
+    /// An H.264 access unit for the viewer's decoder (only when `H.264` was offered in
+    /// [`ConnectOptions::codecs`]). Deltas the viewer cannot keep up with are dropped, then everything until the
+    /// next keyframe; the client has already asked the host for that keyframe.
+    Video {
+        id: u64,
+        capture_ms: u64,
+        keyframe: bool,
+        width: usize,
+        height: usize,
+        /// Annex-B bytes, SPS/PPS in front of keyframes.
+        data: Vec<u8>,
     },
     /// Round-trip time to the host.
     Latency(u32),
     /// The session ended (reason for the person).
     Closed(String),
+}
+
+/// Counts what arrives for the host's [`Report`]s.
+#[derive(Default)]
+struct VideoStats {
+    bytes_total: u64,
+    last_id: u64,
+    frames: u32,
+    lost: u32,
+    trend_us: i64,
+    abs_dev_us: u64,
+    devs: u32,
+    prev: Option<(Instant, u64)>,
+    since: Option<Instant>,
+}
+
+impl VideoStats {
+    fn note(&mut self, h: &VideoHeader, len: usize, now: Instant) {
+        self.bytes_total += len as u64;
+        if self.last_id != 0 && h.id > self.last_id + 1 {
+            self.lost += (h.id - self.last_id - 1).min(u32::MAX as u64) as u32;
+        }
+        self.last_id = self.last_id.max(h.id);
+        self.frames += 1;
+        self.since.get_or_insert(now);
+        if let Some((pt, ps)) = self.prev {
+            // arrival gap minus send gap: positive when the path is queueing more and more
+            let d = now.duration_since(pt).as_micros() as i64 - (h.sent_us as i64 - ps as i64);
+            self.trend_us += d;
+            self.abs_dev_us += d.unsigned_abs();
+            self.devs += 1;
+        }
+        self.prev = Some((now, h.sent_us));
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.since
+            .is_some_and(|s| now.duration_since(s) >= Duration::from_millis(50))
+    }
+
+    fn take_report(&mut self, now: Instant) -> Report {
+        let r = Report {
+            last_id: self.last_id,
+            bytes_total: self.bytes_total,
+            frames: self.frames,
+            lost: self.lost,
+            interval_ms: self
+                .since
+                .map(|s| now.duration_since(s).as_millis() as u32)
+                .unwrap_or(0),
+            delay_trend_us: self.trend_us.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            jitter_us: (self.abs_dev_us / self.devs.max(1) as u64).min(u32::MAX as u64) as u32,
+        };
+        self.frames = 0;
+        self.lost = 0;
+        self.trend_us = 0;
+        self.abs_dev_us = 0;
+        self.devs = 0;
+        self.since = None;
+        r
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -84,6 +159,11 @@ impl InputSender {
         self.send_msg(&Msg::ViewSize { width, height })
     }
 
+    /// Asks the host for a keyframe (the decoder lost sync). Only for hosts that negotiated protocol 3.
+    pub fn request_keyframe(&self) -> Result<()> {
+        self.send_msg(&Msg::RequestKeyframe)
+    }
+
     /// Leaves the session politely.
     pub fn disconnect(&self) {
         let _ = self.send_msg(&Msg::Bye {
@@ -105,7 +185,47 @@ pub struct Connection {
 /// itself as `name`. Returns once the key confirmation has been sent; the host's answer (waiting,
 /// welcome, denied) arrives as events.
 pub fn connect(addr: &str, code: &str, name: &str, timeout: Duration) -> Result<Connection> {
-    connect_with_wake(addr, code, name, timeout, Arc::new(|| {}))
+    connect_with(addr, code, name, timeout, ConnectOptions::default())
+}
+
+/// What a viewer announces and wants.
+#[derive(Clone)]
+pub struct ConnectOptions {
+    /// Protocol range (oldest, newest).
+    pub versions: (u32, u32),
+    /// Video codecs this viewer can decode, best first (`"h264"`, `"jpeg"`). JPEG is always decodable here.
+    pub codecs: Vec<String>,
+    pub wake: Wake,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        ConnectOptions {
+            versions: (crate::MIN_PROTOCOL_VERSION, crate::PROTOCOL_VERSION),
+            codecs: vec!["jpeg".into()],
+            wake: Arc::new(|| {}),
+        }
+    }
+}
+
+impl ConnectOptions {
+    pub fn with_codecs(codecs: &[String]) -> ConnectOptions {
+        ConnectOptions {
+            codecs: codecs.to_vec(),
+            ..ConnectOptions::default()
+        }
+    }
+}
+
+/// [`connect`] with explicit [`ConnectOptions`].
+pub fn connect_with(
+    addr: &str,
+    code: &str,
+    name: &str,
+    timeout: Duration,
+    opts: ConnectOptions,
+) -> Result<Connection> {
+    connect_impl(addr, code, name, timeout, opts)
 }
 
 /// Called from the receive and decode threads whenever an event is waiting, so the UI repaints at once
@@ -120,19 +240,21 @@ pub fn connect_with_wake(
     timeout: Duration,
     wake: Wake,
 ) -> Result<Connection> {
-    connect_impl(
+    connect_with(
         addr,
         code,
         name,
         timeout,
-        (crate::MIN_PROTOCOL_VERSION, crate::PROTOCOL_VERSION),
-        wake,
+        ConnectOptions {
+            wake,
+            ..ConnectOptions::default()
+        },
     )
 }
 
 /// Newest compressed picture waiting for the decoder (`.1` is set when the connection ended); a newer picture
 /// replaces one that was never decoded, so a slow decoder skips frames instead of falling behind.
-type JpegSlot = Arc<(Mutex<(Option<(u64, Vec<u8>)>, bool)>, Condvar)>;
+type JpegSlot = Arc<(Mutex<(Option<(u64, u64, Vec<u8>)>, bool)>, Condvar)>;
 
 /// [`connect`] announcing the protocol range `versions` (oldest, newest) instead of this build's; used
 /// by tests that check how hosts handle older and newer viewers.
@@ -143,7 +265,16 @@ pub fn connect_speaking(
     timeout: Duration,
     versions: (u32, u32),
 ) -> Result<Connection> {
-    connect_impl(addr, code, name, timeout, versions, Arc::new(|| {}))
+    connect_with(
+        addr,
+        code,
+        name,
+        timeout,
+        ConnectOptions {
+            versions,
+            ..ConnectOptions::default()
+        },
+    )
 }
 
 fn connect_impl(
@@ -151,9 +282,13 @@ fn connect_impl(
     code: &str,
     name: &str,
     timeout: Duration,
-    versions: (u32, u32),
-    wake: Wake,
+    opts: ConnectOptions,
 ) -> Result<Connection> {
+    let ConnectOptions {
+        versions,
+        codecs,
+        wake,
+    } = opts;
     let mut stream = if addr.trim().starts_with("relay://") {
         crate::relay::connect_viewer(&crate::relay::RelayConfig::parse(addr.trim())?, timeout)?
     } else {
@@ -169,7 +304,7 @@ fn connect_impl(
             version: versions.1,
             min_version: versions.0,
             os: crate::keys::Os::current().name().into(),
-            codecs: Vec::new(),
+            codecs: codecs.clone(),
         }),
     )?;
     // The host's first record proves it derived the same key: a wrong code fails here.
@@ -205,7 +340,7 @@ fn connect_impl(
         std::thread::Builder::new()
             .name("KeyMate Remote Decode".into())
             .spawn(move || loop {
-                let (seq, jpeg) = {
+                let (seq, capture_ms, jpeg) = {
                     let (m, cv) = &*slot;
                     let mut g = lock(m);
                     loop {
@@ -225,6 +360,7 @@ fn connect_impl(
                         height: hgt,
                         rgba,
                         bytes: jpeg.len(),
+                        capture_ms,
                     };
                     match tx.try_send(ev) {
                         Err(mpsc::TrySendError::Disconnected(_)) => return,
@@ -238,6 +374,8 @@ fn connect_impl(
         .name("KeyMate Remote Receive".into())
         .spawn(move || {
             let mut pending = Some(first);
+            let mut stats = VideoStats::default();
+            let mut need_key = false;
             let reason = loop {
                 let msg = match pending.take() {
                     Some(m) => Ok(m),
@@ -245,15 +383,56 @@ fn connect_impl(
                         Ok(rec) => match proto::decode(&rec) {
                             Ok(Record::Msg(m)) => Ok(m),
                             Ok(Record::Frame(h, jpeg)) => {
-                                // acknowledge first so the host keeps streaming; decoding happens on its own
-                                // thread and only ever on the newest picture
+                                // protocol 1/2 host: acknowledge first so it keeps streaming; decoding happens on
+                                // its own thread and only ever on the newest picture
                                 let _ = ack.send_msg(&Msg::Ack { seq: h.seq });
                                 let (m, cv) = &*slot;
-                                lock(m).0 = Some((h.seq, jpeg.to_vec()));
+                                lock(m).0 = Some((h.seq, 0, jpeg.to_vec()));
                                 cv.notify_one();
                                 continue;
                             }
-                            Ok(Record::Video(..)) => continue,
+                            Ok(Record::Video(h, data)) => {
+                                let now = Instant::now();
+                                stats.note(&h, data.len(), now);
+                                if stats.due(now) {
+                                    let _ = ack.send_msg(&Msg::Report(stats.take_report(now)));
+                                }
+                                match h.codec {
+                                    Codec::Jpeg => {
+                                        let (m, cv) = &*slot;
+                                        lock(m).0 = Some((h.id, h.capture_ms, data.to_vec()));
+                                        cv.notify_one();
+                                    }
+                                    Codec::H264 => {
+                                        if need_key && !h.keyframe {
+                                            continue;
+                                        }
+                                        let ev = ClientEvent::Video {
+                                            id: h.id,
+                                            capture_ms: h.capture_ms,
+                                            keyframe: h.keyframe,
+                                            width: h.width as usize,
+                                            height: h.height as usize,
+                                            data: data.to_vec(),
+                                        };
+                                        match tx.try_send(ev) {
+                                            Ok(()) => {
+                                                need_key = false;
+                                                rx_wake();
+                                            }
+                                            Err(mpsc::TrySendError::Full(_)) => {
+                                                // the viewer cannot keep up: skip to the next keyframe
+                                                need_key = true;
+                                                let _ = ack.send_msg(&Msg::RequestKeyframe);
+                                            }
+                                            Err(mpsc::TrySendError::Disconnected(_)) => {
+                                                break "closed".to_string()
+                                            }
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
                             Err(e) => Err(e),
                         },
                         Err(e) => Err(e),
@@ -267,6 +446,7 @@ fn connect_impl(
                         color,
                         os,
                         version,
+                        ..
                     }) => {
                         let _ = tx.try_send(ClientEvent::Welcome {
                             host,

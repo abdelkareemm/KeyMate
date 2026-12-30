@@ -201,6 +201,21 @@ struct Shared {
     rooms: Mutex<HashMap<String, Waiting>>,
     sockets: Mutex<HashMap<u64, TcpStream>>,
 }
+/// Forwards bytes as they arrive: whatever one read returns is written at once (no waiting to fill a buffer, no
+/// per-frame buffering); a 64 kB buffer keeps a 100 kB video frame to two reads.
+fn pump(from: &mut TcpStream, to: &mut TcpStream) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = match from.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(&buf[..n])?;
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -379,14 +394,16 @@ fn handle(mut peer: Peer) -> Result<()> {
                 client.stream.set_read_timeout(Some(timeout))?;
                 peer.stream.set_write_timeout(Some(timeout))?;
                 client.stream.set_write_timeout(Some(timeout))?;
+                let _ = peer.stream.set_nodelay(true);
+                let _ = client.stream.set_nodelay(true);
                 let mut from_host = peer.stream.try_clone()?;
                 let mut to_client = client.stream.try_clone()?;
                 thread::scope(|scope| {
                     scope.spawn(|| {
-                        let _ = std::io::copy(&mut from_host, &mut to_client);
+                        let _ = pump(&mut from_host, &mut to_client);
                         let _ = to_client.shutdown(Shutdown::Both);
                     });
-                    let _ = std::io::copy(&mut client.stream, &mut peer.stream);
+                    let _ = pump(&mut client.stream, &mut peer.stream);
                     let _ = peer.stream.shutdown(Shutdown::Both);
                     let _ = client.stream.shutdown(Shutdown::Both);
                 });

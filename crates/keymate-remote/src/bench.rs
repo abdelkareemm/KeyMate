@@ -9,7 +9,7 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::client::{self, ClientEvent};
@@ -150,10 +150,17 @@ pub fn run(o: &BenchOpts) -> Result<BenchResult, String> {
         approval_timeout: Duration::from_secs(20),
         ..HostConfig::default()
     };
-    let host = Host::start(cfg, Arc::new(|_: &str| Ok(Box::new(Discard) as Box<dyn SeatSink>)))
-        .map_err(|e| e.to_string())?;
+    let host = Host::start(
+        cfg,
+        Arc::new(|_: &str| Ok(Box::new(Discard) as Box<dyn SeatSink>)),
+    )
+    .map_err(|e| e.to_string())?;
     let target: SocketAddr = (Ipv4Addr::LOCALHOST, host.port()).into();
-    let addr = proxy(target, Duration::from_millis(o.rtt_ms as u64 / 2), o.bandwidth_kbps);
+    let addr = proxy(
+        target,
+        Duration::from_millis(o.rtt_ms as u64 / 2),
+        o.bandwidth_kbps,
+    );
     let inv = host.invite(Permission::ViewOnly);
     let conn = client::connect_with(
         &addr.to_string(),
@@ -226,11 +233,12 @@ pub fn run(o: &BenchOpts) -> Result<BenchResult, String> {
     host.stop_all("bench done");
     let pct = |v: &mut Vec<f64>, p: f64| {
         v.sort_by(|a, b| a.total_cmp(b));
-        v.get(((v.len() as f64 - 1.0) * p) as usize).copied().unwrap_or(0.0)
+        v.get(((v.len() as f64 - 1.0) * p) as usize)
+            .copied()
+            .unwrap_or(0.0)
     };
     let mean = gaps.iter().sum::<f64>() / gaps.len().max(1) as f64;
     let var = gaps.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gaps.len().max(1) as f64;
-    let _ = Mutex::new(());
     Ok(BenchResult {
         frames,
         fps: (frames.saturating_sub(1)) as f64 / secs,

@@ -166,10 +166,7 @@ pub enum Msg {
     },
     /// Client → host (protocol version 3 and newer only; older hosts end the session on an unknown
     /// message): the size in pixels the viewer shows the picture at, so the host can downscale on the GPU.
-    ViewSize {
-        width: u16,
-        height: u16,
-    },
+    ViewSize { width: u16, height: u16 },
     /// Client → host (protocol 3): send a keyframe now (decoder lost sync, or the video was just opened).
     RequestKeyframe,
     /// Client → host (protocol 3): delivery feedback, every ~50 ms while video arrives (replaces `Ack`).
@@ -229,6 +226,13 @@ pub struct VideoHeader {
 }
 
 const VIDEO_HEADER_LEN: usize = 1 + 8 + 8 + 8 + 2 + 2 + 1 + 1;
+
+/// Writes the send time into an encoded video record (the writer thread stamps it right before the socket write).
+pub fn stamp_sent_us(record: &mut [u8], us: u64) {
+    if record.first() == Some(&KIND_VIDEO) && record.len() >= VIDEO_HEADER_LEN {
+        record[17..25].copy_from_slice(&us.to_le_bytes());
+    }
+}
 
 /// Encodes a video record.
 pub fn encode_video(h: &VideoHeader, payload: &[u8]) -> Vec<u8> {

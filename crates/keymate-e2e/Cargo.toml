@@ -15,6 +15,7 @@ path = "src/main.rs"
 keymate-win32 = { path = "../keymate-win32" }
 keymate-ipc = { path = "../keymate-ipc" }
 keymate-overlay = { path = "../keymate-overlay" }
+keymate-remote = { path = "../keymate-remote" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

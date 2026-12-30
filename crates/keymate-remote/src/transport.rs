@@ -317,7 +317,11 @@ mod tests {
         assert!(grown > 4000, "{grown}");
         for i in 21..=30 {
             bytes += 20_000;
-            c.on_report(&report(bytes, 20_000), 0, t0 + Duration::from_millis(50 * i));
+            c.on_report(
+                &report(bytes, 20_000),
+                0,
+                t0 + Duration::from_millis(50 * i),
+            );
         }
         assert!(c.target_kbps() < grown, "{} {}", c.target_kbps(), grown);
         assert!(c.target_kbps() >= 500);
