@@ -38,6 +38,7 @@ pub mod power;
 pub mod router;
 pub mod sys;
 pub mod tray;
+pub mod ui;
 pub mod util;
 
 pub use hid::RawInputService;

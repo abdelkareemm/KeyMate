@@ -67,6 +67,45 @@ Arguments after `--mcp`: `--name <display name>` (or `KEYMATE_SEAT_NAME`), `--he
 
 ### Tools
 
+### Fast path: read windows as text (no screenshots)
+
+An agent that screenshots, thinks, clicks and screenshots again spends most of its time on model round trips and
+image tokens. KeyMate can instead read a window as a compact **accessibility tree** (Windows UI Automation, macOS
+Accessibility) and act on elements by short refs. Prefer these tools; keep `screenshot` for canvas apps and games.
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `snapshot` | `hwnd?` / `process?` / `title?`, `max_depth` (24), `max_nodes` (400), `include_offscreen?` | Text tree of the window (default: your keyboard target, else the foreground window). Each interactable element is `[e12] button "Save" disabled @x,y wxh` with role, name, value and state (`checked`, `selected`, `focused`, `expanded`, `disabled`, `readonly`). Invisible, offscreen and empty structural nodes are pruned; browsers add `url=`. |
+| `find` | `name?`, `role?`, `limit?` (+ window selectors) | Only the matching elements, with refs. Searches up to 3000 nodes. |
+| `click_element` | `ref`, `mode?` (`pointer`), `button?`, `count?`, `observe?` | Uses Invoke / Toggle / Select / Expand-Collapse when the element has one, else clicks its centre with your own pointer. Your pointer moves there either way. |
+| `type_into` | `ref`, `text`, `clear?`, `enter?`, `mode?` (`keyboard`), `observe?` | Sets the Value pattern, or clicks and types with your keyboard (always the keyboard in Chrome/Edge/Electron, so the page sees real input). `clear` replaces the old text; `enter` submits. Password fields are refused. |
+| `select_option` | `ref`, `option` | Picks a dropdown/list item by its visible text. Windows only for now. |
+| `scroll_to` / `focus` | `ref` | Scroll into view / point your keyboard at the element. |
+| `wait_for` | `name?`, `role?`, `gone?`, `title_contains?`, `url_contains?`, `timeout_ms` (5000) | Polls (40 ms, backing off to 250 ms) and returns the moment the condition holds. Use instead of sleeping. |
+| `batch` | `steps` (1-60), `continue_on_error?`, `observe?` | Runs any tools except `screenshot` in one call: `{"tool":"click_element","ref":"e3"}`, `{"tool":"type_into",...}`, `{"tool":"key",...}`, `{"tool":"wait","ms":200}`. Stops at the first error and reports each step with its time. |
+
+Every action tool accepts `observe`: `"diff"` (what changed) or `"snapshot"` (the new tree), taken as soon as the screen
+changes (`observe_timeout_ms`, default 300), so no separate read call is needed.
+
+Refs (`e12`) stay valid until the next `snapshot` (or `find`); refs of unchanged elements
+keep their number across snapshots. A stale ref returns `ref e12 is not in the latest snapshot; take a new snapshot`.
+Chrome, Edge and Electron only build their accessibility tree after a client asks for it, so the first `snapshot`
+of such a window can take about a second; after that it is fast. A person always has priority: element actions that
+need the pointer or keyboard answer `deferred` / `paused` exactly like `click` and `type_text`.
+
+Example: log in and search, 3 tool calls instead of about 15:
+
+```json
+{"tool": "snapshot", "process": "chrome"}
+{"tool": "batch", "observe": "diff", "steps": [
+  {"tool": "type_into", "ref": "e4", "text": "ada@example.com"},
+  {"tool": "type_into", "ref": "e5", "text": "hunter2", "enter": true},
+  {"tool": "wait_for", "name": "Search", "role": "edit", "timeout_ms": 8000},
+  {"tool": "type_into", "ref": "e9", "text": "keymate", "enter": true}]}
+```
+
+#### Pixel tools
+
 | Tool | Arguments | Notes |
 |---|---|---|
 | `screenshot` | `x, y, width, height` (optional; default whole virtual screen), `max_width` (default 1600) | PNG image plus the pixel mapping (scale) for coordinates. |
@@ -105,6 +144,8 @@ The wire format is length-prefixed JSON (4-byte little-endian length, then a UTF
   UWP / elevated windows are monitor-only. Elevated windows never receive seat input (UIPI).
 * A seat's clicks briefly borrow the real cursor (as for every person). Hover-only effects in apps follow the
   most recently active person.
+* `snapshot` only sees what the app exposes through accessibility; custom-drawn canvases, games and some remote-desktop
+  windows are empty, so use `screenshot` there. macOS needs the Accessibility permission for KeyMate.
 * `screenshot` uses GDI; protected content (DRM video, some secure UI) appears black.
 * The secure desktop (UAC, Ctrl+Alt+Del, lock screen) is out of reach by design.
 

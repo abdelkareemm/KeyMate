@@ -384,6 +384,65 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
         "each window only has its own person's text".into(),
     );
 
+    // accessibility tree: snapshot window A as text, then fill and read back its edit by ref (no screenshot, no pixels)
+    {
+        let t0 = Instant::now();
+        let snap = client.ui(serde_json::json!({"op": "snapshot", "hwnd": a.hwnd as isize as i64}));
+        let ms = t0.elapsed().as_millis();
+        let (text, ok_snap) = match &snap {
+            Ok(v) => (v["text"].as_str().unwrap_or("").to_string(), true),
+            Err(e) => (e.to_string(), false),
+        };
+        let edit_ref = text
+            .lines()
+            .find(|l| l.contains("] edit"))
+            .and_then(|l| l.split(']').next())
+            .map(|l| l.trim_start_matches('[').to_string());
+        let mut detail = format!(
+            "snapshot {ms} ms: {:?}",
+            text.lines().take(4).collect::<Vec<_>>()
+        );
+        let mut passed = ok_snap && edit_ref.is_some();
+        if let (true, Some(r)) = (passed, edit_ref) {
+            let marker = "ref-typed by selftest";
+            let t1 = Instant::now();
+            let act = client.ui(serde_json::json!({"op": "act", "ref": r, "action": "type", "value": marker, "clear": true}));
+            let used = act
+                .as_ref()
+                .map(|v| v["used"].as_str().unwrap_or("").to_string())
+                .unwrap_or_default();
+            if used == "keyboard" || used == "pointer" {
+                if let Ok(v) = &act {
+                    let (x, y) = (
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32,
+                    );
+                    let _ = client.move_to(x, y);
+                    let _ = client.click(SeatButton::Left, 1);
+                    let _ = client.type_text(marker);
+                }
+            }
+            let got = wait_until(2000, || edit_text(a.edit) == marker);
+            // stale refs are refused clearly after a fresh snapshot of a different state
+            let stale =
+                client.ui(serde_json::json!({"op": "act", "ref": "e99999", "action": "click"}));
+            passed = act.is_ok()
+                && got
+                && stale
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains("snapshot"));
+            detail = format!(
+                "{detail}; type by ref via {used} in {} ms, edit now {:?}; stale ref -> {:?}",
+                t1.elapsed().as_millis(),
+                edit_text(a.edit),
+                stale.as_ref().err().map(|e| e.to_string())
+            );
+        }
+        add("Snapshot and act by element ref", passed, detail);
+        let _ = client.move_to(a.center.0, a.center.1);
+        let _ = client.click(SeatButton::Left, 1);
+    }
+
     // Optional (KEYMATE_SELFTEST_NOTEPAD=1, needs no Notepad open): the Windows 11 tabbed Notepad, while the person types.
     if std::env::var_os("KEYMATE_SELFTEST_NOTEPAD").is_some() {
         let (passed, detail) = notepad_check(&mut client, &b);

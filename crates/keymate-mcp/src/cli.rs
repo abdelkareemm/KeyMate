@@ -104,6 +104,10 @@ mod live {
         fn status(&mut self) -> Result<SeatStatus, String> {
             self.run(|c| c.status())
         }
+        fn ui(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+            let args = args.clone();
+            self.run(|c| c.ui(args.clone()))
+        }
         fn pause_ms(&mut self, ms: u64) {
             std::thread::sleep(Duration::from_millis(ms));
         }

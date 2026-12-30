@@ -9,6 +9,7 @@
 //! [`Seat`] implementation, which [`cli`] backs with [`keymate_ipc::SeatClient`] and tests back with a fake.
 
 pub mod cli;
+mod elements;
 mod remote_seat;
 
 use keymate_ipc::seat::{base64_encode, SeatButton, SeatRect, SeatStatus, SeatWindow};
@@ -34,6 +35,10 @@ pub trait Seat {
         max_width: Option<u32>,
     ) -> Result<(Vec<u8>, SeatRect, u32, u32), String>;
     fn status(&mut self) -> Result<SeatStatus, String>;
+    /// Accessibility-tree request (`args.op` = `snapshot` or `act`); returns the backend's result object.
+    fn ui(&mut self, _args: &Value) -> Result<Value, String> {
+        Err("this seat cannot read window contents as text; use screenshot".into())
+    }
     /// Pause between drag steps (real sleep in the binary, nothing in tests).
     fn pause_ms(&mut self, _ms: u64) {}
 }
@@ -42,6 +47,8 @@ pub trait Seat {
 pub struct Server<S: Seat> {
     pub seat: S,
     initialized: bool,
+    /// Target arguments and rendered text of the latest snapshot (for `observe` diffs).
+    pub(crate) last: Option<(Value, String)>,
 }
 
 impl<S: Seat> Server<S> {
@@ -49,6 +56,7 @@ impl<S: Seat> Server<S> {
         Server {
             seat,
             initialized: false,
+            last: None,
         }
     }
 
@@ -111,6 +119,19 @@ impl<S: Seat> Server<S> {
 
     /// Runs a tool; `Ok` is the MCP content array.
     pub fn call(&mut self, name: &str, a: &Value) -> Result<Vec<Value>, String> {
+        let mut out = self.call_inner(name, a)?;
+        if let Some(mode) = a.get("observe").and_then(Value::as_str) {
+            if elements::is_action(name) {
+                out.push(text(&self.observe(mode, a)));
+            }
+        }
+        Ok(out)
+    }
+
+    fn call_inner(&mut self, name: &str, a: &Value) -> Result<Vec<Value>, String> {
+        if elements::is_element_tool(name) {
+            return self.element_tool(name, a);
+        }
         let s = &mut self.seat;
         match name {
             "screenshot" => {
@@ -314,9 +335,9 @@ impl<S: Seat> Server<S> {
     }
 }
 
-const INSTRUCTIONS: &str = "You control your own KeyMate seat on a shared Windows desktop: a separate coloured pointer and keyboard. People may be using the same desktop at the same time with their own pointers; they always come first. Coordinates are virtual-screen pixels (use screenshot to see them). Typing goes to the window you last clicked or claimed. If a tool says 'deferred' or 'paused', wait and try again later instead of retrying rapidly.";
+const INSTRUCTIONS: &str = "FAST PATH: read windows as text, not pixels. Call snapshot to get a compact accessibility tree where every interactable element has a ref like e12 (role, name, value, state, bounds), then act on refs with click_element, type_into, select_option, scroll_to and focus, and chain several steps in ONE call with batch (stops at the first error, optionally returns a fresh snapshot or diff). Use wait_for instead of sleeping, find to look for one element without the whole tree, and the observe option (diff or snapshot) on any action to see its effect without another round trip. Refs stay valid until the next snapshot; a stale-ref error means snapshot again. Use screenshot plus x/y tools only for canvas apps, games and anything snapshot cannot see. You control your own KeyMate seat on a shared Windows desktop: a separate coloured pointer and keyboard. People may be using the same desktop at the same time with their own pointers; they always come first. Coordinates are virtual-screen pixels (use screenshot to see them). Typing goes to the window you last clicked or claimed. If a tool says 'deferred' or 'paused', wait and try again later instead of retrying rapidly.";
 
-fn text(s: &str) -> Value {
+pub(crate) fn text(s: &str) -> Value {
     json!({"type": "text", "text": s})
 }
 
@@ -324,7 +345,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn int(a: &Value, key: &str) -> Option<i32> {
+pub(crate) fn int(a: &Value, key: &str) -> Option<i32> {
     let v = a.get(key)?;
     v.as_i64()
         .or_else(|| v.as_f64().map(|f| f.round() as i64))
@@ -338,7 +359,7 @@ fn xy(a: &Value, kx: &str, ky: &str) -> Result<(i32, i32), String> {
     }
 }
 
-fn button(a: &Value) -> Result<SeatButton, String> {
+pub(crate) fn button(a: &Value) -> Result<SeatButton, String> {
     match a.get("button").and_then(Value::as_str) {
         None => Ok(SeatButton::Left),
         Some(b) => SeatButton::parse(b)
@@ -346,7 +367,7 @@ fn button(a: &Value) -> Result<SeatButton, String> {
     }
 }
 
-fn parse_hwnd(s: &str) -> Option<i64> {
+pub(crate) fn parse_hwnd(s: &str) -> Option<i64> {
     let s = s.trim();
     match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(h) => i64::from_str_radix(h, 16).ok(),
@@ -355,7 +376,7 @@ fn parse_hwnd(s: &str) -> Option<i64> {
 }
 
 /// Splits at char boundaries into pieces of at most `n` chars.
-fn chunks(s: &str, n: usize) -> Vec<&str> {
+pub(crate) fn chunks(s: &str, n: usize) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut count = 0;
@@ -488,7 +509,7 @@ pub fn press_combo(s: &mut impl Seat, vks: &[u16]) -> Result<(), String> {
     result
 }
 
-fn schema(props: Value, required: &[&str]) -> Value {
+pub(crate) fn schema(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
@@ -496,7 +517,7 @@ fn schema(props: Value, required: &[&str]) -> Value {
 pub fn tool_list() -> Vec<Value> {
     let num = |d: &str| json!({"type": "integer", "description": d});
     let button = json!({"type": "string", "enum": ["left", "right", "middle"], "description": "Mouse button (default left)."});
-    vec![
+    let mut v = vec![
         json!({"name": "screenshot", "title": "Screenshot",
             "description": "Capture the shared desktop (or a rectangle of it) as a PNG, with the mapping from image pixels to screen coordinates and where your pointer and keyboard are.",
             "inputSchema": schema(json!({"x": num("Left edge in screen pixels."), "y": num("Top edge."), "width": num("Width."), "height": num("Height."), "max_width": num("Downscale the image to at most this width (default 1600).")}), &[]),
@@ -530,7 +551,9 @@ pub fn tool_list() -> Vec<Value> {
             "description": "Where your pointer is, what your keyboard types into, whether sharing runs and whether you are paused.",
             "inputSchema": schema(json!({}), &[]),
             "annotations": {"readOnlyHint": true}}),
-    ]
+    ];
+    v.extend(elements::tool_defs());
+    v
 }
 
 #[cfg(test)]
@@ -542,6 +565,11 @@ mod tests {
         log: Vec<String>,
         fail_move_after: Option<usize>,
         moves: usize,
+        /// snapshot texts served in order (last one repeats)
+        shots: Vec<String>,
+        shot_n: usize,
+        /// refs the fake knows; anything else is stale
+        refs: Vec<&'static str>,
     }
 
     impl Seat for Fake {
@@ -617,6 +645,41 @@ mod tests {
                 900,
             ))
         }
+        fn ui(&mut self, args: &Value) -> Result<Value, String> {
+            self.log.push(format!("ui {}", args));
+            match args["op"].as_str() {
+                Some("snapshot") => {
+                    let i = self.shot_n.min(self.shots.len().saturating_sub(1));
+                    self.shot_n += 1;
+                    let t = self.shots.get(i).cloned().unwrap_or_else(|| {
+                        "window \"W\" hwnd=9\n[e1] button \"OK\" @0,0 10x10\n".into()
+                    });
+                    let matches = if args["name"].is_null() && args["role"].is_null() {
+                        0
+                    } else {
+                        t.matches("OK").count()
+                    };
+                    Ok(
+                        json!({"ok": true, "text": t, "title": "W", "hwnd": 9, "nodes": 2, "matches": matches}),
+                    )
+                }
+                Some("act") => {
+                    let r = args["ref"].as_str().unwrap_or("");
+                    if !self.refs.contains(&r) {
+                        return Err(format!(
+                            "ref {r} is not in the latest snapshot; take a new snapshot"
+                        ));
+                    }
+                    let used = match (args["action"].as_str(), r) {
+                        (Some("click"), "e1") => "invoke",
+                        (Some("type"), "e3") => "value",
+                        _ => "pointer",
+                    };
+                    Ok(json!({"ok": true, "used": used, "x": 50, "y": 60}))
+                }
+                _ => Err("bad op".into()),
+            }
+        }
         fn status(&mut self) -> Result<SeatStatus, String> {
             Ok(SeatStatus {
                 x: 5,
@@ -624,6 +687,192 @@ mod tests {
                 ..SeatStatus::default()
             })
         }
+    }
+
+    fn fake() -> Server<Fake> {
+        Server::new(Fake {
+            refs: vec!["e1", "e2", "e3"],
+            ..Fake::default()
+        })
+    }
+
+    fn text_of(r: &Value) -> String {
+        r["result"]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn element_tools_are_listed_with_schemas() {
+        let names: Vec<String> = tool_list()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        for n in [
+            "snapshot",
+            "find",
+            "click_element",
+            "type_into",
+            "select_option",
+            "scroll_to",
+            "focus",
+            "wait_for",
+            "batch",
+        ] {
+            assert!(names.iter().any(|x| x == n), "{n}");
+        }
+        let mut u = names.clone();
+        u.sort();
+        u.dedup();
+        assert_eq!(u.len(), names.len(), "duplicate tool names");
+        assert!(INSTRUCTIONS.contains("snapshot") && INSTRUCTIONS.contains("batch"));
+    }
+
+    #[test]
+    fn snapshot_and_pattern_click_without_pointer_click() {
+        let mut s = fake();
+        let r = call(&mut s, "snapshot", json!({"hwnd": "0x9"}));
+        assert_eq!(r["result"]["isError"], false);
+        assert!(text_of(&r).contains("[e1] button"));
+        assert!(s.seat.log[0].contains("\"hwnd\":9") && s.seat.log[0].contains("snapshot"));
+        s.seat.log.clear();
+        let r = call(&mut s, "click_element", json!({"ref": "e1"}));
+        assert!(text_of(&r).contains("via invoke"));
+        // pattern used: pointer only moves, no mouse click is sent
+        assert!(s.seat.log.iter().any(|l| l == "move 50,60"));
+        assert!(!s.seat.log.iter().any(|l| l.starts_with("click")));
+        s.seat.log.clear();
+        let r = call(&mut s, "click_element", json!({"ref": "e2"}));
+        assert!(text_of(&r).contains("with your pointer"));
+        assert!(s.seat.log.iter().any(|l| l == "click left x1"));
+    }
+
+    #[test]
+    fn stale_ref_is_a_clear_error() {
+        let mut s = fake();
+        let r = call(&mut s, "click_element", json!({"ref": "e99"}));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(text_of(&r).contains("take a new snapshot"));
+        let r = call(&mut s, "click_element", json!({}));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(text_of(&r).contains("missing ref"));
+    }
+
+    #[test]
+    fn type_into_sets_value_or_types() {
+        let mut s = fake();
+        call(
+            &mut s,
+            "type_into",
+            json!({"ref": "e3", "text": "hello", "enter": true}),
+        );
+        // value pattern: no typing, but Enter needs focus (click) then enter
+        assert!(!s.seat.log.iter().any(|l| l.starts_with("type ")));
+        assert!(s.seat.log.iter().any(|l| l == "key 0xd down"));
+        s.seat.log.clear();
+        call(
+            &mut s,
+            "type_into",
+            json!({"ref": "e2", "text": "hello", "clear": true}),
+        );
+        let l = s.seat.log.join(",");
+        assert!(
+            l.contains("click left x1") && l.contains("key 0x41 down") && l.contains("type 5"),
+            "{l}"
+        );
+    }
+
+    #[test]
+    fn batch_runs_steps_and_stops_at_first_error() {
+        let mut s = fake();
+        let r = call(
+            &mut s,
+            "batch",
+            json!({"steps": [
+                {"tool": "click_element", "ref": "e1"},
+                {"tool": "type_text", "text": "ab"},
+                {"tool": "key", "keys": "enter"},
+                {"tool": "wait", "ms": 1},
+                {"tool": "click_element", "ref": "gone"},
+                {"tool": "type_text", "text": "never"},
+            ]}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        let t = text_of(&r);
+        assert!(
+            t.contains("1. click_element: ok")
+                && t.contains("3. key: ok")
+                && t.contains("4. wait: ok"),
+            "{t}"
+        );
+        assert!(
+            t.contains("5. click_element: ERROR")
+                && t.contains("Stopped at step 5; 1 step(s) not run."),
+            "{t}"
+        );
+        assert!(!s.seat.log.iter().any(|l| l == "type 5"));
+        // success path with a final diff
+        let mut s = fake();
+        s.seat.shots = vec![
+            "window \"W\"\n[e1] button \"OK\"\n".into(),
+            "window \"W\"\n[e1] button \"OK\"\ntext \"Saved\"\n".into(),
+        ];
+        call(&mut s, "snapshot", json!({}));
+        let r = call(
+            &mut s,
+            "batch",
+            json!({"observe": "diff", "steps": [{"tool": "click_element", "args": {"ref": "e1"}}]}),
+        );
+        assert_eq!(r["result"]["isError"], false);
+        let t = text_of(&r);
+        assert!(t.contains("+ text \"Saved\""), "{t}");
+        for bad in [
+            json!({"steps": []}),
+            json!({"steps": [{"tool": "batch"}]}),
+            json!({"steps": [{"tool": "nope"}]}),
+        ] {
+            let r = call(&mut fake(), "batch", bad);
+            assert_eq!(r["result"]["isError"], true);
+        }
+        let r = call(
+            &mut fake(),
+            "batch",
+            json!({"continue_on_error": true, "steps": [{"tool": "click_element", "ref": "x"}, {"tool": "type_text", "text": "z"}]}),
+        );
+        assert_eq!(r["result"]["isError"], false);
+        assert!(text_of(&r).contains("2. type_text: ok"));
+    }
+
+    #[test]
+    fn observe_option_appends_snapshot() {
+        let mut s = fake();
+        let r = call(
+            &mut s,
+            "click_element",
+            json!({"ref": "e1", "observe": "snapshot", "observe_timeout_ms": 0}),
+        );
+        assert!(text_of(&r).contains("Screen after:"));
+    }
+
+    #[test]
+    fn wait_for_times_out_and_succeeds() {
+        let mut s = fake();
+        let r = call(&mut s, "wait_for", json!({"name": "OK", "timeout_ms": 50}));
+        assert_eq!(r["result"]["isError"], false);
+        assert!(text_of(&r).contains("Condition met"));
+        let r = call(
+            &mut s,
+            "wait_for",
+            json!({"name": "OK", "gone": true, "timeout_ms": 30}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert!(text_of(&r).contains("timed out"));
+        let r = call(&mut s, "wait_for", json!({}));
+        assert_eq!(r["result"]["isError"], true);
     }
 
     fn call(s: &mut Server<Fake>, name: &str, args: Value) -> Value {

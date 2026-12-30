@@ -574,6 +574,14 @@ mod imp {
         }
 
         fn unregister(&self, seat: u8) {
+            #[cfg(windows)]
+            if let Some(m) = UI_SESSIONS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_mut()
+            {
+                m.remove(&seat); // drops the session: its worker process is killed
+            }
             let (host, gone) = with(|s| {
                 let gone = s.seats.remove(&seat);
                 if let Some(g) = &gone {
@@ -850,6 +858,7 @@ mod imp {
                 Ok(SeatReply::Done)
             }
             SeatRequest::ListWindows => Ok(SeatReply::Windows(list_windows(&host))),
+            SeatRequest::Ui { args } => ui_request(seat, &uid, args, &host).map(SeatReply::Ui),
             SeatRequest::Screenshot { rect, max_width } => {
                 let (png, r, w, h) = super::capture::screenshot(*rect, max_width.unwrap_or(1600))?;
                 Ok(SeatReply::Screenshot {
@@ -893,6 +902,132 @@ mod imp {
                 Err("unexpected request".into())
             }
         }
+    }
+
+    // ------------------------------------------------------------ accessibility tree (snapshot / element actions)
+
+    /// Picks the window a snapshot reads: explicit hwnd, else a process/title match, else the seat's keyboard
+    /// target, else the foreground window (never one of KeyMate's own).
+    fn ui_target(uid: &str, args: &serde_json::Value, host: &Host) -> Result<isize, String> {
+        if let Some(h) = args.get("hwnd").and_then(serde_json::Value::as_i64) {
+            if h != 0 {
+                return if is_window(h as isize)
+                    && util::window_pid(h as isize) != std::process::id()
+                {
+                    Ok(h as isize)
+                } else {
+                    Err("no such window (call list_windows for current handles)".into())
+                };
+            }
+        }
+        let process = args
+            .get("process")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let title = args
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        if !process.is_empty() || !title.is_empty() {
+            return list_windows(host)
+                .into_iter()
+                .find(|w| {
+                    (process.is_empty() || w.process.to_lowercase().contains(&process))
+                        && (title.is_empty() || w.title.to_lowercase().contains(&title))
+                })
+                .map(|w| w.hwnd as isize)
+                .ok_or_else(|| "no window matches that process/title filter".to_string());
+        }
+        let kt = host
+            .snapshot()
+            .into_iter()
+            .find(|p| p.user_id == uid)
+            .map_or(0, |p| p.keyboard_target);
+        if kt != 0 {
+            let r = util::root(kt);
+            if is_window(r) && util::window_pid(r) != std::process::id() {
+                return Ok(r);
+            }
+        }
+        #[cfg(windows)]
+        {
+            // SAFETY: plain query.
+            let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }
+                as isize;
+            if fg != 0 && util::window_pid(fg) != std::process::id() {
+                return Ok(util::root(fg));
+            }
+        }
+        list_windows(host)
+            .first()
+            .map(|w| w.hwnd as isize)
+            .ok_or_else(|| "no window to read; open one or pass hwnd".to_string())
+    }
+
+    #[cfg(windows)]
+    static UI_SESSIONS: Mutex<Option<HashMap<u8, keymate_uia::session::Session>>> =
+        Mutex::new(None);
+
+    #[cfg(windows)]
+    fn ui_request(
+        seat: u8,
+        uid: &str,
+        args: &serde_json::Value,
+        host: &Host,
+    ) -> Result<serde_json::Value, String> {
+        let mut req = args.clone();
+        if req.get("op").and_then(serde_json::Value::as_str) == Some("snapshot") {
+            let h = ui_target(uid, args, host)?;
+            req["hwnd"] = serde_json::json!(h as i64);
+            req["process"] = serde_json::json!(util::process_name(util::window_pid(h)));
+        }
+        // Take the seat's session out of the map so other seats are not blocked while this one waits on an app.
+        let mut sess = UI_SESSIONS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .remove(&seat)
+            .unwrap_or_default();
+        let timeout = Duration::from_millis(
+            req.get("timeout_ms")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(8000)
+                .clamp(500, 12000),
+        );
+        let out = sess.call(&req, timeout);
+        if let Some(m) = UI_SESSIONS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
+            m.insert(seat, sess);
+        }
+        let v = out?;
+        if v.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
+            return Err(v
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("automation failed")
+                .to_string());
+        }
+        Ok(v)
+    }
+
+    #[cfg(not(windows))]
+    fn ui_request(
+        _seat: u8,
+        uid: &str,
+        args: &serde_json::Value,
+        host: &Host,
+    ) -> Result<serde_json::Value, String> {
+        let mut req = args.clone();
+        if req.get("op").and_then(serde_json::Value::as_str) == Some("snapshot") {
+            let h = ui_target(uid, args, host)?;
+            req["hwnd"] = serde_json::json!(h as i64);
+        }
+        crate::platform::ui_request(&req)
     }
 
     #[cfg(not(windows))]

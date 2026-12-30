@@ -140,6 +140,10 @@ pub enum SeatRequest {
     Claim {
         hwnd: i64,
     },
+    /// Accessibility-tree tools (`snapshot`, `find`, element actions); `args.op` is `snapshot` or `act`.
+    Ui {
+        args: Value,
+    },
     Status,
     Unregister,
 }
@@ -157,6 +161,7 @@ impl SeatRequest {
             SeatRequest::ListWindows => "list_windows",
             SeatRequest::Screenshot { .. } => "screenshot",
             SeatRequest::Claim { .. } => "claim",
+            SeatRequest::Ui { .. } => "ui",
             SeatRequest::Status => "status",
             SeatRequest::Unregister => "unregister",
         }
@@ -172,7 +177,7 @@ impl SeatRequest {
                 | SeatRequest::Wheel { .. }
                 | SeatRequest::Key { .. }
                 | SeatRequest::Type { .. }
-        )
+        ) || matches!(self, SeatRequest::Ui { args } if args.get("op").and_then(Value::as_str) == Some("act"))
     }
 
     /// Action-log line: what happened, never typed content.
@@ -206,6 +211,16 @@ impl SeatRequest {
                 None => "screenshot (whole desktop)".into(),
             },
             SeatRequest::Claim { hwnd } => format!("claim window 0x{hwnd:X}"),
+            SeatRequest::Ui { args } => {
+                let op = args.get("op").and_then(Value::as_str).unwrap_or("?");
+                match args.get("action").and_then(Value::as_str) {
+                    Some(a) => format!(
+                        "ui {op} {a} {}",
+                        args.get("ref").and_then(Value::as_str).unwrap_or("")
+                    ),
+                    None => format!("ui {op}"),
+                }
+            }
             SeatRequest::Status => "status".into(),
             SeatRequest::Unregister => "unregister".into(),
         }
@@ -256,6 +271,9 @@ impl SeatRequest {
             }
             SeatRequest::Claim { hwnd } => {
                 m.insert("hwnd".into(), json!(hwnd));
+            }
+            SeatRequest::Ui { args } => {
+                m.insert("args".into(), args.clone());
             }
             SeatRequest::ListWindows | SeatRequest::Status | SeatRequest::Unregister => {}
         }
@@ -393,6 +411,13 @@ impl SeatRequest {
                 SeatRequest::Screenshot { rect, max_width }
             }
             "claim" => SeatRequest::Claim { hwnd: int("hwnd")? },
+            "ui" => {
+                let args = v.get("args").cloned().unwrap_or(Value::Null);
+                match args.get("op").and_then(Value::as_str) {
+                    Some("snapshot" | "act") => SeatRequest::Ui { args },
+                    _ => return Err("\"args.op\" must be \"snapshot\" or \"act\"".into()),
+                }
+            }
             "status" => SeatRequest::Status,
             "unregister" => SeatRequest::Unregister,
             other => return Err(format!("unknown op \"{other}\"")),
@@ -450,6 +475,8 @@ pub enum SeatReply {
         height: u32,
     },
     Status(SeatStatus),
+    /// Result object of a `Ui` request.
+    Ui(Value),
 }
 
 fn rect_json(r: &SeatRect) -> Value {
@@ -493,6 +520,7 @@ impl SeatReply {
                 "png_base64": base64_encode(png), "rect": rect_json(rect),
                 "width": width, "height": height,
             }),
+            SeatReply::Ui(v) => json!({ "data": v }),
             SeatReply::Status(s) => json!({
                 "x": s.x, "y": s.y, "keyboard_target": s.keyboard_target,
                 "target_title": s.target_title, "sharing": s.sharing, "paused": s.paused,
@@ -551,6 +579,7 @@ impl SeatReply {
                 width: i("width") as u32,
                 height: i("height") as u32,
             },
+            "ui" => SeatReply::Ui(v.get("data").cloned().unwrap_or(Value::Null)),
             "status" => SeatReply::Status(SeatStatus {
                 x: i("x") as i32,
                 y: i("y") as i32,
@@ -731,6 +760,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ui_requests_count_as_input_only_for_act() {
+        assert!(!SeatRequest::Ui {
+            args: json!({"op": "snapshot"})
+        }
+        .is_input());
+        assert!(SeatRequest::Ui {
+            args: json!({"op": "act"})
+        }
+        .is_input());
+        let r = SeatReply::Ui(json!({"text": "x"}));
+        assert_eq!(SeatReply::from_json("ui", &r.to_json(1)).unwrap(), r);
+    }
+
+    #[test]
     fn requests_round_trip() {
         let all = vec![
             SeatRequest::Register {
@@ -772,6 +815,12 @@ mod tests {
                 max_width: None,
             },
             SeatRequest::Claim { hwnd: 0x1234 },
+            SeatRequest::Ui {
+                args: json!({"op": "snapshot", "hwnd": 5}),
+            },
+            SeatRequest::Ui {
+                args: json!({"op": "act", "ref": "e1", "action": "click"}),
+            },
             SeatRequest::Status,
             SeatRequest::Unregister,
         ];

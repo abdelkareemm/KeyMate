@@ -84,6 +84,10 @@ fn frame_of(w: CFTypeRef) -> Option<RectI> {
 }
 
 /// AX element of a CGWindow: the app window whose frame (and title, if known) matches best.
+pub(crate) fn ax_window_of(info: &WindowInfo) -> Option<Cf> {
+    ax_window(info)
+}
+
 fn ax_window(info: &WindowInfo) -> Option<Cf> {
     let mut best: Option<(i64, Cf)> = None;
     for w in windows_of(info.pid) {

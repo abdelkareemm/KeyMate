@@ -1,0 +1,12 @@
+[package]
+name = "keymate-ui"
+description = "Platform-independent UI tree model for AI seats: pruning, stable refs, compact text, find and diff"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

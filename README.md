@@ -33,7 +33,7 @@ Driverless input isolation, fail-open virtual API snapshots, drag arbitration an
 - **Per-person clipboards:** each person's Ctrl+C and Ctrl+V use their own clipboard, and you can pass a copy to someone else.
 - **Find my pointer:** tap Ctrl twice on your own keyboard and only your pointer pulses and shows your name.
 - **Per-person shortcuts:** shortcuts can be set per person, and KeyMate warns when one clashes with a Windows shortcut.
-- **AI agent seats:** an AI agent gets its own pointer and keyboard, waits while a person is using the same window, is rate-limited and can be paused from the tray. See [docs/AGENTS-SEATS.md](docs/AGENTS-SEATS.md).
+- **AI agent seats:** an AI agent gets its own pointer and keyboard, waits while a person is using the same window, is rate-limited and can be paused from the tray. Agents read windows as a compact accessibility tree (`snapshot`) and act on elements by ref, chaining steps with `batch`, instead of screenshotting every step. See [docs/AGENTS-SEATS.md](docs/AGENTS-SEATS.md).
 - **Remote participants:** someone on your local network joins with a 6-digit code over an encrypted screen stream, after you approve them. See [docs/REMOTE.md](docs/REMOTE.md).
 - **Safe by design:** emergency stop, a watchdog that restores input after a crash, a Start-menu "Restore normal input" entry, safe mode, and automatic pausing before sleep or lock.
 

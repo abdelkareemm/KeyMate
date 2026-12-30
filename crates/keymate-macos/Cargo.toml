@@ -11,6 +11,8 @@ keymate-platform = { path = "../keymate-platform" }
 keymate-core = { path = "../keymate-core" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keymate-ui = { path = "../keymate-ui" }
+serde_json = { workspace = true }
 keymate-overlay = { path = "../keymate-overlay" }
 objc2 = "0.6"
 objc2-foundation = "0.3"

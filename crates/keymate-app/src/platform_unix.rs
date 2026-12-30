@@ -451,3 +451,14 @@ pub fn confirm_error(title: &str, text: &str) {
         q(title)
     ));
 }
+
+/// Accessibility-tree request of an AI seat (`snapshot` / `act`); see `keymate_macos::ui`.
+pub fn ui_request(req: &serde_json::Value) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    return keymate_macos::ui::request(req);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = req;
+        Err("accessibility snapshots are not available on this system; use screenshot".into())
+    }
+}

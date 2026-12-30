@@ -1630,9 +1630,11 @@ dependencies = [
  "keymate-core",
  "keymate-overlay",
  "keymate-platform",
+ "keymate-ui",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "serde_json",
 ]
 
 [[package]]
@@ -1642,6 +1644,7 @@ dependencies = [
  "jpeg-encoder",
  "keymate-ipc",
  "keymate-remote",
+ "keymate-ui",
  "serde_json",
 ]
 
@@ -1703,10 +1706,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keymate-ui"
+version = "0.4.0"
+
+[[package]]
 name = "keymate-uia"
 version = "0.4.0"
 dependencies = [
  "embed-resource",
+ "keymate-ui",
  "serde",
  "serde_json",
  "windows 0.62.2",

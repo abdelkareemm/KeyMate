@@ -23,6 +23,12 @@ fn read_line() -> Option<String> {
 
 /// Runs the worker on this process's stdin/stdout.
 pub fn worker_main() -> ExitCode {
+    if std::env::args().any(|a| a == crate::SESSION_ARG) {
+        #[cfg(windows)]
+        return crate::session_worker::run_loop();
+        #[cfg(not(windows))]
+        return ExitCode::from(2);
+    }
     let response = match read_line().as_deref().and_then(parse_request) {
         None => WorkerResponse::fail(MSG_INVALID_REQUEST),
         #[cfg(not(windows))]

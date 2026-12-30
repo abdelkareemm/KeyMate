@@ -10,6 +10,9 @@
 pub mod client;
 pub mod host;
 pub mod protocol;
+pub mod session;
+#[cfg(windows)]
+pub mod session_worker;
 #[cfg(windows)]
 pub mod worker;
 
@@ -17,6 +20,8 @@ pub use protocol::{Action, Target, WorkerRequest, WorkerResponse};
 
 /// Argument that turns `KeyMate.exe` into the automation worker ([`host::worker_main`]).
 pub const WORKER_ARG: &str = "--automation-host";
+/// Extra argument that makes the worker a long-lived AI-seat session ([`session_worker`]).
+pub const SESSION_ARG: &str = "--session";
 /// Development/test build of the worker; used only when the running executable is not KeyMate itself (tests).
 pub const WORKER_EXE: &str = "KeyMate.AutomationHost.exe";
 /// Largest explicit value accepted for `SetValue` (1 MiB of UTF-16 code units, as in 0.2.0).
