@@ -30,7 +30,7 @@ Download URLs are built from the release tag and a validated file name; they are
 
 ## macOS
 
-macOS ties the permissions (Accessibility, Input Monitoring, Screen Recording) to the app's **designated requirement**. An ad-hoc signature is tied to the hash of that one build, so every new build looked like a new app and asked again. To fix that, every build is signed with the same self-signed code-signing certificate and the same identifier `com.keymate.app`. The requirement then reads `identifier "com.keymate.app" and certificate leaf = H"<fingerprint of the certificate>"` and does not change between builds. CI prints `codesign -dvv` and `codesign -d -r-` and fails if the requirement mentions a `cdhash`.
+macOS ties the permissions (Accessibility, Input Monitoring, Screen Recording) to the app's **designated requirement**. An ad-hoc signature is tied to the hash of that one build, so every new build looked like a new app and asked again. To fix that, every build is signed with the same self-signed code-signing certificate and the same identifier `com.keymate.app`. The requirement then reads `identifier "com.keymate.app" and certificate root = H"<fingerprint of the certificate>"` and does not change between builds. CI prints `codesign -dvv` and `codesign -d -r-` and fails if the requirement mentions a `cdhash`.
 
 The updater downloads the signed zip, verifies it, removes the quarantine attribute from its own verified download, checks `codesign --verify --deep --strict`, replaces the app at the same path (the old app is kept as `KeyMate.app.old` until the new one is in place, and restored on failure) and opens the new one. The app must live in a folder you can write to (`/Applications` works for an admin user).
 

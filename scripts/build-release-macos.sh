@@ -61,7 +61,7 @@ make_app() {
   cp "$stage/KeyMate.icns" "$app/Contents/Resources/KeyMate.icns"
   cp "$stage/$exe" "$app/Contents/MacOS/$exe"
   # One stable signing identity for every build keeps the designated requirement
-  # (identifier "com.keymate.app" and certificate leaf = H"<sha1>") identical, so macOS keeps the privacy
+  # (identifier "com.keymate.app" and certificate root = H"<sha1>") identical, so macOS keeps the privacy
   # permissions across updates. Without the identity (fork PRs, local builds) fall back to ad-hoc.
   codesign --force --deep --sign "$sign_identity" --identifier "$id" --entitlements installer/macos/KeyMate.entitlements "$app"
   if [[ "$sign_identity" != "-" ]]; then
