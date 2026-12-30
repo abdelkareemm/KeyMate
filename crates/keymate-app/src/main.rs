@@ -34,8 +34,12 @@ mod seats;
 mod seats_bench;
 #[cfg(all(windows, feature = "router", feature = "sdk"))]
 mod seats_selftest;
+#[cfg(all(target_os = "macos", feature = "router", feature = "sdk"))]
+mod seats_selftest_macos;
 #[cfg(windows)]
 mod selftest;
+#[cfg(all(target_os = "macos", feature = "router"))]
+mod selftest_macos;
 mod theme;
 mod tray;
 mod updates;
@@ -166,7 +170,9 @@ fn run_app() {
         platform::attach_console();
         #[cfg(windows)]
         std::process::exit(selftest::run(&report));
-        #[cfg(not(windows))]
+        #[cfg(all(target_os = "macos", feature = "router"))]
+        std::process::exit(selftest_macos::run(&report));
+        #[cfg(not(any(windows, all(target_os = "macos", feature = "router"))))]
         {
             eprintln!("KeyMate: the routing self-test drives Windows test windows; on this OS run `cargo test` and the live checks in docs/TESTING.md. Report not written: {}", report.display());
             std::process::exit(2);
@@ -179,7 +185,18 @@ fn run_app() {
             Some(n) => seats_bench::run(&report, _e2e, n.max(3)),
             None => seats_selftest::run(&report, _e2e),
         });
-        #[cfg(not(all(windows, feature = "router", feature = "sdk")))]
+        #[cfg(all(target_os = "macos", feature = "router", feature = "sdk"))]
+        {
+            if args.seat_bench.is_some() {
+                eprintln!("KeyMate: the seat bench (--bench) drives Windows test windows; on macOS run --selftest-seats without it.");
+                std::process::exit(2);
+            }
+            std::process::exit(seats_selftest_macos::run(&report));
+        }
+        #[cfg(not(any(
+            all(windows, feature = "router", feature = "sdk"),
+            all(target_os = "macos", feature = "router", feature = "sdk")
+        )))]
         {
             eprintln!(
                 "KeyMate: this build has no seat support ({})",

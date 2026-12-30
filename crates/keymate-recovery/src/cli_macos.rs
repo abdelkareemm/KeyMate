@@ -82,6 +82,135 @@ fn watch(pid: u32, heartbeat: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Running KeyMate app processes of this installation (helper modes such as this one excluded by `identity`).
+fn instances() -> Vec<u32> {
+    Command::new("/usr/bin/pgrep")
+        .args(["-x", "KeyMate"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .filter_map(|p| p.parse().ok())
+                .filter(|p| identity(*p).is_some())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn age(path: &Path) -> Option<Duration> {
+    let t = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(SystemTime::now().duration_since(t).unwrap_or_default())
+}
+
+fn marker() -> PathBuf {
+    keymate_platform::paths::data_dir().join("cursor-hidden.marker")
+}
+
+/// Read-only report: what is running, whether its watchdog heartbeat is fresh, and pointer state.
+fn status() {
+    let root = keymate_platform::paths::data_dir();
+    println!("KeyMate data: {}", root.display());
+    let pids = instances();
+    if pids.is_empty() {
+        println!("KeyMate is not running.");
+    }
+    for pid in &pids {
+        let hb = root.join(format!("heartbeat-{pid}.txt"));
+        match age(&hb) {
+            Some(a) => println!(
+                "KeyMate pid {pid}: running; watchdog heartbeat {:.1} s old",
+                a.as_secs_f64()
+            ),
+            None => println!("KeyMate pid {pid}: running; no watchdog heartbeat file"),
+        }
+    }
+    let m = marker();
+    if m.exists() {
+        println!(
+            "Pointer: hidden by KeyMate ({}){}",
+            m.display(),
+            if pids.is_empty() {
+                "; stale: macOS showed the pointer again when KeyMate exited"
+            } else {
+                ""
+            }
+        );
+    } else {
+        println!("Pointer: not hidden by KeyMate.");
+    }
+    println!("Seized keyboards and mice are released by macOS when KeyMate exits; `KeyMate --recover` stops it.");
+}
+
+/// Read-only checks of the recovery contract; exits non-zero when one fails.
+fn self_test() -> Result<(), String> {
+    let mut checks: Vec<(&str, bool, String)> = Vec::new();
+    let root = keymate_platform::paths::data_dir();
+    let probe = root.join(format!("recovery-selftest-{}.tmp", std::process::id()));
+    let writable = std::fs::create_dir_all(&root).is_ok()
+        && std::fs::write(&probe, b"ok").is_ok()
+        && std::fs::remove_file(&probe).is_ok();
+    checks.push(("data folder writable", writable, root.display().to_string()));
+    let app = std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.join("KeyMate")))
+        .filter(|p| p.is_file());
+    checks.push((
+        "app executable beside recovery",
+        app.is_some(),
+        format!("{app:?}"),
+    ));
+    let pid = std::process::id();
+    let wrong = watch(
+        pid,
+        &std::env::temp_dir().join(format!("heartbeat-{pid}.txt")),
+    );
+    checks.push((
+        "watch refuses a heartbeat outside the data folder",
+        wrong.is_err(),
+        format!("{wrong:?}"),
+    ));
+    let me = watch(pid, &root.join(format!("heartbeat-{pid}.txt")));
+    checks.push((
+        "watch refuses a process that is not the app",
+        me.is_err(),
+        format!("{me:?}"),
+    ));
+    checks.push((
+        "stop refuses a process that is not the app",
+        !stop(pid, "x"),
+        "this helper process is never a stop target".into(),
+    ));
+    for p in instances() {
+        let hb = root.join(format!("heartbeat-{p}.txt"));
+        let a = age(&hb);
+        checks.push((
+            "running app is identified",
+            true,
+            format!(
+                "pid {p}, heartbeat {}",
+                a.map(|a| format!("{:.1} s old", a.as_secs_f64()))
+                    .unwrap_or_else(|| "missing".into())
+            ),
+        ));
+    }
+    let failed = checks.iter().filter(|c| !c.1).count();
+    for (name, ok, detail) in &checks {
+        println!("{} {name}: {detail}", if *ok { "PASS" } else { "FAIL" });
+    }
+    if failed > 0 {
+        return Err(format!(
+            "recovery self-test: {failed} of {} checks failed",
+            checks.len()
+        ));
+    }
+    println!(
+        "PASS recovery self-test ({}/{} checks)",
+        checks.len(),
+        checks.len()
+    );
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("--watch") => {
@@ -115,10 +244,11 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        Some("--status" | "--self-test") => {
-            println!("Recovery helper available. macOS closes HID seizure handles and event taps when KeyMate exits.");
+        Some("--status") => {
+            status();
             Ok(())
         }
+        Some("--self-test") => self_test(),
         _ => Err("Usage: KeyMate --recover | --restore-input | --watch PID HEARTBEAT [START_TICKS] | --safe-mode | --reset | --status".into()),
     }
 }
