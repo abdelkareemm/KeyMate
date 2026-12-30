@@ -764,6 +764,9 @@ impl Backend for MacBackend {
         } else {
             0.0
         };
+        // when ScreenCaptureKit handed the picture over (the viewer measures glass-to-glass latency from it)
+        let capture_unix_ms =
+            crate::host::now_ms().saturating_sub(stamp.elapsed().as_millis() as u64);
         let e0 = Instant::now();
         let pts_us = self.start.elapsed().as_micros() as u64;
         let (data, key) = self.enc.encode(image.0, pts_us, force)?;
@@ -777,7 +780,7 @@ impl Backend for MacBackend {
             capture_ms,
             encode_ms: e0.elapsed().as_secs_f32() * 1000.0,
             wait_ms: 0.0,
-            capture_unix_ms: crate::host::now_ms(),
+            capture_unix_ms,
         }))
     }
 }
