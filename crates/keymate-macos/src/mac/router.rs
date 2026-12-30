@@ -320,6 +320,9 @@ impl SharedDesktopRouter {
                     } else {
                         hit_pid
                     };
+                    // The window posted events name: only while it belongs to the process they go to
+                    // (a drag keeps going to the app it started in).
+                    let window = if pid == hit_pid { target } else { 0 };
                     let flags = keymate_core::keycodes::mac_flags_for_vks(
                         (0..256).filter(|v| u.keys[*v]).map(|v| v as u8),
                     );
@@ -351,12 +354,9 @@ impl SharedDesktopRouter {
                                 let consumed = i == 0
                                     && element
                                         .as_ref()
-                                        // Not for KeyMate's own window: egui only runs an Accessibility press on
-                                        // its next frame, and an idle window draws none until someone at the Mac
-                                        // moves or clicks, so the press seemed lost. Posted clicks wake it at once.
-                                        .filter(|e| {
-                                            super::ax::pid_of(e.ptr()) != std::process::id()
-                                        })
+                                        // On KeyMate's own window egui runs the press on its next frame; the
+                                        // app's seat code wakes the UI after each button so that frame comes.
+                                        // (Posted clicks don't work there: an inactive window only hovers.)
                                         .is_some_and(|e| super::ax::perform(e.ptr(), "AXPress"));
                                 if consumed {
                                     u.semantic |= 1 << i;
@@ -370,6 +370,7 @@ impl SharedDesktopRouter {
                             let posted = !semantic
                                 && super::inject::mouse(
                                     pid,
+                                    window,
                                     u.p.x,
                                     u.p.y,
                                     Some((i as u8, pressed)),
@@ -395,13 +396,21 @@ impl SharedDesktopRouter {
                     if button_flags & 0xc00 != 0 {
                         super::inject::wheel(
                             pid,
+                            window,
                             u.p.x,
                             u.p.y,
                             button_data,
                             button_flags & 0x800 != 0,
                         );
                     } else if dx != 0 || dy != 0 {
-                        super::inject::motion(pid, u.p.x, u.p.y, u.p.buttons & !u.semantic, flags);
+                        super::inject::motion(
+                            pid,
+                            window,
+                            u.p.x,
+                            u.p.y,
+                            u.p.buttons & !u.semantic,
+                            flags,
+                        );
                     }
                 }
                 RawPayload::Keyboard { vkey, flags, .. } if opts.route_keyboard => {
@@ -563,7 +572,7 @@ impl RouterHandle {
                     pointer_only: false,
                     keyboard_target: 0,
                     target_title: Arc::from(""),
-                    last_activity_ms: 0,
+                    last_activity_ms: primary_activity_ms(),
                 });
             }
             *cache = v;
@@ -876,6 +885,19 @@ pub mod seat {
     }
 }
 
+/// When the Mac's own person last typed, clicked or moved (their built-in keyboard and trackpad are never seized,
+/// so the HID system's idle time is theirs; seats' input is posted to apps and does not reset it). 0 = unknown.
+fn primary_activity_ms() -> u64 {
+    // SAFETY: plain query; 1 = kCGEventSourceStateHIDSystemState, u32::MAX = kCGAnyInputEventType.
+    let idle = unsafe { ffi::CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
+    if !idle.is_finite() || idle < 0.0 || idle > 86_400.0 {
+        return 0;
+    }
+    util::tick_ms()
+        .saturating_sub((idle * 1000.0) as u64)
+        .max(1)
+}
+
 /// Per-person clipboard bookkeeping for a key-down (keys use Windows VK codes; Command = VK_LWIN/VK_RWIN).
 /// Cmd/Ctrl starts swapping the person's text in (synchronous on macOS, so the paste that follows sees it);
 /// Cmd+C / Cmd+X (and Ctrl+C / Ctrl+X for apps that use them) attribute the next pasteboard change to them.
@@ -905,7 +927,7 @@ fn release(u: &mut User) {
     }
     for b in 0..5 {
         if u.p.buttons & !u.semantic & (1 << b) != 0 {
-            inject::mouse(u.mouse_pid, u.p.x, u.p.y, Some((b, false)), 0);
+            inject::mouse(u.mouse_pid, 0, u.p.x, u.p.y, Some((b, false)), 0);
         }
     }
     u.p.buttons = 0;

@@ -68,6 +68,7 @@ impl TargetRouterBackend for TargetRouter {
                 // invocation is offered separately by its existing AXPress gesture path.
                 inject::mouse(
                     target.pid,
+                    target.window as isize,
                     at.x as f64,
                     at.y as f64,
                     Some((button, down)),
@@ -76,6 +77,7 @@ impl TargetRouterBackend for TargetRouter {
             }
             TargetAction::Drag { at, button } => inject::motion(
                 target.pid,
+                target.window as isize,
                 at.x as f64,
                 at.y as f64,
                 1u32.checked_shl(button as u32).unwrap_or(0),

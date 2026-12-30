@@ -230,17 +230,70 @@ pub(crate) fn perform(el: CFTypeRef, action: &str) -> bool {
     unsafe { ffi::AXUIElementPerformAction(el, a.ptr()) == ffi::kAXErrorSuccess }
 }
 
-/// Activates an app (brings its key window forward).
+/// Activates an app (brings its key window forward). Since macOS 14 a request from an app that is not frontmost
+/// may be declined by cooperative activation, so the app is also asked through Accessibility (AXFrontmost), which
+/// the target app performs itself.
 pub(crate) fn activate_pid(pid: u32) -> bool {
-    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
+    let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
     else {
         return false;
     };
     #[allow(deprecated)]
-    app.activateWithOptions(
+    let asked = running.activateWithOptions(
         NSApplicationActivationOptions::ActivateIgnoringOtherApps
             | NSApplicationActivationOptions::ActivateAllWindows,
-    )
+    );
+    let ax = app(pid).is_some_and(|a| {
+        // SAFETY: kCFBooleanTrue is a static CF boolean.
+        set_value(a.ptr(), "AXFrontmost", unsafe { ffi::kCFBooleanTrue }
+            as CFTypeRef)
+    });
+    asked || ax
+}
+
+/// Minimizes (true) or restores (false) an app window to/from the Dock.
+pub(crate) fn set_minimized(w: CFTypeRef, minimized: bool) -> bool {
+    // SAFETY: static CF booleans.
+    let v = unsafe {
+        if minimized {
+            ffi::kCFBooleanTrue
+        } else {
+            ffi::kCFBooleanFalse
+        }
+    };
+    set_value(w, "AXMinimized", v as CFTypeRef)
+}
+
+/// The app's minimized windows with their titles (owned elements).
+pub(crate) fn minimized_windows(pid: u32) -> Vec<(String, Cf)> {
+    windows_of(pid)
+        .into_iter()
+        .filter(|w| {
+            attr(w.ptr(), "AXMinimized")
+                .is_some_and(|v| v.ptr() == unsafe { ffi::kCFBooleanTrue } as CFTypeRef)
+        })
+        .map(|w| {
+            let t = attr(w.ptr(), "AXTitle")
+                .and_then(|t| ffi::string_of(t.ptr()))
+                .unwrap_or_default();
+            (t, w)
+        })
+        .collect()
+}
+
+/// Pids of running apps whose name contains `name` (case-insensitive).
+pub(crate) fn pids_named(name: &str) -> Vec<u32> {
+    let q = name.to_lowercase();
+    NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter(|a| {
+            a.localizedName()
+                .is_some_and(|n| n.to_string().to_lowercase().contains(&q))
+        })
+        .map(|a| a.processIdentifier().max(0) as u32)
+        .filter(|p| *p != 0)
+        .collect()
 }
 
 /// Pid of the frontmost (active) app.

@@ -175,6 +175,53 @@ pub fn move_window(handle: isize, bounds: RectI) -> super::Result<()> {
 }
 
 /// Raises a window and activates its app (the app's own focus rules decide which control gets focus).
+/// Frontmost normal window of the active app (0 when it has none on screen, e.g. Finder with only the desktop).
+pub fn foreground_window() -> isize {
+    let pid = super::ax::frontmost_pid();
+    if pid == 0 {
+        return 0;
+    }
+    window_list()
+        .into_iter()
+        .find(|w| w.layer == 0 && w.pid == pid && w.bounds.width() > 1 && w.bounds.height() > 1)
+        .map(|w| w.handle)
+        .unwrap_or(0)
+}
+
+/// Sends a window to the Dock (Accessibility AXMinimized).
+pub fn minimize_window(handle: isize) -> bool {
+    window_info(handle)
+        .and_then(|info| super::ax::ax_window_of(&info))
+        .is_some_and(|w| super::ax::set_minimized(w.ptr(), true))
+}
+
+/// Restores a minimized window of `pid` whose title contains `title` (any when empty), raises it and activates its
+/// app. Minimized windows are off screen, so they have no on-screen handle; true when one was restored.
+pub fn restore_minimized(pid: u32, title: &str) -> bool {
+    let t = title.to_lowercase();
+    let Some((_, w)) = super::ax::minimized_windows(pid)
+        .into_iter()
+        .find(|(name, _)| t.is_empty() || name.to_lowercase().contains(&t))
+    else {
+        return false;
+    };
+    let ok = super::ax::set_minimized(w.ptr(), false);
+    if ok {
+        super::ax::perform(w.ptr(), "AXRaise");
+        super::ax::activate_pid(pid);
+    }
+    ok
+}
+
+/// [`restore_minimized`] for the first running app whose name contains `app` (any app when empty is not allowed:
+/// an empty name restores nothing).
+pub fn restore_minimized_named(app: &str, title: &str) -> bool {
+    !app.is_empty()
+        && super::ax::pids_named(app)
+            .into_iter()
+            .any(|pid| restore_minimized(pid, title))
+}
+
 pub fn bring_to_front(handle: isize) -> bool {
     match window_info(handle) {
         Some(info) => {

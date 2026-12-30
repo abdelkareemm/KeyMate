@@ -286,6 +286,8 @@ extern "C" {
 extern "C" {
     pub fn CGWindowLevelForKey(key: i32) -> i32;
     pub fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+    /// Seconds since the last hardware event of `event_type` (`u32::MAX` = any input) in `state`.
+    pub fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
     pub fn CGEventTapCreate(
         tap: u32,
         place: u32,

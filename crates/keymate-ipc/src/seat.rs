@@ -153,7 +153,10 @@ pub enum SeatRequest {
 }
 
 /// The `args.op` values a `Window` request accepts.
-pub const WINDOW_OPS: [&str; 5] = ["activate", "minimize", "restore", "open_url", "launch"];
+/// `focus` is the seat's opt-in "bring forward what I click or type into" (it waits for, and never overrides, a person).
+pub const WINDOW_OPS: [&str; 6] = [
+    "activate", "minimize", "restore", "open_url", "launch", "focus",
+];
 
 impl SeatRequest {
     pub fn op(&self) -> &'static str {

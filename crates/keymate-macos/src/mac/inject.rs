@@ -59,7 +59,25 @@ pub fn text(pid: u32, text: &str) -> bool {
         true
     }
 }
-pub fn mouse(pid: u32, x: f64, y: f64, button: Option<(u8, bool)>, flags: u64) -> bool {
+/// Names the window under the pointer on a posted mouse or wheel event (`kCGMouseEventWindowUnderMousePointer`
+/// and `…ThatCanHandleThisEvent`). An event posted to a process has no window otherwise, and AppKit then drops
+/// scrolls and hovers meant for a window that is not the key window (KeyMate's own window among them).
+fn set_window(e: &Cf, window: isize) {
+    if window > 0 {
+        unsafe {
+            ffi::CGEventSetIntegerValueField(e.ptr() as _, 91, window as i64);
+            ffi::CGEventSetIntegerValueField(e.ptr() as _, 92, window as i64);
+        }
+    }
+}
+pub fn mouse(
+    pid: u32,
+    window: isize,
+    x: f64,
+    y: f64,
+    button: Option<(u8, bool)>,
+    flags: u64,
+) -> bool {
     if pid == 0 {
         return false;
     }
@@ -82,11 +100,12 @@ pub fn mouse(pid: u32, x: f64, y: f64, button: Option<(u8, bool)>, flags: u64) -
             return false;
         };
         ffi::CGEventSetFlags(e.ptr() as _, flags);
+        set_window(&e, window);
         ffi::CGEventPostToPid(pid as i32, e.ptr() as _);
         true
     }
 }
-pub fn wheel(pid: u32, x: f64, y: f64, delta: i16, horizontal: bool) -> bool {
+pub fn wheel(pid: u32, window: isize, x: f64, y: f64, delta: i16, horizontal: bool) -> bool {
     if pid == 0 {
         return false;
     }
@@ -102,14 +121,15 @@ pub fn wheel(pid: u32, x: f64, y: f64, delta: i16, horizontal: bool) -> bool {
             return false;
         };
         ffi::CGEventSetLocation(e.ptr() as _, ffi::CGPoint { x, y });
+        set_window(&e, window);
         ffi::CGEventPostToPid(pid as i32, e.ptr() as _);
         true
     }
 }
 
-pub fn motion(pid: u32, x: f64, y: f64, buttons: u32, flags: u64) -> bool {
+pub fn motion(pid: u32, window: isize, x: f64, y: f64, buttons: u32, flags: u64) -> bool {
     if buttons == 0 {
-        return mouse(pid, x, y, None, flags);
+        return mouse(pid, window, x, y, None, flags);
     }
     if pid == 0 {
         return false;
@@ -130,6 +150,7 @@ pub fn motion(pid: u32, x: f64, y: f64, buttons: u32, flags: u64) -> bool {
             return false;
         };
         ffi::CGEventSetFlags(e.ptr() as _, flags);
+        set_window(&e, window);
         ffi::CGEventPostToPid(pid as i32, e.ptr() as _);
         true
     }

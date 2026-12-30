@@ -231,13 +231,17 @@ impl<S: Seat> Server<S> {
                         )
                     }
                 };
+                let raised = activate_first(s, a, false)?;
                 s.click(button, count)?;
                 let what = match count {
                     2 => "Double-clicked",
                     3 => "Triple-clicked",
                     _ => "Clicked",
                 };
-                Ok(vec![text(&format!("{what} {}{at}.", button.as_str()))])
+                Ok(vec![text(&format!(
+                    "{what} {}{at}{raised}.",
+                    button.as_str()
+                ))])
             }
             "drag" => {
                 let (fx, fy) = xy(a, "from_x", "from_y")?;
@@ -297,9 +301,10 @@ impl<S: Seat> Server<S> {
                 if t.is_empty() {
                     return Ok(vec![text("Nothing to type.")]);
                 }
+                let raised = activate_first(s, a, true)?;
                 type_paced(s, t, a)?;
                 Ok(vec![text(&format!(
-                    "Typed {} characters into your keyboard target.",
+                    "Typed {} characters into your keyboard target{raised}.",
                     t.chars().count()
                 ))])
             }
@@ -310,11 +315,12 @@ impl<S: Seat> Server<S> {
                     .ok_or("missing keys")?;
                 let repeat = int(a, "repeat").unwrap_or(1).clamp(1, 50);
                 let vks = parse_combo(combo)?;
+                let raised = activate_first(s, a, true)?;
                 for _ in 0..repeat {
                     press_combo(s, &vks)?;
                 }
                 Ok(vec![text(&format!(
-                    "Pressed {combo}{}.",
+                    "Pressed {combo}{}{raised}.",
                     if repeat > 1 {
                         format!(" {repeat} times")
                     } else {
@@ -377,6 +383,31 @@ pub(crate) fn text(s: &str) -> Value {
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// The opt-in `activate: true` of click / type_text / key: brings the window under the pointer (click) or the
+/// keyboard target (typing) to the front first, waiting for a person who is using the foreground window (the host
+/// answers `deferred` if they keep going). Returns a note for the reply.
+pub(crate) fn activate_first<S: Seat>(
+    s: &mut S,
+    a: &Value,
+    keyboard: bool,
+) -> Result<&'static str, String> {
+    if a.get("activate").and_then(Value::as_bool) != Some(true) {
+        return Ok("");
+    }
+    let mut req = json!({"op": "focus"});
+    if keyboard {
+        req["keyboard"] = json!(true);
+    }
+    let r = s.window(&req)?;
+    Ok(
+        if r.get("activated").and_then(Value::as_bool) == Some(true) {
+            " (brought its window to the front first)"
+        } else {
+            ""
+        },
+    )
 }
 
 pub(crate) fn int(a: &Value, key: &str) -> Option<i32> {
@@ -551,6 +582,7 @@ pub(crate) fn schema(props: Value, required: &[&str]) -> Value {
 pub fn tool_list() -> Vec<Value> {
     let num = |d: &str| json!({"type": "integer", "description": d});
     let button = json!({"type": "string", "enum": ["left", "right", "middle"], "description": "Mouse button (default left)."});
+    let activate = json!({"type": "boolean", "description": "Bring the window to the front first (default false). Use it when your keys or clicks do not arrive, e.g. on a Mac, where apps in the background ignore typing. Waits while a person is using the foreground window and answers 'deferred' if they keep going."});
     let mut v = vec![
         json!({"name": "screenshot", "title": "Screenshot",
             "description": "Capture the shared desktop (or a rectangle of it) as a PNG, with the mapping from image pixels to screen coordinates and where your pointer and keyboard are.",
@@ -561,7 +593,7 @@ pub fn tool_list() -> Vec<Value> {
             "inputSchema": schema(json!({"x": num("Screen x."), "y": num("Screen y.")}), &["x", "y"])}),
         json!({"name": "click", "title": "Click",
             "description": "Click with your pointer, optionally moving to (x, y) first. Clicking a window also points your keyboard at it. Waits briefly if a person is using that window.",
-            "inputSchema": schema(json!({"x": num("Screen x (optional)."), "y": num("Screen y (optional)."), "button": button, "count": num("1 = click, 2 = double-click, 3 = triple-click.")}), &[])}),
+            "inputSchema": schema(json!({"x": num("Screen x (optional)."), "y": num("Screen y (optional)."), "button": button, "count": num("1 = click, 2 = double-click, 3 = triple-click."), "activate": activate.clone()}), &[])}),
         json!({"name": "drag", "title": "Drag",
             "description": "Press at (from_x, from_y), move to (to_x, to_y) and release.",
             "inputSchema": schema(json!({"from_x": num("Start x."), "from_y": num("Start y."), "to_x": num("End x."), "to_y": num("End y."), "button": button}), &["from_x", "from_y", "to_x", "to_y"])}),
@@ -570,10 +602,10 @@ pub fn tool_list() -> Vec<Value> {
             "inputSchema": schema(json!({"amount": num("Wheel notches, default -3 (down)."), "horizontal": {"type": "boolean"}, "x": num("Screen x (optional)."), "y": num("Screen y (optional).")}), &[])}),
         json!({"name": "type_text", "title": "Type text",
             "description": "Type Unicode text into your keyboard target (the window you last clicked or claimed), without disturbing other people's typing.",
-            "inputSchema": schema(json!({"text": {"type": "string"}, "wpm": json!({"type":"integer","description":"Optional typing speed in words per minute (5 characters per word); default is as fast as the target accepts."}), "delay_ms": json!({"type":"integer","description":"Optional pause between characters in milliseconds (overrides wpm)."})}), &["text"])}),
+            "inputSchema": schema(json!({"text": {"type": "string"}, "wpm": json!({"type":"integer","description":"Optional typing speed in words per minute (5 characters per word); default is as fast as the target accepts."}), "delay_ms": json!({"type":"integer","description":"Optional pause between characters in milliseconds (overrides wpm)."}), "activate": activate.clone()}), &["text"])}),
         json!({"name": "key", "title": "Press keys",
             "description": "Press a key or combination on your keyboard, e.g. \"enter\", \"tab\", \"ctrl+s\", \"ctrl+shift+t\", \"alt+f4\", \"down\".",
-            "inputSchema": schema(json!({"keys": {"type": "string"}, "repeat": num("Press it this many times (default 1).")}), &["keys"])}),
+            "inputSchema": schema(json!({"keys": {"type": "string"}, "repeat": num("Press it this many times (default 1)."), "activate": activate}), &["keys"])}),
         json!({"name": "list_windows", "title": "List windows",
             "description": "List visible top-level windows with handle, title, process, rectangle and which person's keyboard types into each.",
             "inputSchema": schema(json!({}), &[]),

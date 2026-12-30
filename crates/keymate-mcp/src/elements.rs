@@ -269,7 +269,12 @@ impl<S: Seat> Server<S> {
                 }
                 if how == "keyboard" || how == "pointer" {
                     if clear {
-                        press_combo(&mut self.seat, &parse_combo("ctrl+a")?)?;
+                        // the host names its select-all combination (Command+A on macOS)
+                        let all = v
+                            .get("select_all")
+                            .and_then(Value::as_str)
+                            .unwrap_or("ctrl+a");
+                        press_combo(&mut self.seat, &parse_combo(all)?)?;
                     }
                     super::type_paced(&mut self.seat, t, a)?;
                 } else if let Some((x, y)) = centre(&v) {

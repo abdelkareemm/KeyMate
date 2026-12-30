@@ -307,7 +307,10 @@ fn act(req: &Value) -> Value {
                     return reply("value");
                 }
             }
-            reply("keyboard")
+            // the seat clears the field by selecting all with this combination before typing (macOS: Command+A)
+            let mut v = reply("keyboard");
+            v["select_all"] = json!("cmd+a");
+            v
         }
         "select_option" => err(
             "select_option is not supported on macOS yet; click the control, then click the option",
