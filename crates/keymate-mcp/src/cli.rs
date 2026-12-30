@@ -7,7 +7,7 @@
 use crate::remote_seat;
 use std::process::ExitCode;
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 mod live {
     use crate::Seat;
     use keymate_ipc::seat::{SeatButton, SeatKind, SeatRect, SeatStatus, SeatWindow};
@@ -193,7 +193,7 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn run(name: String) -> ExitCode {
     serve(live::LiveSeat::new(
         name,
@@ -232,7 +232,7 @@ fn serve(seat: impl crate::Seat) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn run(_name: String) -> ExitCode {
     eprintln!(
         "On this OS the KeyMate MCP server only drives other computers: use --mcp --remote <addr> --code <code>"
