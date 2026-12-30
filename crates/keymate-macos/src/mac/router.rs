@@ -363,6 +363,26 @@ impl SharedDesktopRouter {
                                 continue; // never release what this user did not press here
                             }
                             pointer_lease.button(&user, point, u.p.buttons, packet.tick_ms);
+                            // The close, minimise and zoom buttons belong to AppKit, not to the UI: press
+                            // them through Accessibility (the release goes nowhere).
+                            if i == 0 && pressed && own_window {
+                                let in_title = desktop::window_info(target)
+                                    .is_some_and(|w| y - (w.bounds.top as f64) < 28.);
+                                if in_title
+                                    && super::ax::element_at(x, y).is_some_and(|e| {
+                                        super::ax::role(e.ptr()) == "AXButton"
+                                            && super::ax::perform(e.ptr(), "AXPress")
+                                    })
+                                {
+                                    u.semantic |= 1;
+                                    mlog!("router", "{user} pressed a window button of KeyMate");
+                                    continue;
+                                }
+                            }
+                            if i == 0 && !pressed && u.semantic & 1 != 0 {
+                                u.semantic &= !1;
+                                continue;
+                            }
                             own_input::push(own_input::OwnEvent::Button {
                                 x,
                                 y,
