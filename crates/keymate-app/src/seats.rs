@@ -187,6 +187,29 @@ mod imp {
         keymate_core::config::data_dir().join("logs")
     }
 
+    /// The action log file, kept open (and its size known) so logging an action costs one write.
+    struct LogFile {
+        file: std::fs::File,
+        len: u64,
+    }
+    static LOG_FILE: std::sync::Mutex<Option<LogFile>> = std::sync::Mutex::new(None);
+
+    fn open_log() -> Option<LogFile> {
+        let dir = log_dir();
+        let path = dir.join("seat-actions.log");
+        let _ = std::fs::create_dir_all(&dir);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024) {
+            let _ = std::fs::rename(&path, dir.join("seat-actions.1.log"));
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok()?;
+        let len = file.metadata().map_or(0, |m| m.len());
+        Some(LogFile { file, len })
+    }
+
     /// Adds an action-log line (never typed text; see `SeatRequest::log_line`).
     fn log(s: &mut State, who: &str, what: &str) {
         let line = format!("{} {who}: {what}", timestamp());
@@ -194,18 +217,19 @@ mod imp {
             s.log.pop_front();
         }
         s.log.push_back(line.clone());
-        let dir = log_dir();
-        let path = dir.join("seat-actions.log");
-        let _ = std::fs::create_dir_all(&dir);
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024) {
-            let _ = std::fs::rename(&path, dir.join("seat-actions.1.log"));
+        let mut guard = LOG_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|f| f.len > 1024 * 1024) {
+            *guard = None; // reopen, which rotates
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        {
-            let _ = writeln!(f, "{line}");
+        if guard.is_none() {
+            *guard = open_log();
+        }
+        if let Some(f) = guard.as_mut() {
+            if writeln!(f.file, "{line}").is_ok() {
+                f.len += line.len() as u64 + 1;
+            } else {
+                *guard = None;
+            }
         }
     }
 
@@ -850,13 +874,15 @@ mod imp {
             SeatRequest::Click { button, count } => {
                 wait_for_people(&host, x, y)?;
                 let b = map_button(*button);
-                for _ in 0..*count {
+                for i in 0..*count {
                     if !inj::button(seat, b, true) {
                         return fail();
                     }
-                    std::thread::sleep(Duration::from_millis(25));
+                    std::thread::sleep(Duration::from_millis(10));
                     inj::button(seat, b, false);
-                    std::thread::sleep(Duration::from_millis(35));
+                    if i + 1 < *count {
+                        std::thread::sleep(Duration::from_millis(35)); // keep multi-clicks inside the double-click time
+                    }
                 }
                 Ok(SeatReply::Done)
             }

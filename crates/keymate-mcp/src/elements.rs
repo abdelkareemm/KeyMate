@@ -145,7 +145,7 @@ impl<S: Seat> Server<S> {
                     }
                 }
             }
-            self.seat.pause_ms(40);
+            self.seat.pause_ms(15);
         }
     }
 
@@ -308,7 +308,7 @@ impl<S: Seat> Server<S> {
         let gone = a.get("gone").and_then(Value::as_bool).unwrap_or(false);
         let timeout = int(a, "timeout_ms").unwrap_or(5000).clamp(0, 60_000) as u64;
         let t0 = Instant::now();
-        let mut interval = 40u64;
+        let mut interval = 15u64;
         let mut last_err = String::new();
         loop {
             let mut req = with_op(target_args(a), "snapshot");
@@ -369,7 +369,7 @@ impl<S: Seat> Server<S> {
                 ));
             }
             self.seat.pause_ms(interval);
-            interval = (interval * 3 / 2).min(250);
+            interval = (interval * 3 / 2).min(60);
         }
     }
 

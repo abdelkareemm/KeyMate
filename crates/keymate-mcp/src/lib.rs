@@ -221,7 +221,7 @@ impl<S: Seat> Server<S> {
                 let at = match (int(a, "x"), int(a, "y")) {
                     (Some(x), Some(y)) => {
                         s.move_to(x, y)?;
-                        s.pause_ms(30);
+                        s.pause_ms(8);
                         format!(" at ({x}, {y})")
                     }
                     (None, None) => String::new(),

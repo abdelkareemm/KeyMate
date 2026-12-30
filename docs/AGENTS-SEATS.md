@@ -195,3 +195,10 @@ The wire format is length-prefixed JSON (4-byte little-endian length, then a UTF
 is needed and another window is on top of the element, KeyMate brings the target window forward first (after people
 using the foreground window had their turn) or answers with an error naming the covering window; a click never lands
 in the wrong window. Hidden or offscreen inputs are focused through UI Automation instead of clicked.
+
+## Latency
+
+Typical call times (p50): `status` 1-2 ms, `move` 2-3 ms, `click` at a position about 25 ms, `click_element` about
+4 ms, a window-region screenshot about 25 ms, a full 3840x2400 screenshot 120-160 ms (screen read bound). Use
+`batch` to put many steps in one call. Measure on your own PC with
+`KeyMate.exe --selftest-seats report.json --bench`; the numbers and method are in `docs/PERFORMANCE.md`.
