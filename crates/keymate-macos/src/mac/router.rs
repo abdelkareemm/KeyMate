@@ -13,6 +13,8 @@ use std::{
 struct User {
     text_target: Option<ffi::Cf>,
     mouse_pid: u32,
+    /// The held buttons were pressed on KeyMate's own window (they go to [`own_input`], not to a process).
+    own: bool,
     semantic: u32,
     p: PointerSnapshot,
     keys: [bool; 256],
@@ -261,6 +263,7 @@ impl SharedDesktopRouter {
                 },
                 keys: [false; 256],
                 bounds: None,
+                own: false,
             });
             u.p.last_activity_ms = packet.tick_ms;
             u.p.pointer_only = opts.pointer_only_users.contains(&user);
@@ -300,6 +303,77 @@ impl SharedDesktopRouter {
                     // Our own overlay windows are click-through; never hand a click to KeyMate unless its
                     // own window really is under the pointer.
                     let own_window = util::window_pid(target) == std::process::id();
+                    // KeyMate's own window: hand the events to its UI directly (see `own_input`); a drag keeps
+                    // going to whichever side it started on.
+                    let to_own =
+                        own_input::enabled() && if u.p.buttons != 0 { u.own } else { own_window };
+                    if to_own {
+                        let (x, y) = (u.p.x, u.p.y);
+                        let flags = keymate_core::keycodes::mac_flags_for_vks(
+                            (0..256).filter(|v| u.keys[*v]).map(|v| v as u8),
+                        );
+                        let point = keymate_core::backend::Point {
+                            x: x as i32,
+                            y: y as i32,
+                        };
+                        pointer_lease.motion(&user, point);
+                        if dx != 0 || dy != 0 || button_flags == 0 {
+                            own_input::push(own_input::OwnEvent::Move { x, y });
+                        }
+                        for (i, (down, up)) in [(1, 2), (4, 8), (16, 32), (64, 128), (256, 512)]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            if button_flags & (down | up) == 0 {
+                                continue;
+                            }
+                            let pressed = button_flags & down != 0;
+                            if pressed {
+                                if u.p.buttons == 0 {
+                                    u.own = true;
+                                    u.mouse_pid = std::process::id();
+                                }
+                                u.p.buttons |= 1 << i;
+                                u.p.keyboard_target = target;
+                                u.text_target = None;
+                            } else if u.p.buttons & (1 << i) != 0 {
+                                u.p.buttons &= !(1 << i);
+                            } else {
+                                continue; // never release what this user did not press here
+                            }
+                            pointer_lease.button(&user, point, u.p.buttons, packet.tick_ms);
+                            own_input::push(own_input::OwnEvent::Button {
+                                x,
+                                y,
+                                button: i as u8,
+                                down: pressed,
+                                flags,
+                            });
+                            mlog!(
+                                "router",
+                                "{user} button {i} {} at ({x:.0}, {y:.0}) -> KeyMate's own window",
+                                if pressed { "down" } else { "up" }
+                            );
+                        }
+                        if u.p.buttons == 0 {
+                            u.own = false;
+                        }
+                        if button_flags & 0xc00 != 0 {
+                            let d = button_data as f64;
+                            let (wx, wy) = if button_flags & 0x800 != 0 {
+                                (-d, 0.)
+                            } else {
+                                (0., d)
+                            };
+                            own_input::push(own_input::OwnEvent::Wheel {
+                                x,
+                                y,
+                                dx: wx,
+                                dy: wy,
+                            });
+                        }
+                        return;
+                    }
                     // Accessibility hit-testing is only needed for a press (and is slow): motion and wheel
                     // events go to the window's process.
                     let presses = button_flags & 0x155 != 0;
@@ -890,7 +964,7 @@ pub mod seat {
 fn primary_activity_ms() -> u64 {
     // SAFETY: plain query; 1 = kCGEventSourceStateHIDSystemState, u32::MAX = kCGAnyInputEventType.
     let idle = unsafe { ffi::CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
-    if !idle.is_finite() || idle < 0.0 || idle > 86_400.0 {
+    if !idle.is_finite() || !(0.0..=86_400.0).contains(&idle) {
         return 0;
     }
     util::tick_ms()
@@ -926,12 +1000,21 @@ fn release(u: &mut User) {
         }
     }
     for b in 0..5 {
-        if u.p.buttons & !u.semantic & (1 << b) != 0 {
+        if u.own && u.p.buttons & (1 << b) != 0 {
+            own_input::push(own_input::OwnEvent::Button {
+                x: u.p.x,
+                y: u.p.y,
+                button: b,
+                down: false,
+                flags: 0,
+            });
+        } else if u.p.buttons & !u.semantic & (1 << b) != 0 {
             inject::mouse(u.mouse_pid, 0, u.p.x, u.p.y, Some((b, false)), 0);
         }
     }
     u.p.buttons = 0;
     u.semantic = 0;
+    u.own = false;
 }
 
 impl keymate_platform::RouterApi for RouterHandle {

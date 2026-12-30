@@ -14,6 +14,8 @@ mod icon;
 mod logic;
 mod modes;
 mod os;
+#[cfg(target_os = "macos")]
+mod own_input_mac;
 mod ownership;
 mod pages;
 #[cfg(target_os = "macos")]

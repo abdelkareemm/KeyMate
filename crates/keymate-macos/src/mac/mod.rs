@@ -33,6 +33,7 @@ pub mod desktop;
 mod hid;
 pub(crate) mod inject;
 pub mod overlay;
+pub mod own_input;
 pub mod permissions;
 pub mod power;
 pub mod router;
