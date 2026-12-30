@@ -194,7 +194,8 @@ pub fn file_dialog(
 /// (working set MB, private MB, total CPU ms). Diagnostics asks ten times a second; `ps` is a process
 /// start on the UI thread, so the answer is reused for half a second.
 pub fn process_metrics() -> (f64, f64, f64) {
-    static LAST: Mutex<Option<(std::time::Instant, (f64, f64, f64))>> = Mutex::new(None);
+    type Cached = Option<(std::time::Instant, (f64, f64, f64))>;
+    static LAST: Mutex<Cached> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((at, m)) = *last {
         if at.elapsed() < std::time::Duration::from_millis(500) {
