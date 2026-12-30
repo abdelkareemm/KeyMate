@@ -78,6 +78,19 @@ pub fn mouse(
     button: Option<(u8, bool)>,
     flags: u64,
 ) -> bool {
+    mouse_clicks(pid, window, x, y, button, flags, 1)
+}
+
+/// [`mouse`] with the click count AppKit reads for double and triple clicks (`kCGMouseEventClickState`).
+pub fn mouse_clicks(
+    pid: u32,
+    window: isize,
+    x: f64,
+    y: f64,
+    button: Option<(u8, bool)>,
+    flags: u64,
+    clicks: u8,
+) -> bool {
     if pid == 0 {
         return false;
     }
@@ -100,6 +113,9 @@ pub fn mouse(
             return false;
         };
         ffi::CGEventSetFlags(e.ptr() as _, flags);
+        if button.is_some() {
+            ffi::CGEventSetIntegerValueField(e.ptr() as _, 1, clicks.max(1) as i64);
+        }
         set_window(&e, window);
         ffi::CGEventPostToPid(pid as i32, e.ptr() as _);
         true

@@ -24,6 +24,8 @@ struct User {
     /// The app behind `p.keyboard_target`: keys keep going there when that window goes away (a closed Finder
     /// or browser tab is a window of its own on macOS) as long as the app runs.
     key_pid: u32,
+    /// The last press posted to another app: (tick ms, x, y, button, click count), for double clicks.
+    last_press: (u64, f64, f64, u8, u8),
     p: PointerSnapshot,
     keys: [bool; 256],
     bounds: Option<RectI>,
@@ -255,6 +257,7 @@ impl SharedDesktopRouter {
                 mouse_pid: 0,
                 semantic: 0,
                 key_pid: 0,
+                last_press: (0, 0., 0., 0, 0),
                 p: PointerSnapshot {
                     user_id: user.clone(),
                     x: 0.,
@@ -491,14 +494,35 @@ impl SharedDesktopRouter {
                                 u.p.buttons &= !(1 << i);
                             }
                             pointer_lease.button(&user, point, u.p.buttons, packet.tick_ms);
+                            if pressed {
+                                // AppKit counts double and triple clicks from the click state the event
+                                // carries, not from timing (500 ms and 4 points, like the system defaults).
+                                let (t, lx, ly, lb, n) = u.last_press;
+                                let again = lb == i as u8
+                                    && packet.tick_ms.saturating_sub(t) <= 500
+                                    && (u.p.x - lx).abs() <= 4.
+                                    && (u.p.y - ly).abs() <= 4.;
+                                let n = if again { n.saturating_add(1).min(3) } else { 1 };
+                                u.last_press = (packet.tick_ms, u.p.x, u.p.y, i as u8, n);
+                            }
+                            let clicks = if u.last_press.3 == i as u8 {
+                                u.last_press.4
+                            } else {
+                                1
+                            };
                             let semantic = if pressed {
-                                let consumed = i == 0
-                                    && element
+                                // A single left press runs the element's action (AXPress) and a right press
+                                // opens its menu (AXShowMenu): posted presses don't reach a background app.
+                                let action = match (i, clicks) {
+                                    (0, 1) => Some("AXPress"),
+                                    (1, _) => Some("AXShowMenu"),
+                                    _ => None,
+                                };
+                                let consumed = action.is_some_and(|a| {
+                                    element
                                         .as_ref()
-                                        // On KeyMate's own window egui runs the press on its next frame; the
-                                        // app's seat code wakes the UI after each button so that frame comes.
-                                        // (Posted clicks don't work there: an inactive window only hovers.)
-                                        .is_some_and(|e| super::ax::perform(e.ptr(), "AXPress"));
+                                        .is_some_and(|e| super::ax::perform(e.ptr(), a))
+                                });
                                 if consumed {
                                     u.semantic |= 1 << i;
                                 }
@@ -509,13 +533,14 @@ impl SharedDesktopRouter {
                                 consumed
                             };
                             let posted = !semantic
-                                && super::inject::mouse(
+                                && super::inject::mouse_clicks(
                                     pid,
                                     window,
                                     u.p.x,
                                     u.p.y,
                                     Some((i as u8, pressed)),
                                     flags,
+                                    clicks,
                                 );
                             mlog!(
                                 "router",
