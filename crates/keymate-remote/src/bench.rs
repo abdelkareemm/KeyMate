@@ -121,11 +121,16 @@ fn pipe(mut src: TcpStream, mut dst: TcpStream, delay: Duration, kbps: u32) {
             }
         }
     });
-    // KEYMATE_BENCH_JITTER_MS=n: Wi-Fi like stalls, every 100-300 ms the link stops for up to n ms (order kept)
-    let jitter_ms: u64 = std::env::var("KEYMATE_BENCH_JITTER_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    // KEYMATE_BENCH_JITTER_MS=n: Wi-Fi like stalls, the link stops for up to n ms (order kept), on average every
+    // KEYMATE_BENCH_JITTER_EVERY_MS (default 200 ms)
+    let env = |k: &str, d: u64| -> u64 {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let jitter_ms = env("KEYMATE_BENCH_JITTER_MS", 0);
+    let every_ms = env("KEYMATE_BENCH_JITTER_EVERY_MS", 200).max(2);
     std::thread::spawn(move || {
         let mut link_free = Instant::now();
         let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -140,7 +145,7 @@ fn pipe(mut src: TcpStream, mut dst: TcpStream, delay: Duration, kbps: u32) {
                 rng = rng
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
-                next_stall = start + Duration::from_millis(100 + (rng >> 33) % 200);
+                next_stall = start + Duration::from_millis(every_ms / 2 + (rng >> 33) % every_ms);
             }
             let tx_time = if kbps == 0 {
                 Duration::ZERO

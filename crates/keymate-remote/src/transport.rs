@@ -253,7 +253,7 @@ impl Congestion {
         let overuse = match self.queue_ms(r.min_delay_us, now) {
             // A standing queue raises every frame's delay; Wi-Fi stalls only delay the frames caught in them, so
             // the smallest delay of the last ~150 ms against the 10 s baseline is the queue, without that noise.
-            Some(q) => new_drops || q > QUEUE_OVERUSE_MS || (trend_up && q > QUEUE_TREND_MS),
+            Some(q) => q > QUEUE_OVERUSE_MS || ((new_drops || trend_up) && q > QUEUE_TREND_MS),
             None => new_drops || trend_up,
         };
         if overuse {
