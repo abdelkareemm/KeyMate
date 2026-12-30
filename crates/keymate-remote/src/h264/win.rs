@@ -451,9 +451,12 @@ impl Converter {
                 pInputSurfaceRight: ManuallyDrop::new(None),
                 ppFutureSurfacesRight: std::ptr::null_mut(),
             };
-            let r = self
-                .vctx
-                .VideoProcessorBlt(&self.vp, &self.out_view, 0, std::slice::from_ref(&stream));
+            let r = self.vctx.VideoProcessorBlt(
+                &self.vp,
+                &self.out_view,
+                0,
+                std::slice::from_ref(&stream),
+            );
             drop(ManuallyDrop::into_inner(stream.pInputSurface));
             r.map_err(err("VideoProcessorBlt"))
         }
