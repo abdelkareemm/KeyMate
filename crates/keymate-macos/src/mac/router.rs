@@ -351,6 +351,12 @@ impl SharedDesktopRouter {
                                 let consumed = i == 0
                                     && element
                                         .as_ref()
+                                        // Not for KeyMate's own window: egui only runs an Accessibility press on
+                                        // its next frame, and an idle window draws none until someone at the Mac
+                                        // moves or clicks, so the press seemed lost. Posted clicks wake it at once.
+                                        .filter(|e| {
+                                            super::ax::pid_of(e.ptr()) != std::process::id()
+                                        })
                                         .is_some_and(|e| super::ax::perform(e.ptr(), "AXPress"));
                                 if consumed {
                                     u.semantic |= 1 << i;
