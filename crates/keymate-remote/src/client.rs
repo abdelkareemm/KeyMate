@@ -126,6 +126,7 @@ pub fn connect_speaking(
             version: versions.1,
             min_version: versions.0,
             os: crate::keys::Os::current().name().into(),
+            codecs: Vec::new(),
         }),
     )?;
     // The host's first record proves it derived the same key: a wrong code fails here.
@@ -138,7 +139,9 @@ pub fn connect_speaking(
     };
     let first = match proto::decode(&first)? {
         Record::Msg(m) => m,
-        Record::Frame(..) => return Err(Error::Protocol("unexpected frame".into())),
+        Record::Frame(..) | Record::Video(..) => {
+            return Err(Error::Protocol("unexpected frame".into()))
+        }
     };
     if let Msg::Denied { reason } = &first {
         return Err(Error::Denied(reason.clone()));
@@ -183,6 +186,7 @@ pub fn connect_speaking(
                                 }
                                 continue;
                             }
+                            Ok(Record::Video(..)) => continue,
                             Err(e) => Err(e),
                         },
                         Err(e) => Err(e),
@@ -204,10 +208,13 @@ pub fn connect_speaking(
                     },
                     Ok(Msg::Permission { permission }) => ClientEvent::Permission(permission),
                     Ok(Msg::Ping { t }) => {
-                        let _ = ack.send_msg(&Msg::Pong { t });
+                        let _ = ack.send_msg(&Msg::Pong {
+                            t,
+                            host_ms: crate::host::now_ms(),
+                        });
                         continue;
                     }
-                    Ok(Msg::Pong { t }) => ClientEvent::Latency(
+                    Ok(Msg::Pong { t, .. }) => ClientEvent::Latency(
                         crate::host::now_ms().saturating_sub(t).min(60_000) as u32,
                     ),
                     Ok(Msg::Denied { reason }) | Ok(Msg::Bye { reason }) => break reason,

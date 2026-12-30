@@ -8,6 +8,7 @@
 //! * [`crypto`]: SPAKE2 pairing from a 6-digit code, HKDF-SHA256 key schedule, ChaCha20-Poly1305
 //!   channel with implicit counter nonces (tampering, replay and reordering are rejected).
 //! * [`proto`]: message types and framing.
+//! * [`video`]: the `VideoSource` seam between capture/encode (JPEG, H.264) and the session transport.
 //! * [`capture`]: GDI desktop capture (scaled) and JPEG encoding.
 //! * [`host`]: listener, invites, approval, sessions, permission levels, kick.
 //! * [`client`]: connection used by the Remote Desktop page ([`viewer`]).
@@ -21,6 +22,7 @@ pub mod host;
 pub mod keys;
 pub mod proto;
 pub mod relay;
+pub mod video;
 pub mod viewer;
 
 /// Default TCP port of the remote host.

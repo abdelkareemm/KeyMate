@@ -810,6 +810,7 @@ fn connection(sh: &Arc<Shared>, mut stream: TcpStream, addr: SocketAddr) {
             color,
             os: crate::keys::Os::current().name().into(),
             version,
+            codec: String::new(),
         },
     ) {
         Ok(()) => run_session(sh, &mut stream, sealer, opener, id, &name, &slot),
@@ -984,7 +985,16 @@ fn run_session(
         loop {
             match rx.try_recv() {
                 Ok(ToWriter::Pong(t)) => {
-                    if send_msg(&mut sealer, stream, &Msg::Pong { t }).is_err() {
+                    if send_msg(
+                        &mut sealer,
+                        stream,
+                        &Msg::Pong {
+                            t,
+                            host_ms: now_ms(),
+                        },
+                    )
+                    .is_err()
+                    {
                         return lost();
                     }
                 }
@@ -1126,7 +1136,7 @@ fn read_loop(
             Msg::Ping { t } => {
                 let _ = tx.send(ToWriter::Pong(t));
             }
-            Msg::Pong { t } => {
+            Msg::Pong { t, .. } => {
                 let rtt = now_ms().saturating_sub(t).min(60_000) as u32;
                 let _ = tx.send(ToWriter::Rtt(rtt));
             }
