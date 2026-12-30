@@ -458,6 +458,159 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
         let _ = client.click(SeatButton::Left, 1);
     }
 
+    // Element actions on a covered window with coordinated keyboard delivery (what Chromium needs): the element's
+    // window becomes the keyboard target without a click, a pointer click never lands in the window on top (it is
+    // brought forward first), and text arrives exactly and in order.
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, SetWindowPos, WindowFromPoint, GA_ROOT, HWND_TOP,
+            SWP_NOSIZE, SWP_SHOWWINDOW,
+        };
+        let proc_name = e2e
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        host.stop_routing();
+        let _ = host.start_routing(&RouteConfig {
+            virtual_test_devices: true,
+            hide_system_cursor: false,
+            delivery_by_process: vec![(proc_name, crate::host::Delivery::Coordinated)],
+            ..RouteConfig::default()
+        });
+        wait_until(5000, || host.stats().is_some_and(|s| s.keyboard_routing));
+        let mut ra = windows_sys::Win32::Foundation::RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: valid window and out pointer.
+        unsafe { GetWindowRect(a.hwnd, &mut ra) };
+        let cover = |b_hwnd: HWND| {
+            // SAFETY: plain window call; B is moved on top of A.
+            unsafe {
+                SetWindowPos(
+                    b_hwnd,
+                    HWND_TOP,
+                    ra.left + 10,
+                    ra.top + 10,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_SHOWWINDOW,
+                )
+            };
+        };
+        let top_at = |x: i32, y: i32| -> isize {
+            // SAFETY: plain queries.
+            unsafe {
+                let w = WindowFromPoint(windows_sys::Win32::Foundation::POINT { x, y });
+                GetAncestor(w, GA_ROOT) as isize
+            }
+        };
+        cover(b.hwnd);
+        std::thread::sleep(Duration::from_millis(150));
+        let _ = client.claim(b.hwnd as isize as i64); // wrong target on purpose
+        let snap = client.ui(serde_json::json!({"op": "snapshot", "hwnd": a.hwnd as isize as i64}));
+        let edit_ref = snap.as_ref().ok().and_then(|v| {
+            v["text"]
+                .as_str()?
+                .lines()
+                .find(|l| l.contains("] edit"))
+                .and_then(|l| l.split(']').next())
+                .map(|l| l.trim_start_matches('[').to_string())
+        });
+        let mut detail = String::new();
+        let mut passed = edit_ref.is_some();
+        if let Some(r) = edit_ref {
+            // bug 2: pointer click on the covered element
+            let click = client.ui(
+                serde_json::json!({"op": "act", "ref": r, "action": "click", "mode": "pointer"}),
+            );
+            let (cxp, cyp) = click
+                .as_ref()
+                .map(|v| {
+                    (
+                        v["x"].as_i64().unwrap_or(0) as i32,
+                        v["y"].as_i64().unwrap_or(0) as i32,
+                    )
+                })
+                .unwrap_or((0, 0));
+            let landed = top_at(cxp, cyp) == a.hwnd as isize;
+            detail = format!(
+                "covered pointer click {:?}, lands in A {landed}",
+                click
+                    .as_ref()
+                    .map(|v| v["used"].clone())
+                    .map_err(|e| e.to_string())
+            );
+            passed &= click.is_ok() && landed;
+            // bugs 1 and 6: with the wrong target claimed, typing into the element retargets to its window
+            cover(b.hwnd);
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = client.claim(b.hwnd as isize as i64);
+            let snap =
+                client.ui(serde_json::json!({"op": "snapshot", "hwnd": a.hwnd as isize as i64}));
+            let r2 = snap.as_ref().ok().and_then(|v| {
+                v["text"]
+                    .as_str()?
+                    .lines()
+                    .find(|l| l.contains("] edit"))
+                    .and_then(|l| l.split(']').next())
+                    .map(|l| l.trim_start_matches('[').to_string())
+            });
+            let marker = "monkeytype.com the quick brown fox jumps over 13 lazy dogs";
+            // SAFETY: WM_SETTEXT with a NUL-terminated wide string.
+            unsafe {
+                let w = crate::os::util::wide("");
+                SendMessageW(a.edit, WM_SETTEXT, 0, w.as_ptr() as isize);
+            }
+            let before_b = edit_text(b.edit);
+            let act = r2.as_ref().map(|r| {
+                client.ui(serde_json::json!({"op": "act", "ref": r, "action": "type", "value": marker, "mode": "keyboard"}))
+            });
+            let acted = matches!(&act, Some(Ok(_)));
+            let typed = client.type_text(marker);
+            let got = wait_until(4000, || edit_text(a.edit) == marker);
+            // SAFETY: plain query.
+            let fg = unsafe { GetForegroundWindow() } as isize;
+            detail = format!(
+                "{detail}; act {acted}, type {typed:?}, A has {:?}, B unchanged {}, foreground now {:#x} (B {:#x})",
+                edit_text(a.edit),
+                edit_text(b.edit) == before_b,
+                fg,
+                b.hwnd as isize
+            );
+            passed &= acted && typed.is_ok() && got && edit_text(b.edit) == before_b;
+        }
+        add(
+            "Covered window: element retargets keyboard, click never lands elsewhere, text exact",
+            passed,
+            detail,
+        );
+        // back to the default routing and layout for the rest of the suite
+        host.stop_routing();
+        let _ = host.start_routing(&RouteConfig {
+            virtual_test_devices: true,
+            hide_system_cursor: false,
+            ..RouteConfig::default()
+        });
+        wait_until(5000, || host.stats().is_some_and(|s| s.keyboard_routing));
+        // SAFETY: plain window call.
+        unsafe {
+            SetWindowPos(
+                b.hwnd,
+                HWND_TOP,
+                ra.left + 500,
+                ra.top,
+                0,
+                0,
+                SWP_NOSIZE | SWP_SHOWWINDOW,
+            )
+        };
+        let _ = client.move_to(a.center.0, a.center.1);
+        let _ = client.click(SeatButton::Left, 1);
+    }
+
     // Optional (KEYMATE_SELFTEST_NOTEPAD=1, needs no Notepad open): the Windows 11 tabbed Notepad, while the person types.
     if std::env::var_os("KEYMATE_SELFTEST_NOTEPAD").is_some() {
         let (passed, detail) = notepad_check(&mut client, &b);

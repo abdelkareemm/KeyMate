@@ -174,7 +174,13 @@ pub fn strokes_for(c: char) -> Option<(u16, bool, bool, bool)> {
 
 /// Brings a top-level window to the foreground (restoring it if minimized). True when it is foreground afterwards.
 pub fn raise_window(h: isize) -> bool {
-    super::win::force_foreground(h)
+    let ok = super::win::force_foreground(h);
+    // Already the foreground window can still sit below another window (covered without taking the focus).
+    // SAFETY: plain window call on a handle that may be invalid (it fails harmlessly).
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::BringWindowToTop(h as _);
+    }
+    ok
 }
 
 /// The foreground window's top-level window (0 if none).

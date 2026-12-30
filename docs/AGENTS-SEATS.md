@@ -109,7 +109,7 @@ Accessibility) and act on elements by short refs. Prefer these tools; keep `scre
 | `snapshot` | `hwnd?` / `process?` / `title?`, `max_depth` (24), `max_nodes` (400), `include_offscreen?` | Text tree of the window (default: your keyboard target, else the foreground window). Each interactable element is `[e12] button "Save" disabled @x,y wxh` with role, name, value and state (`checked`, `selected`, `focused`, `expanded`, `disabled`, `readonly`). Invisible, offscreen and empty structural nodes are pruned; browsers add `url=`. |
 | `find` | `name?`, `role?`, `limit?` (+ window selectors) | Only the matching elements, with refs. Searches up to 3000 nodes. |
 | `click_element` | `ref`, `mode?` (`pointer`), `button?`, `count?`, `observe?` | Uses Invoke / Toggle / Select / Expand-Collapse when the element has one, else clicks its centre with your own pointer. Your pointer moves there either way. |
-| `type_into` | `ref`, `text`, `clear?`, `enter?`, `mode?` (`keyboard`), `observe?` | Sets the Value pattern, or clicks and types with your keyboard (always the keyboard in Chrome/Edge/Electron, so the page sees real input). `clear` replaces the old text; `enter` submits. Password fields are refused. |
+| `type_into` | `ref`, `text`, `clear?`, `enter?`, `mode?` (`keyboard`), `wpm?`, `delay_ms?`, `observe?` | Sets the Value pattern, or focuses the field (UIA focus, no click) and types with your keyboard (always the keyboard in Chrome/Edge/Electron, so the page sees real input). The element's window becomes your keyboard target, so no earlier click is needed, even when other windows cover it. `wpm`/`delay_ms` pace the typing; the default is as fast as the target accepts. `clear` replaces the old text; `enter` submits. Password fields are refused. |
 | `select_option` | `ref`, `option` | Picks a dropdown/list item by its visible text. Windows only for now. |
 | `scroll_to` / `focus` | `ref` | Scroll into view / point your keyboard at the element. |
 | `wait_for` | `name?`, `role?`, `gone?`, `title_contains?`, `url_contains?`, `timeout_ms` (5000) | Polls (40 ms, backing off to 250 ms) and returns the moment the condition holds. Use instead of sleeping. |
@@ -144,7 +144,7 @@ Example: log in and search, 3 tool calls instead of about 15:
 | `click` | `x?, y?, button` (`left`/`right`/`middle`), `count` (1–3) | Clicking a window also makes it the agent's keyboard target. |
 | `drag` | `from_x, from_y, to_x, to_y, button?` | 12 steps; the button is always released. |
 | `scroll` | `x?, y?, amount` (notches, negative = down), `horizontal?` | |
-| `type_text` | `text` | Types into the agent's keyboard target (sent in chunks). |
+| `type_text` | `text`, `wpm?`, `delay_ms?` | Types into the agent's keyboard target. Targets that take posted characters get the whole text at once; windows whose keys need focus swaps (Chrome, Edge, Electron) are brought forward once, typed into in order and handed back (deferred while a person works in the foreground). |
 | `key` | `keys` (e.g. `ctrl+s`, `enter`, `alt+tab`), `repeat?` | Modifiers are always released. |
 | `list_windows` | — | Visible top-level windows with handle, title, process and rectangle. |
 | `claim_window` | `hwnd` (number or `"0x…"`) | Makes the window the agent's keyboard target without clicking. |
@@ -188,3 +188,10 @@ The wire format is length-prefixed JSON (4-byte little-endian length, then a UTF
   types into one window while a virtual person types into another; agent yields; pause; rate limit; log has no
   text; disconnect removes the seat; emergency stop pauses seats; seats off refuses connections; no stuck keys.
   Hold `artifacts/.live-input.lock`. Report: `artifacts/seat-selftest.json`.
+
+## Element actions on covered windows
+
+`click_element`, `focus` and `type_into` always make the element's window your keyboard target. If a pointer click
+is needed and another window is on top of the element, KeyMate brings the target window forward first (after people
+using the foreground window had their turn) or answers with an error naming the covering window; a click never lands
+in the wrong window. Hidden or offscreen inputs are focused through UI Automation instead of clicked.
