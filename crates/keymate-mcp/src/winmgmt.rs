@@ -27,56 +27,7 @@ pub(crate) fn is_browser(process: &str) -> bool {
     BROWSERS.iter().any(|b| p.contains(b))
 }
 
-/// Accepts only absolute http/https URLs: no `file:`, `javascript:`, `data:`, `ms-*:` or other schemes, no
-/// credentials, no control characters. Returns the URL to open.
-pub(crate) fn validate_url(url: &str) -> Result<String, String> {
-    let u = url.trim();
-    if u.is_empty() || u.len() > 2048 {
-        return Err("url must be 1 to 2048 characters".into());
-    }
-    if u.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(
-            "url must not contain spaces or control characters (percent-encode them)".into(),
-        );
-    }
-    let lower = u.to_ascii_lowercase();
-    let rest = if let Some(r) = lower.strip_prefix("https://") {
-        r
-    } else if let Some(r) = lower.strip_prefix("http://") {
-        r
-    } else {
-        return Err("only http:// and https:// URLs can be opened".into());
-    };
-    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if auth.is_empty() || auth.starts_with('.') {
-        return Err("url has no host".into());
-    }
-    if auth.contains('@') || auth.contains('\\') {
-        return Err("urls with credentials or backslashes are refused".into());
-    }
-    Ok(u.to_string())
-}
-
-/// App names are looked up by the backend among the windows and Start-menu apps; only plain names are accepted.
-pub(crate) fn validate_app(app: &str) -> Result<String, String> {
-    let a = app.trim();
-    if a.is_empty() || a.len() > 120 {
-        return Err("app must be 1 to 120 characters".into());
-    }
-    if a.chars().any(|c| {
-        c.is_control()
-            || matches!(
-                c,
-                '\\' | '/' | ':' | '"' | '<' | '>' | '|' | '*' | '?' | '%'
-            )
-    }) {
-        return Err(
-            "app is a name such as \"notepad\" or \"Visual Studio Code\", not a path or command line"
-                .into(),
-        );
-    }
-    Ok(a.to_string())
-}
+pub(crate) use keymate_ipc::seat::{validate_app, validate_url};
 
 fn hwnd_arg(a: &Value) -> Option<i64> {
     a.get("hwnd")
@@ -185,48 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_plain_http_urls_pass() {
-        assert_eq!(
-            validate_url(" https://example.com/a?b=1#c ").unwrap(),
-            "https://example.com/a?b=1#c"
-        );
-        assert!(validate_url("HTTP://localhost:8080").is_ok());
-        for bad in [
-            "",
-            "file:///C:/Windows/System32/calc.exe",
-            "javascript:alert(1)",
-            "data:text/html,hi",
-            "ms-settings:",
-            "calc.exe",
-            "ftp://example.com",
-            "https://",
-            "https://user:pw@example.com",
-            "https://example.com/a b",
-            "https://example.com/\nx",
-            "//example.com",
-            "https:\\example.com",
-        ] {
-            assert!(validate_url(bad).is_err(), "{bad:?} must be refused");
-        }
-    }
-
-    #[test]
-    fn app_names_are_not_paths() {
-        assert_eq!(
-            validate_app("Visual Studio Code").unwrap(),
-            "Visual Studio Code"
-        );
-        for bad in [
-            "",
-            "C:\\Windows\\notepad.exe",
-            "cmd /c calc",
-            "a|b",
-            "../x",
-            "%APPDATA%",
-            "calc:",
-        ] {
-            assert!(validate_app(bad).is_err(), "{bad:?}");
-        }
+    fn browsers_are_recognised() {
         assert!(is_browser("msedge") && is_browser("Chrome") && !is_browser("code"));
     }
 }

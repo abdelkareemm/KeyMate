@@ -933,6 +933,9 @@ mod imp {
             }
             SeatRequest::ListWindows => Ok(SeatReply::Windows(list_windows(&host))),
             SeatRequest::Ui { args } => ui_request(seat, &uid, args, &host).map(SeatReply::Ui),
+            SeatRequest::Window { args } => {
+                crate::seat_windows::handle(&uid, args, &host).map(SeatReply::Window)
+            }
             SeatRequest::Screenshot { rect, max_width } => {
                 let (png, r, w, h) = super::capture::screenshot(*rect, max_width.unwrap_or(1600))?;
                 Ok(SeatReply::Screenshot {

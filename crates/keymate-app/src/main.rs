@@ -26,6 +26,8 @@ mod platform;
 mod power;
 mod remote;
 mod sdk;
+#[cfg(all(feature = "router", feature = "sdk"))]
+mod seat_windows;
 mod seats;
 #[cfg(all(windows, feature = "router", feature = "sdk"))]
 mod seats_selftest;

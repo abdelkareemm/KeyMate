@@ -21,6 +21,9 @@ pub mod seat;
 mod semantic;
 mod win;
 
+/// Brings a window to the foreground (restoring it if minimized) with the usual Windows workarounds.
+pub use win::force_foreground;
+
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
