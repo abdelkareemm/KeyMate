@@ -144,9 +144,16 @@ pub enum SeatRequest {
     Ui {
         args: Value,
     },
+    /// Window and app management (`args.op` = `activate`, `minimize`, `restore`, `open_url`, `launch`).
+    Window {
+        args: Value,
+    },
     Status,
     Unregister,
 }
+
+/// The `args.op` values a `Window` request accepts.
+pub const WINDOW_OPS: [&str; 5] = ["activate", "minimize", "restore", "open_url", "launch"];
 
 impl SeatRequest {
     pub fn op(&self) -> &'static str {
@@ -162,6 +169,7 @@ impl SeatRequest {
             SeatRequest::Screenshot { .. } => "screenshot",
             SeatRequest::Claim { .. } => "claim",
             SeatRequest::Ui { .. } => "ui",
+            SeatRequest::Window { .. } => "window",
             SeatRequest::Status => "status",
             SeatRequest::Unregister => "unregister",
         }
@@ -177,6 +185,7 @@ impl SeatRequest {
                 | SeatRequest::Wheel { .. }
                 | SeatRequest::Key { .. }
                 | SeatRequest::Type { .. }
+                | SeatRequest::Window { .. }
         ) || matches!(self, SeatRequest::Ui { args } if args.get("op").and_then(Value::as_str) == Some("act"))
     }
 
@@ -219,6 +228,22 @@ impl SeatRequest {
                         args.get("ref").and_then(Value::as_str).unwrap_or("")
                     ),
                     None => format!("ui {op}"),
+                }
+            }
+            SeatRequest::Window { args } => {
+                let op = args.get("op").and_then(Value::as_str).unwrap_or("?");
+                // the URL host only (never the path or query, which can carry secrets)
+                match (op, args.get("url").and_then(Value::as_str)) {
+                    ("open_url", Some(u)) => format!("window open_url {}", url_host(u)),
+                    ("launch", _) => format!(
+                        "window launch {}",
+                        args.get("app").and_then(Value::as_str).unwrap_or("")
+                    ),
+                    ("activate" | "minimize" | "restore", _) => match args.get("hwnd").and_then(Value::as_i64) {
+                        Some(h) => format!("window {op} 0x{h:X}"),
+                        None => format!("window {op}"),
+                    },
+                    _ => format!("window {op}"),
                 }
             }
             SeatRequest::Status => "status".into(),
@@ -272,7 +297,7 @@ impl SeatRequest {
             SeatRequest::Claim { hwnd } => {
                 m.insert("hwnd".into(), json!(hwnd));
             }
-            SeatRequest::Ui { args } => {
+            SeatRequest::Ui { args } | SeatRequest::Window { args } => {
                 m.insert("args".into(), args.clone());
             }
             SeatRequest::ListWindows | SeatRequest::Status | SeatRequest::Unregister => {}
@@ -418,6 +443,18 @@ impl SeatRequest {
                     _ => return Err("\"args.op\" must be \"snapshot\" or \"act\"".into()),
                 }
             }
+            "window" => {
+                let args = v.get("args").cloned().unwrap_or(Value::Null);
+                match args.get("op").and_then(Value::as_str) {
+                    Some(o) if WINDOW_OPS.contains(&o) => SeatRequest::Window { args },
+                    _ => {
+                        return Err(format!(
+                            "\"args.op\" must be one of {}",
+                            WINDOW_OPS.join(", ")
+                        ))
+                    }
+                }
+            }
             "status" => SeatRequest::Status,
             "unregister" => SeatRequest::Unregister,
             other => return Err(format!("unknown op \"{other}\"")),
@@ -477,6 +514,16 @@ pub enum SeatReply {
     Status(SeatStatus),
     /// Result object of a `Ui` request.
     Ui(Value),
+    /// Result object of a `Window` request.
+    Window(Value),
+}
+
+/// Host part of a URL for logging (`scheme://host`, no path, query or credentials).
+pub fn url_host(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = auth.rsplit('@').next().unwrap_or("");
+    format!("{scheme}://{host}")
 }
 
 fn rect_json(r: &SeatRect) -> Value {
@@ -520,7 +567,7 @@ impl SeatReply {
                 "png_base64": base64_encode(png), "rect": rect_json(rect),
                 "width": width, "height": height,
             }),
-            SeatReply::Ui(v) => json!({ "data": v }),
+            SeatReply::Ui(v) | SeatReply::Window(v) => json!({ "data": v }),
             SeatReply::Status(s) => json!({
                 "x": s.x, "y": s.y, "keyboard_target": s.keyboard_target,
                 "target_title": s.target_title, "sharing": s.sharing, "paused": s.paused,
@@ -580,6 +627,7 @@ impl SeatReply {
                 height: i("height") as u32,
             },
             "ui" => SeatReply::Ui(v.get("data").cloned().unwrap_or(Value::Null)),
+            "window" => SeatReply::Window(v.get("data").cloned().unwrap_or(Value::Null)),
             "status" => SeatReply::Status(SeatStatus {
                 x: i("x") as i32,
                 y: i("y") as i32,
@@ -771,6 +819,23 @@ mod tests {
         .is_input());
         let r = SeatReply::Ui(json!({"text": "x"}));
         assert_eq!(SeatReply::from_json("ui", &r.to_json(1)).unwrap(), r);
+    }
+
+    #[test]
+    fn window_requests_round_trip_and_log_without_secrets() {
+        let r = SeatRequest::Window {
+            args: json!({"op": "open_url", "url": "https://user:pw@example.com/a?token=s3cret"}),
+        };
+        assert!(r.is_input());
+        let (_, back) = SeatRequest::from_json(&r.to_json(3));
+        assert_eq!(back.unwrap(), r);
+        let line = r.log_line();
+        assert_eq!(line, "window open_url https://example.com");
+        assert!(!line.contains("s3cret") && !line.contains("pw"));
+        let bad = json!({"op": "window", "args": {"op": "format_disk"}});
+        assert!(SeatRequest::from_json(&bad).1.is_err());
+        let rep = SeatReply::Window(json!({"hwnd": 5}));
+        assert_eq!(SeatReply::from_json("window", &rep.to_json(1)).unwrap(), rep);
     }
 
     #[test]

@@ -190,6 +190,15 @@ impl SeatClient {
         }
     }
 
+    /// Window and app management (`args.op` = `activate`, `minimize`, `restore`, `open_url`, `launch`).
+    pub fn window(&mut self, args: serde_json::Value) -> Result<serde_json::Value, SeatError> {
+        let t = self.reply_timeout;
+        match self.call(SeatRequest::Window { args }, t)? {
+            SeatReply::Window(v) => Ok(v),
+            _ => Err(SeatError::Refused("unexpected reply".into())),
+        }
+    }
+
     pub fn status(&mut self) -> Result<SeatStatus, SeatError> {
         let t = self.reply_timeout;
         match self.call(SeatRequest::Status, t)? {
