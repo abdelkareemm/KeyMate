@@ -1009,6 +1009,41 @@ fn write_loop(
     }
 }
 
+static STREAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static V3_STREAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts a session that is streaming video, for [`omit_viewer_pointers`].
+struct StreamGuard(bool);
+
+impl StreamGuard {
+    fn new(v3: bool) -> StreamGuard {
+        STREAMS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if v3 {
+            V3_STREAMS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        StreamGuard(v3)
+    }
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        STREAMS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        if self.0 {
+            V3_STREAMS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
+/// True while exactly one viewer is streaming and it speaks protocol 3: that viewer draws its own predicted
+/// pointer, so the host should leave the viewer's seat pointer out of the captured picture (the person at this
+/// computer still sees it: the overlay window is excluded from capture, not hidden). With several viewers one
+/// capture serves all of them and cannot omit each viewer's own pointer only, so the pointers stay in the picture
+/// (a viewer then sees its own pointer twice, cosmetic); protocol 2 viewers always get the pointer in the picture.
+pub fn omit_viewer_pointers() -> bool {
+    STREAMS.load(std::sync::atomic::Ordering::Acquire) == 1
+        && V3_STREAMS.load(std::sync::atomic::Ordering::Acquire) == 1
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session(
     sh: &Arc<Shared>,
@@ -1111,6 +1146,7 @@ fn produce(
     source.set_fps(sh.cfg.fps);
     // v3 viewers draw their own pointer locally
     source.set_omit_viewer_pointer(v3);
+    let _stream = StreamGuard::new(v3);
     let lost = || "connection lost".to_string();
     loop {
         // control from the UI

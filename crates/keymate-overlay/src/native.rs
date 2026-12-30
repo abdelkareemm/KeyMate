@@ -22,12 +22,13 @@ use windows_sys::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, RegisterClassW, SetWindowPos,
-    ShowWindow, UpdateLayeredWindow, UpdateLayeredWindowIndirect, HTTRANSPARENT, HWND_TOPMOST,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
-    WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, RegisterClassW,
+    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, UpdateLayeredWindow,
+    UpdateLayeredWindowIndirect, HTTRANSPARENT, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -215,6 +216,8 @@ pub struct LayeredWindow {
     hwnd: HWND,
     dib: Option<Dib>,
     pub visible: bool,
+    /// Whether the window is hidden from screen captures (see [`LayeredWindow::set_capture_excluded`]).
+    pub capture_excluded: bool,
     pub pos: (i32, i32),
     pub size: (i32, i32),
 }
@@ -256,9 +259,26 @@ impl LayeredWindow {
             hwnd,
             dib: None,
             visible: false,
+            capture_excluded: false,
             pos: (0, 0),
             size: (0, 0),
         })
+    }
+
+    /// Hides the window from screen captures (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004+) while it stays
+    /// visible on the real screen. Older Windows refuse the flag; the window is then captured as before.
+    pub fn set_capture_excluded(&mut self, on: bool) {
+        if self.capture_excluded == on {
+            return;
+        }
+        // SAFETY: `hwnd` is our live window; the call only sets a display affinity flag.
+        let ok = unsafe {
+            SetWindowDisplayAffinity(
+                self.hwnd,
+                if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE },
+            )
+        };
+        self.capture_excluded = on && ok != 0;
     }
 
     fn ensure_dib(&mut self, w: usize, h: usize) -> bool {

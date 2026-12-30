@@ -30,6 +30,10 @@ pub struct PointerFrame {
     /// Router button bits: 1 primary, 2 secondary, 4 middle.
     pub buttons: u32,
     pub visible: bool,
+    /// Keep this pointer out of screen captures (the remote desktop stream): the window is drawn for the
+    /// people at this computer but excluded from capture (Windows `WDA_EXCLUDEFROMCAPTURE`, macOS
+    /// `sharingType = none`). Ignored where the OS cannot do it.
+    pub exclude_from_capture: bool,
     pub style: Arc<CursorStyle>,
 }
 
@@ -138,6 +142,7 @@ pub fn backend_frames(pointers: &[keymate_core::backend::OverlayPointer]) -> Vec
             y: p.at.y as f64,
             buttons: u32::from(p.pressed),
             visible: true,
+            exclude_from_capture: false,
             style: Arc::new(CursorStyle {
                 color: Rgba::rgb(p.color[0], p.color[1], p.color[2])
                     .with_alpha(p.color[3] as f32 / 255.),
@@ -302,6 +307,7 @@ pub fn verify_topmost_recovery() -> Result<(), String> {
         y: 24.,
         buttons: 0,
         visible: true,
+        exclude_from_capture: false,
         style: Arc::new(CursorStyle::default()),
     }]);
     if !overlay.flush(Duration::from_secs(2)) {
@@ -621,6 +627,7 @@ mod render {
                     },
                 };
                 entry.seen = true;
+                entry.win.set_capture_excluded(f.exclude_from_capture);
                 if !f.visible {
                     entry.win.hide();
                     entry.trail.clear();
@@ -660,6 +667,7 @@ mod render {
                         y: u.last.1,
                         buttons: if u.pressed { 1 } else { 0 },
                         visible: true,
+                        exclude_from_capture: u.win.capture_excluded,
                         style,
                     };
                     Self::draw_user(&self.shared, u, &f, now);
@@ -945,6 +953,7 @@ mod tests {
                 y: -30000.0,
                 buttons: 0,
                 visible: true,
+                exclude_from_capture: false,
                 style: style.clone(),
             }]);
             assert!(h.flush(Duration::from_secs(2)));
@@ -975,6 +984,7 @@ mod tests {
             y: -30000.0,
             buttons: 0,
             visible: false,
+            exclude_from_capture: false,
             style,
         }]);
         h.hide_all();

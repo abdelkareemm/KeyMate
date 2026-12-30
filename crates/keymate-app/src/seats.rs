@@ -88,6 +88,16 @@ mod imp {
     /// Seat device id (lower case) → user id, read by the router's owner lookup on the input thread.
     static OWNERS: RwLock<Option<HashMap<String, Arc<str>>>> = RwLock::new(None);
     static LOOKS: RwLock<Option<HashMap<String, PointerLook>>> = RwLock::new(None);
+    /// User ids of the seats that belong to remote viewers.
+    static REMOTE_USERS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+    pub fn is_remote_user(user: &str) -> bool {
+        REMOTE_USERS
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|u| u == user)
+    }
 
     fn state() -> MutexGuard<'static, Option<State>> {
         STATE.lock().unwrap_or_else(|p| p.into_inner())
@@ -131,8 +141,12 @@ mod imp {
     fn publish_maps(s: &State) {
         let mut owners = HashMap::new();
         let mut looks = HashMap::new();
+        let mut remote = Vec::new();
         for (n, seat) in &s.seats {
             let uid = user_id(*n);
+            if seat.info.kind == SeatKind::Remote {
+                remote.push(uid.clone());
+            }
             owners.insert(
                 crate::os::seat_device_id(*n),
                 Arc::<str>::from(uid.as_str()),
@@ -156,6 +170,7 @@ mod imp {
         }
         *OWNERS.write().unwrap_or_else(|p| p.into_inner()) = Some(owners);
         *LOOKS.write().unwrap_or_else(|p| p.into_inner()) = Some(looks);
+        *REMOTE_USERS.write().unwrap_or_else(|p| p.into_inner()) = remote;
     }
 
     #[cfg(not(windows))]
@@ -1973,6 +1988,9 @@ mod stub {
     }
     pub fn look_for(_u: &str) -> Option<PointerLook> {
         None
+    }
+    pub fn is_remote_user(_u: &str) -> bool {
+        false
     }
     pub fn is_seat_user(_u: &str) -> bool {
         false

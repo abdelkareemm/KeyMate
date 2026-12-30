@@ -234,6 +234,8 @@ impl Handle {
                     let _:()=msg_send![center,addObserver:&*w,selector:objc2::sel!(keymateReassert:),name:&*name,object:std::ptr::null::<AnyObject>()];
                     w
                 });
+                // NSWindowSharingNone (0): shown on this screen, left out of ScreenCaptureKit / CGWindowList captures.
+                let _:()=msg_send![&**w,setSharingType:if f.exclude_from_capture{0usize}else{1usize}];
                 let alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSBitmapImageRep),alloc];
                 let color=NSString::from_str("NSDeviceRGBColorSpace");
                 let rep:Retained<AnyObject>=msg_send![alloc,initWithBitmapDataPlanes:std::ptr::null_mut::<*mut u8>(),pixelsWide:sprite.canvas.width as isize,pixelsHigh:sprite.canvas.height as isize,bitsPerSample:8isize,samplesPerPixel:4isize,hasAlpha:true,isPlanar:false,colorSpaceName:&*color,bitmapFormat:0usize,bytesPerRow:(sprite.canvas.width*4) as isize,bitsPerPixel:32isize];

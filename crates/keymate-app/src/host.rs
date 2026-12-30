@@ -285,6 +285,7 @@ impl Shared {
         let looks = read(&self.looks);
         let unassigned = read(&self.unassigned_look);
         let hide = self.hide_system_cursor.load(Ordering::Relaxed);
+        let omit_remote_pointers = keymate_remote::host::omit_viewer_pointers();
         let frames = snapshot
             .into_iter()
             .filter_map(|p| {
@@ -296,7 +297,10 @@ impl Shared {
                     .as_ref()
                     .or_else(|| looks.get(&p.user_id))
                     .or(unassigned.as_ref())?;
+                let exclude_from_capture =
+                    omit_remote_pointers && crate::seats::is_remote_user(&p.user_id);
                 Some(PointerFrame {
+                    exclude_from_capture,
                     visible: look.visible && (hide || !p.holds_system_pointer),
                     id: p.user_id,
                     x: p.x,

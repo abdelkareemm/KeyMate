@@ -87,11 +87,14 @@ for the viewer's decoder. The viewer calls `InputSender::request_keyframe()` aft
 
 ## Cursor
 
-Hosts at protocol 3 call `VideoSource::set_omit_viewer_pointer(true)`: the viewer draws its own predicted pointer,
-so the viewer's seat pointer must not be in the captured picture (a source that cannot hide it yet leaves it in;
-the viewer is then drawing a second pointer, which is only cosmetic). Protocol 2 sessions keep the pointer in the
-picture. `PROTOCOL_VERSION` is 3, `MIN_PROTOCOL_VERSION` stays 1; a protocol 2 viewer gets `KIND_FRAME` JPEG with a
-per-frame `Ack` and a host window of 3 frames.
+With exactly one streaming viewer and that viewer at protocol 3, `host::omit_viewer_pointers()` is true: the app marks
+the remote seats' overlay pointers `exclude_from_capture` (Windows `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`,
+Windows 10 2004+; macOS `NSWindow.sharingType = .none`). The person at the host still sees the pointer, the
+captured picture does not contain it, and the viewer draws a predicted pointer locally. On older Windows the call
+fails and the pointer stays in the picture (a second, laggier pointer, cosmetic). **Limitation:** one capture serves
+all viewers, so with two or more viewers (or any protocol 2 viewer) nothing is excluded and each viewer sees its own
+seat pointer baked into the picture besides its local one. `PROTOCOL_VERSION` is 3, `MIN_PROTOCOL_VERSION` stays 1;
+a protocol 2 viewer gets `KIND_FRAME` JPEG with a per-frame `Ack` and a host window of 3 frames.
 
 ## Benchmark
 
