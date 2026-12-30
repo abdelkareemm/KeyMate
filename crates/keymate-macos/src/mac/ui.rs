@@ -108,10 +108,10 @@ fn build(el: CFTypeRef, elems: &mut Vec<usize>, depth: usize, count: &mut usize)
     if let Some(v) = attr(el, "AXValue") {
         if let Some(s) = ffi::string_of(v.ptr()) {
             value = Some(s).filter(|s| !s.is_empty());
-        } else if matches!(role.as_str(), "checkbox" | "radio") {
-            if ffi::bool_of(v.ptr()) == Some(true) {
-                states.push("checked".to_string());
-            }
+        } else if matches!(role.as_str(), "checkbox" | "radio")
+            && ffi::bool_of(v.ptr()) == Some(true)
+        {
+            states.push("checked".to_string());
         }
     }
     if ax == "AXSecureTextField" {

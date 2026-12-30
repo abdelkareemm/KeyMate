@@ -270,7 +270,7 @@ pub(crate) fn minimized_windows(pid: u32) -> Vec<(String, Cf)> {
         .into_iter()
         .filter(|w| {
             attr(w.ptr(), "AXMinimized")
-                .is_some_and(|v| v.ptr() == unsafe { ffi::kCFBooleanTrue } as CFTypeRef)
+                .is_some_and(|v| std::ptr::eq(v.ptr(), unsafe { ffi::kCFBooleanTrue } as CFTypeRef))
         })
         .map(|w| {
             let t = attr(w.ptr(), "AXTitle")
