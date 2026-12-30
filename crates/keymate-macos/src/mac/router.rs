@@ -401,6 +401,13 @@ impl SharedDesktopRouter {
                     } else {
                         hit_pid
                     };
+                    if presses
+                        && u.p.buttons == 0
+                        && opts.seat_activate
+                        && packet.device_id.starts_with("seat-")
+                    {
+                        seat_activate(&user, hit_pid);
+                    }
                     // The window posted events name: only while it belongs to the process they go to
                     // (a drag keeps going to the app it started in).
                     let window = if pid == hit_pid { target } else { 0 };
@@ -1064,6 +1071,44 @@ fn primary_activity_ms() -> u64 {
     util::tick_ms()
         .saturating_sub((idle * 1000.0) as u64)
         .max(1)
+}
+
+/// Brings the app a seat (remote person or AI agent) presses in to the front, so its keys reach it: macOS
+/// drops key events posted to a background app. Like Windows' seat rule it never takes the front while the
+/// Mac's own person is busy (HID input in the last 1.5 s or a button held) or during Secure Input.
+fn seat_activate(user: &str, pid: u32) {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if pid == 0
+        || pid == std::process::id()
+        || *OFF
+            .get_or_init(|| std::env::var("KEYMATE_SEAT_ACTIVATE").is_ok_and(|v| v.trim() == "0"))
+        || super::ax::frontmost_pid() == pid
+    {
+        return;
+    }
+    // SAFETY: plain state queries; 1 = kCGEventSourceStateHIDSystemState, u32::MAX = any input.
+    let idle = unsafe { ffi::CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
+    let held = (0..3).any(|b| unsafe { ffi::CGEventSourceButtonState(1, b) });
+    let why = if !idle.is_finite() || idle < 1.5 {
+        "the person at the Mac is active"
+    } else if held {
+        "the person at the Mac holds a button"
+    } else if hid::secure_input() {
+        "Secure Input is on"
+    } else {
+        super::ax::activate_pid(pid);
+        mlog!(
+            "router",
+            "seat activates {} ({user})",
+            util::process_name(pid)
+        );
+        return;
+    };
+    mlog!(
+        "router",
+        "seat does not activate {} ({user}): {why}",
+        util::process_name(pid)
+    );
 }
 
 /// Per-person clipboard bookkeeping for a key-down (keys use Windows VK codes; Command = VK_LWIN/VK_RWIN).

@@ -103,6 +103,9 @@ pub struct RouterOptions {
     pub drag_pointer_interval_ms: u32,
     /// Give each user their own clipboard (see [`crate::clipboard`]); needs keyboard routing.
     pub per_user_clipboard: bool,
+    /// macOS: a remote or AI seat's click into another app's window brings that app to the front (so its keys
+    /// reach it) while the Mac's own person is idle. `KEYMATE_SEAT_ACTIVATE=0` also turns it off.
+    pub seat_activate: bool,
 }
 
 impl Default for RouterOptions {
@@ -136,6 +139,7 @@ impl Default for RouterOptions {
             system_pointer_interval_ms: 8,
             drag_pointer_interval_ms: 2,
             per_user_clipboard: false,
+            seat_activate: true,
         }
     }
 }
