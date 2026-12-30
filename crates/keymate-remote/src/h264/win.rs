@@ -60,6 +60,8 @@ pub(crate) struct WinBackend {
     /// Private copy of the newest desktop image (BGRA).
     shot: ID3D11Texture2D,
     dirty: bool,
+    /// When the pending picture was acquired (Instant, Unix ms).
+    acquired: (Instant, u64),
     has_frame: bool,
     vp: Option<Converter>,
     enc: Option<Encoder>,
@@ -187,6 +189,7 @@ impl WinBackend {
                 native,
                 shot,
                 dirty: false,
+                acquired: (Instant::now(), 0),
                 has_frame: false,
                 vp: None,
                 enc: None,
@@ -210,11 +213,12 @@ impl WinBackend {
         let vp = Converter::new(&self.dev, self.native, self.out_size)?;
         let enc = Encoder::new(&self.dev, self.out_size, self.fps, kbps)?;
         self.name = format!(
-            "{} ({}) {}x{}",
+            "{} ({}) {}x{} [{}]",
             enc.name,
             if enc.hardware { "hardware" } else { "software" },
             self.out_size.0,
-            self.out_size.1
+            self.out_size.1,
+            rate_control_readback(enc.codec.as_ref())
         );
         self.vp = Some(vp);
         self.enc = Some(enc);
@@ -223,6 +227,7 @@ impl WinBackend {
 
     fn encode_now(&mut self, ctl: &Control) -> Result<Option<EncodedFrame>> {
         let t0 = Instant::now();
+        let wait_ms = t0.duration_since(self.acquired.0).as_secs_f32() * 1000.0;
         let (vp, enc) = match (self.vp.as_ref(), self.enc.as_mut()) {
             (Some(v), Some(e)) => (v, e),
             _ => return Err(Error::Win32("encoder missing")),
@@ -233,6 +238,7 @@ impl WinBackend {
         if ctl.idr.swap(false, std::sync::atomic::Ordering::Relaxed) {
             enc.force_keyframe();
         }
+        enc.fps = self.fps;
         enc.set_bitrate(ctl.bitrate_kbps.load(std::sync::atomic::Ordering::Relaxed));
         let pts = self.start.elapsed();
         let data = enc.encode(&self.ctx, &vp.nv12, pts, self.fps)?;
@@ -240,7 +246,8 @@ impl WinBackend {
             ctl.idr.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         let encode_ms = t1.elapsed().as_secs_f32() * 1000.0;
-        self.last_encode = Instant::now();
+        // paced from the start of this frame, so the rate is not encode time + interval
+        self.last_encode = t0;
         self.dirty = false;
         Ok(data.map(|data| EncodedFrame {
             keyframe: annexb::is_keyframe(&data),
@@ -250,6 +257,8 @@ impl WinBackend {
             pts_us: pts.as_micros() as u64,
             capture_ms,
             encode_ms,
+            wait_ms,
+            capture_unix_ms: self.acquired.1,
         }))
     }
 }
@@ -309,6 +318,9 @@ impl Backend for WinBackend {
                     if let Some(tex) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
                         if info.LastPresentTime != 0 || info.AccumulatedFrames > 0 {
                             unsafe { self.ctx.CopyResource(&self.shot, &tex) };
+                            if !self.dirty {
+                                self.acquired = (Instant::now(), crate::host::now_ms());
+                            }
                             self.dirty = true;
                             self.has_frame = true;
                         }
@@ -477,11 +489,61 @@ struct Encoder {
     header: Vec<u8>,
     need_input: u32,
     kbps: u32,
+    fps: u32,
     staging: Option<ID3D11Texture2D>,
     dev: ID3D11Device,
     /// An output was dropped: the next frame must be an IDR.
     pub needs_idr: bool,
     _mgr: Option<IMFDXGIDeviceManager>,
+}
+
+fn get_u32(c: &ICodecAPI, k: &GUID) -> Option<u32> {
+    unsafe {
+        let v = c.GetValue(k).ok()?;
+        let d = &v.Anonymous.Anonymous;
+        Some(d.Anonymous.ulVal)
+    }
+}
+
+/// Rate control for a low-latency stream: constant bit rate with a one-frame buffer, no periodic keyframes
+/// (the transport asks for them), no temporal layers, no B-frames.
+fn apply_rate_control(codec: Option<&ICodecAPI>, kbps: u32, fps: u32) {
+    let Some(c) = codec else { return };
+    let set = |k: &GUID, v: VARIANT| unsafe {
+        let _ = c.SetValue(k, &v);
+    };
+    let bps = kbps.max(100) * 1000;
+    set(&CODECAPI_AVLowLatencyMode, var_bool(true));
+    set(&CODECAPI_AVEncCommonRealTime, var_u32(1u32));
+    set(&CODECAPI_AVEncCommonRateControlMode, var_u32(0u32)); // CBR
+    set(&CODECAPI_AVEncCommonMeanBitRate, var_u32(bps));
+    set(&CODECAPI_AVEncCommonMaxBitRate, var_u32(bps));
+    // video buffering verifier: about one and a half frames, so no frame is much bigger than the average
+    set(
+        &CODECAPI_AVEncCommonBufferSize,
+        var_u32((bps / fps.max(1)).max(8_000) * 3 / 2),
+    );
+    set(&CODECAPI_AVEncMPVDefaultBPictureCount, var_u32(0u32));
+    set(&CODECAPI_AVEncMPVGOPSize, var_u32(u32::MAX)); // IDRs only on request
+    set(&CODECAPI_AVEncVideoTemporalLayerCount, var_u32(1u32));
+    set(&CODECAPI_AVEncCommonQualityVsSpeed, var_u32(30u32));
+}
+
+/// What the encoder reports for the settings above (for logs).
+fn rate_control_readback(codec: Option<&ICodecAPI>) -> String {
+    let Some(c) = codec else {
+        return "no ICodecAPI".into();
+    };
+    let g = |k: &GUID| get_u32(c, k).map_or("?".to_string(), |v| v.to_string());
+    format!(
+        "rc={} mean={} max={} buf={} gop={} layers={}",
+        g(&CODECAPI_AVEncCommonRateControlMode),
+        g(&CODECAPI_AVEncCommonMeanBitRate),
+        g(&CODECAPI_AVEncCommonMaxBitRate),
+        g(&CODECAPI_AVEncCommonBufferSize),
+        g(&CODECAPI_AVEncMPVGOPSize),
+        g(&CODECAPI_AVEncVideoTemporalLayerCount),
+    )
 }
 
 fn set_u32(a: &IMFAttributes, k: &GUID, v: u32) {
@@ -625,18 +687,7 @@ impl Encoder {
                 }
             }
             let codec: Option<ICodecAPI> = mft.cast().ok();
-            if let Some(c) = &codec {
-                let set = |k: &GUID, v: VARIANT| {
-                    let _ = c.SetValue(k, &v);
-                };
-                set(&CODECAPI_AVLowLatencyMode, var_bool(true));
-                set(&CODECAPI_AVEncCommonRealTime, var_u32(1u32));
-                set(&CODECAPI_AVEncCommonRateControlMode, var_u32(0u32)); // CBR
-                set(&CODECAPI_AVEncCommonMeanBitRate, var_u32(kbps * 1000));
-                set(&CODECAPI_AVEncMPVDefaultBPictureCount, var_u32(0u32));
-                set(&CODECAPI_AVEncMPVGOPSize, var_u32(fps.max(1) * 20));
-                set(&CODECAPI_AVEncCommonQualityVsSpeed, var_u32(30u32));
-            }
+            apply_rate_control(codec.as_ref(), kbps, fps);
             // types: output first (the encoder derives its input from it)
             let mut done = false;
             for (profile, color) in [(77u32, true), (77, false), (66, false), (0, false)] {
@@ -660,6 +711,8 @@ impl Encoder {
             if !input_ok {
                 return Err(Error::Protocol(format!("{name}: NV12 input refused")));
             }
+            // some encoders reset these when the output type is set: apply again, then read back
+            apply_rate_control(codec.as_ref(), kbps, fps);
             let _ = mft.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
@@ -697,6 +750,7 @@ impl Encoder {
                 header,
                 need_input: 0,
                 kbps,
+                fps,
                 staging: None,
                 dev: dev.clone(),
                 needs_idr: false,
@@ -720,7 +774,13 @@ impl Encoder {
         self.kbps = kbps;
         if let Some(c) = &self.codec {
             unsafe {
-                let _ = c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &var_u32(kbps * 1000));
+                let bps = kbps * 1000;
+                let _ = c.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &var_u32(bps));
+                let _ = c.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &var_u32(bps));
+                let _ = c.SetValue(
+                    &CODECAPI_AVEncCommonBufferSize,
+                    &var_u32((bps / self.fps.max(1)).max(8_000) * 3 / 2),
+                );
             }
         }
     }

@@ -54,6 +54,9 @@ struct Live {
     permission: Permission,
     color: Option<String>,
     texture: Option<TextureHandle>,
+    /// NV12 pictures drawn by a shader; `nv12_shown` says the newest picture is one of those.
+    surface: crate::nv12_gl::Nv12Surface,
+    nv12_shown: bool,
     frame_size: [usize; 2],
     latency: Option<u32>,
     /// (window start, count in window, rate of the last full window): pictures decoded, pictures shown, bytes.
@@ -243,6 +246,8 @@ impl Viewer {
                             permission: Permission::ViewOnly,
                             color: None,
                             texture: None,
+                            surface: Default::default(),
+                            nv12_shown: false,
                             frame_size: [0, 0],
                             latency: None,
                             decoded: (Instant::now(), 0, 0.0),
@@ -360,6 +365,12 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
         l.decoded = (Instant::now(), 0, l.decoded.1 as f32 / s);
         l.shown = (Instant::now(), 0, l.shown.1 as f32 / s);
         l.kbps = (Instant::now(), 0, l.kbps.1 as f32 * 8.0 / 1000.0 / s);
+        if std::env::var_os("KEYMATE_REMOTE_STATS").is_some() {
+            eprintln!(
+                "viewer: {:.1} fps shown, {:.1} decoded, {:.0} kbit/s, picture {}x{}, h264 {}, host v{}, view {:?}",
+                l.shown.2, l.decoded.2, l.kbps.2, l.frame_size[0], l.frame_size[1], l.h264.is_some(), l.host_version, l.view_sent.map(|v| v.0)
+            );
+        }
     }
     let mut leave = false;
     egui::TopBottomPanel::bottom("remote-viewer-status").show(ctx, |ui| {
@@ -410,7 +421,7 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
         .frame(egui::Frame::NONE.fill(Color32::from_gray(16)))
         .show(ctx, |ui| {
             let avail = ui.available_rect_before_wrap();
-            let Some(tex) = &l.texture else {
+            if !l.nv12_shown && l.texture.is_none() {
                 ui.centered_and_justified(|ui| {
                     ui.label(if l.host.is_some() {
                         "Waiting for the first picture…"
@@ -419,18 +430,28 @@ fn live_ui(ctx: &egui::Context, l: &mut Live) -> Option<String> {
                     })
                 });
                 return;
-            };
+            }
             let [fw, fh] = l.frame_size;
             let scale = (avail.width() / fw as f32).min(avail.height() / fh as f32);
             let size = egui::vec2(fw as f32 * scale, fh as f32 * scale);
             let rect = egui::Rect::from_center_size(avail.center(), size);
             let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-            ui.painter().image(
-                tex.id(),
-                rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
+            if l.nv12_shown {
+                let surface = l.surface.clone();
+                ui.painter().add(egui::PaintCallback {
+                    rect,
+                    callback: std::sync::Arc::new(eframe::egui_glow::CallbackFn::new(
+                        move |_, painter| surface.paint(painter.gl()),
+                    )),
+                });
+            } else if let Some(tex) = &l.texture {
+                ui.painter().image(
+                    tex.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
             if std::mem::take(&mut l.fresh) {
                 l.shown.1 += 1;
             }
@@ -548,6 +569,7 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
                         std::sync::Arc::new(move || {
                             let _ = input.request_keyframe();
                         }),
+                        std::env::var_os("KEYMATE_REMOTE_CPU_CONVERT").is_none(),
                     )
                 });
                 p.push(data, keyframe, capture_ms);
@@ -563,9 +585,28 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
         }
     }
     if let Some(d) = l.h264.as_ref().and_then(|p| p.take()) {
-        latest = Some(d.image);
         l.decoded.1 += 1;
         l.kbps.1 += d.bytes;
+        match d.pixels {
+            crate::decode::Pixels::Image(img) => {
+                latest = Some(img);
+                l.nv12_shown = false;
+            }
+            crate::decode::Pixels::Nv12(n) if l.surface.broken() => {
+                latest = Some(egui::ColorImage::from_rgba_premultiplied(
+                    [n.width, n.height],
+                    &n.to_rgba(),
+                ));
+                l.nv12_shown = false;
+            }
+            crate::decode::Pixels::Nv12(n) => {
+                l.frame_size = [n.width, n.height];
+                l.surface.set(n);
+                l.nv12_shown = true;
+                l.fresh = true;
+                latest = None;
+            }
+        }
     }
     if let Some(img) = latest {
         l.frame_size = img.size;

@@ -111,6 +111,13 @@ pub fn host_codecs() -> Vec<Codec> {
     }
 }
 
+/// Longest side the H.264 stream is encoded at until the viewer says otherwise.
+/// A viewer showing the picture larger than this really wants the native size; anything between the default box and
+/// this is encoded at the box (the hardware encoder keeps 60 fps there).
+const NATIVE_VIEW_WIDTH: u32 = 3200;
+const NATIVE_VIEW_HEIGHT: u32 = 1900;
+const DEFAULT_BOX: u32 = 2560;
+
 /// Hardware H.264: GPU screen capture straight into the platform encoder ([`crate::h264`]).
 pub struct H264Source {
     stream: crate::h264::H264Stream,
@@ -122,8 +129,9 @@ impl H264Source {
     pub fn new(s: &VideoSettings) -> Result<H264Source> {
         let stream = crate::h264::H264Stream::start(crate::h264::H264Config {
             source: capture::virtual_screen(),
-            width: 0,
-            height: 0,
+            // until the viewer reports its view size: at most 2560 wide (1440p), not a 4K or 5K desktop
+            width: DEFAULT_BOX,
+            height: DEFAULT_BOX,
             fps: s.fps.clamp(1, 120),
             bitrate_kbps: s.bitrate_kbps.max(500),
         })?;
@@ -155,7 +163,11 @@ impl VideoSource for H264Source {
                     keyframe: f.keyframe,
                     width: f.width as u16,
                     height: f.height as u16,
-                    capture_ms: now_ms().saturating_sub(f.encode_ms as u64),
+                    capture_ms: if f.capture_unix_ms != 0 {
+                        f.capture_unix_ms
+                    } else {
+                        now_ms().saturating_sub(f.encode_ms as u64)
+                    },
                     data: f.data,
                 }))
             }
@@ -184,7 +196,16 @@ impl VideoSource for H264Source {
     }
 
     fn set_view_size(&mut self, width: u32, height: u32) {
-        self.stream.set_size(width, height);
+        // the viewer's picture size: encode that (never below 960x540); a viewer showing more than the default
+        // box wants the native size
+        if width > NATIVE_VIEW_WIDTH || height > NATIVE_VIEW_HEIGHT {
+            self.stream.set_size(0, 0);
+        } else {
+            self.stream.set_size(
+                width.clamp(960, DEFAULT_BOX),
+                height.clamp(540, DEFAULT_BOX),
+            );
+        }
     }
 
     fn screen(&self) -> ScreenRect {

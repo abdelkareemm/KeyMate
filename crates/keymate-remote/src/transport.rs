@@ -192,7 +192,7 @@ impl Congestion {
         let rtt = self.min_rtt_ms.max(5.0) / 1000.0;
         // two frames at the target, or what the link carries during one round trip plus ~60 ms of queue
         let floor = (self.target_kbps * 1000.0 / 8.0 / 15.0 * 2.0).max(64_000.0);
-        (bw * (rtt + 0.06)).max(floor) as u64
+        (bw * (rtt + 0.02)).max(floor) as u64
     }
 
     /// Feeds one report; `dropped` is the host's own count of frames it dropped from its queue so far.
@@ -223,7 +223,7 @@ impl Congestion {
         self.trend_ewma_us = 0.6 * self.trend_ewma_us + 0.4 * r.delay_trend_us as f64;
         let new_drops = dropped > self.last_dropped;
         self.last_dropped = dropped;
-        let overuse = self.trend_ewma_us > 4000.0 || new_drops;
+        let overuse = self.trend_ewma_us > 2500.0 || new_drops;
         if overuse {
             if now >= self.hold_until {
                 let base = if self.rate_kbps > 0.0 {
@@ -231,12 +231,12 @@ impl Congestion {
                 } else {
                     self.target_kbps
                 };
-                self.target_kbps = (base * 0.85).min(self.target_kbps).max(self.min_kbps);
+                self.target_kbps = (base * 0.8).min(self.target_kbps).max(self.min_kbps);
                 self.hold_until = now + Duration::from_millis(250);
             }
         } else if now >= self.hold_until {
             // grow while the viewer keeps up with what we send; never far beyond what was seen delivered
-            let ceiling = (self.peak_kbps * 1.5 + 1500.0).min(self.max_kbps);
+            let ceiling = (self.peak_kbps * 1.1 + 800.0).min(self.max_kbps);
             if self.target_kbps < ceiling {
                 self.target_kbps = (self.target_kbps * 1.06).min(ceiling);
             }

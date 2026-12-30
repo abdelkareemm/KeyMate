@@ -112,6 +112,7 @@ extern "C" {
     static kVTCompressionPropertyKey_AverageBitRate: CFTypeRef;
     static kVTCompressionPropertyKey_DataRateLimits: CFTypeRef;
     static kVTCompressionPropertyKey_ExpectedFrameRate: CFTypeRef;
+    static kVTCompressionPropertyKey_MaxFrameDelayCount: CFTypeRef;
     static kVTCompressionPropertyKey_MaxKeyFrameInterval: CFTypeRef;
     static kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: CFTypeRef;
     static kVTProfileLevel_H264_Main_AutoLevel: CFTypeRef;
@@ -371,6 +372,12 @@ impl Encoder {
                 kVTCompressionPropertyKey_ExpectedFrameRate,
                 cf_i32(fps as i32).0,
             );
+            // Emit every frame as soon as it is encoded: no look-ahead delay.
+            vt_set(
+                session.0,
+                kVTCompressionPropertyKey_MaxFrameDelayCount,
+                cf_i32(0).0,
+            );
             // Keyframes only on request (plus one every 20 s as a safety net).
             vt_set(
                 session.0,
@@ -406,9 +413,9 @@ impl Encoder {
                 kVTCompressionPropertyKey_AverageBitRate,
                 cf_i32(bps).0,
             );
-            // Hard cap: at most 1.5x the average over any second.
-            let bytes = cf_i32(bps / 8 * 3 / 2);
-            let secs = cf_f64(1.0);
+            // Hard cap: at most 1.15x the average over any half second (keeps the stream near the target).
+            let bytes = cf_i32(bps / 8 * 23 / 40);
+            let secs = cf_f64(0.5);
             let items = [bytes.0, secs.0];
             let arr = Cf(CFArrayCreate(
                 ptr::null(),
@@ -769,6 +776,8 @@ impl Backend for MacBackend {
             pts_us,
             capture_ms,
             encode_ms: e0.elapsed().as_secs_f32() * 1000.0,
+            wait_ms: 0.0,
+            capture_unix_ms: crate::host::now_ms(),
         }))
     }
 }

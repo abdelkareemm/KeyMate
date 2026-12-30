@@ -23,6 +23,7 @@ pub mod decode;
 pub mod h264;
 pub mod host;
 pub mod keys;
+pub mod nv12_gl;
 pub mod proto;
 pub mod relay;
 pub mod transport;

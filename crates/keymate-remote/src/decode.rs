@@ -14,12 +14,46 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
+/// A decoded NV12 picture as the decoder left it: a luma plane of `rows` rows of `pitch` bytes, then the
+/// interleaved half-height chroma plane. Left unconverted so the viewer can do that on the GPU.
+pub struct Nv12 {
+    pub width: usize,
+    pub height: usize,
+    pub pitch: usize,
+    pub rows: usize,
+    pub data: Vec<u8>,
+}
+
+impl Nv12 {
+    /// CPU conversion (only for viewers without a usable shader path).
+    pub fn to_rgba(&self) -> Vec<u8> {
+        nv12_to_rgba(
+            &self.data,
+            self.pitch,
+            &self.data[self.pitch * self.rows..],
+            self.pitch,
+            self.width,
+            self.height,
+        )
+    }
+}
+
+/// What a decoder hands over: converted pixels or raw NV12.
+pub enum Frame {
+    Rgba(Picture),
+    Nv12(Nv12),
+}
+
 /// Decodes consecutive payloads of one codec. H.264 keeps state between calls (references, parameter
 /// sets), so its payloads must be fed in order and none may be skipped.
 pub trait VideoDecoder: Send {
     fn name(&self) -> &'static str;
     /// Feeds one payload; returns the pictures that came out (usually 0 or 1).
     fn decode(&mut self, data: &[u8]) -> Result<Vec<Picture>>;
+    /// Like [`VideoDecoder::decode`] but may leave the colour conversion to the caller.
+    fn decode_frames(&mut self, data: &[u8]) -> Result<Vec<Frame>> {
+        Ok(self.decode(data)?.into_iter().map(Frame::Rgba).collect())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,9 +118,17 @@ pub fn h264_available() -> bool {
 
 /// A decoded H.264 picture ready for upload.
 pub struct Decoded {
-    pub image: eframe::egui::ColorImage,
+    pub pixels: Pixels,
     pub bytes: usize,
     pub capture_ms: u64,
+    /// Milliseconds the decoder needed for this access unit.
+    pub decode_ms: f32,
+}
+
+/// A picture ready for the screen.
+pub enum Pixels {
+    Image(eframe::egui::ColorImage),
+    Nv12(Nv12),
 }
 
 struct Unit {
@@ -104,9 +146,11 @@ pub struct H264Pipeline {
 }
 
 impl H264Pipeline {
+    /// `raw_nv12`: hand NV12 pictures to the UI unconverted (it draws them with a shader).
     pub fn new(
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
         want_key: std::sync::Arc<dyn Fn() + Send + Sync>,
+        raw_nv12: bool,
     ) -> H264Pipeline {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Unit>(256);
         let out = std::sync::Arc::new(std::sync::Mutex::new(None::<Decoded>));
@@ -127,6 +171,7 @@ impl H264Pipeline {
                         need_key = false;
                     }
                     let mut newest = None;
+                    let t_dec = std::time::Instant::now();
                     for u in batch {
                         if need_key && !u.keyframe {
                             continue;
@@ -135,7 +180,7 @@ impl H264Pipeline {
                             dec = new_h264().ok();
                         }
                         let Some(d) = dec.as_mut() else { continue };
-                        match d.decode(&u.data) {
+                        match d.decode_frames(&u.data) {
                             Ok(mut pics) => {
                                 if let Some(p) = pics.pop() {
                                     newest = Some((u.data.len(), u.capture_ms, p));
@@ -149,14 +194,26 @@ impl H264Pipeline {
                         }
                     }
                     if let Some((bytes, capture_ms, p)) = newest {
-                        let image = eframe::egui::ColorImage::from_rgba_premultiplied(
-                            [p.width, p.height],
-                            &p.rgba,
-                        );
+                        let pixels = match p {
+                            Frame::Nv12(n) if raw_nv12 => Pixels::Nv12(n),
+                            Frame::Nv12(n) => {
+                                Pixels::Image(eframe::egui::ColorImage::from_rgba_premultiplied(
+                                    [n.width, n.height],
+                                    &n.to_rgba(),
+                                ))
+                            }
+                            Frame::Rgba(p) => {
+                                Pixels::Image(eframe::egui::ColorImage::from_rgba_premultiplied(
+                                    [p.width, p.height],
+                                    &p.rgba,
+                                ))
+                            }
+                        };
                         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Decoded {
-                            image,
+                            pixels,
                             bytes,
                             capture_ms,
+                            decode_ms: t_dec.elapsed().as_secs_f32() * 1000.0,
                         });
                         wake();
                     }
@@ -251,7 +308,7 @@ pub fn nv12_to_rgba(
 
 #[cfg(windows)]
 mod mf {
-    use super::{nv12_to_rgba, Picture, VideoDecoder};
+    use super::{Frame, Nv12, Picture, VideoDecoder};
     use crate::{Error, Result};
     use windows::core::Interface;
     use windows::Win32::Foundation::HMODULE;
@@ -429,7 +486,7 @@ mod mf {
             }
         }
 
-        unsafe fn read_sample(&mut self, sample: &IMFSample) -> Result<Picture> {
+        unsafe fn read_sample(&mut self, sample: &IMFSample) -> Result<Nv12> {
             // SAFETY: buffers are locked/mapped for the duration of the copy only.
             unsafe {
                 let buf = sample
@@ -474,10 +531,12 @@ mod mf {
                         let rows = desc.Height as usize;
                         let all =
                             std::slice::from_raw_parts(m.pData as *const u8, pitch * rows * 3 / 2);
-                        let pic = Picture {
+                        let pic = Nv12 {
                             width: w,
                             height: h,
-                            rgba: nv12_to_rgba(all, pitch, &all[pitch * rows..], pitch, w, h),
+                            pitch,
+                            rows,
+                            data: all.to_vec(),
                         };
                         ctx.Unmap(st, 0);
                         return Ok(pic);
@@ -502,10 +561,12 @@ mod mf {
                     let need = pitch * rows * 3 / 2;
                     let r = if need <= cur as usize {
                         let all = std::slice::from_raw_parts(p, need);
-                        Ok(Picture {
+                        Ok(Nv12 {
                             width: w,
                             height: h,
-                            rgba: nv12_to_rgba(all, pitch, &all[pitch * rows..], pitch, w, h),
+                            pitch,
+                            rows,
+                            data: all.to_vec(),
                         })
                     } else {
                         Err(Error::Protocol("H.264 decoder: short output buffer".into()))
@@ -519,10 +580,12 @@ mod mf {
                 let len = buf.GetCurrentLength().unwrap_or(0) as usize;
                 let rows = (len * 2 / 3 / pitch.max(1)).max(h);
                 let all = std::slice::from_raw_parts(p, pitch * rows * 3 / 2);
-                let pic = Picture {
+                let pic = Nv12 {
                     width: w,
                     height: h,
-                    rgba: nv12_to_rgba(all, pitch, &all[pitch * rows..], pitch, w, h),
+                    pitch,
+                    rows,
+                    data: all.to_vec(),
                 };
                 let _ = b2d.Unlock2D();
                 Ok(pic)
@@ -540,6 +603,21 @@ mod mf {
         }
 
         fn decode(&mut self, data: &[u8]) -> Result<Vec<Picture>> {
+            Ok(self
+                .decode_frames(data)?
+                .into_iter()
+                .map(|f| match f {
+                    Frame::Nv12(n) => Picture {
+                        width: n.width,
+                        height: n.height,
+                        rgba: n.to_rgba(),
+                    },
+                    Frame::Rgba(p) => p,
+                })
+                .collect())
+        }
+
+        fn decode_frames(&mut self, data: &[u8]) -> Result<Vec<Frame>> {
             // SAFETY: COM calls on owned objects; the sample owns its buffer.
             unsafe {
                 let buf = MFCreateMemoryBuffer(data.len() as u32).map_err(|x| e("buffer", x))?;
@@ -579,7 +657,7 @@ mod mf {
                     match r {
                         Ok(()) => {
                             if let Some(s) = got {
-                                out.push(self.read_sample(&s)?);
+                                out.push(Frame::Nv12(self.read_sample(&s)?));
                             }
                         }
                         Err(err) if err.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
@@ -1043,6 +1121,7 @@ mod tests {
             std::sync::Arc::new(move || {
                 k.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }),
+            false,
         );
         for (n, au) in access_units(stream).into_iter().enumerate() {
             p.push(au, n % 10 == 0, n as u64);
@@ -1059,7 +1138,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let d = last.expect("a picture");
-        assert_eq!(d.image.size, [640, 360]);
+        let Pixels::Image(img) = &d.pixels else {
+            panic!("converted picture expected")
+        };
+        assert_eq!(img.size, [640, 360]);
         assert_eq!(key.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(woke.load(std::sync::atomic::Ordering::SeqCst) >= 1);
     }

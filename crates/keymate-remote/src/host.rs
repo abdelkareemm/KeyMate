@@ -83,7 +83,7 @@ impl Default for HostConfig {
             fps: 30,
             jpeg_quality: 70,
             start_bitrate_kbps: 6000,
-            max_bitrate_kbps: 30_000,
+            max_bitrate_kbps: 25_000,
             video: None,
             host_name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "KeyMate".into()),
             invite_ttl: Duration::from_secs(600),

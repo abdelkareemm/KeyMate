@@ -63,9 +63,13 @@ pub struct EncodedFrame {
     pub height: u32,
     /// Microseconds since the stream started (capture time).
     pub pts_us: u64,
-    /// Milliseconds spent in capture plus colour conversion, and in the encoder, for this frame.
+    /// Milliseconds spent in colour conversion / scaling, and in the encoder, for this frame.
     pub capture_ms: f32,
     pub encode_ms: f32,
+    /// Milliseconds the captured picture waited for its encode slot (frame pacing) before conversion.
+    pub wait_ms: f32,
+    /// Host Unix milliseconds when capture handed the picture over.
+    pub capture_unix_ms: u64,
 }
 
 /// Running averages, refreshed about once a second.
@@ -75,7 +79,21 @@ pub struct H264Stats {
     pub kbps: f32,
     pub capture_ms: f32,
     pub encode_ms: f32,
+    pub wait_ms: f32,
 }
+
+/// The newest [`H264Stats`] of any running stream in this process (benchmarks and logs read it).
+pub fn last_stats() -> H264Stats {
+    lock(&LAST_STATS).clone()
+}
+
+static LAST_STATS: Mutex<H264Stats> = Mutex::new(H264Stats {
+    fps: 0.0,
+    kbps: 0.0,
+    capture_ms: 0.0,
+    encode_ms: 0.0,
+    wait_ms: 0.0,
+});
 
 /// Settings shared with the worker thread.
 pub(crate) struct Control {
@@ -258,7 +276,7 @@ fn worker(
             return;
         }
     };
-    let mut window = (Instant::now(), 0u32, 0usize, 0f32, 0f32);
+    let mut window = (Instant::now(), 0u32, 0usize, 0f32, 0f32, 0f32);
     while !ctl.stop.load(Ordering::Relaxed) {
         match backend.poll(&ctl, Duration::from_millis(50)) {
             Ok(Some(f)) => {
@@ -266,6 +284,7 @@ fn worker(
                 window.2 += f.data.len();
                 window.3 += f.capture_ms;
                 window.4 += f.encode_ms;
+                window.5 += f.wait_ms;
                 match tx.try_send(f) {
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
@@ -298,13 +317,16 @@ fn worker(
         let el = window.0.elapsed().as_secs_f32();
         if el >= 1.0 {
             let n = window.1.max(1) as f32;
-            *lock(&stats) = H264Stats {
+            let st = H264Stats {
                 fps: window.1 as f32 / el,
                 kbps: window.2 as f32 * 8.0 / 1000.0 / el,
                 capture_ms: window.3 / n,
                 encode_ms: window.4 / n,
+                wait_ms: window.5 / n,
             };
-            window = (Instant::now(), 0, 0, 0.0, 0.0);
+            *lock(&LAST_STATS) = st.clone();
+            *lock(&stats) = st;
+            window = (Instant::now(), 0, 0, 0.0, 0.0, 0.0);
         }
     }
 }
