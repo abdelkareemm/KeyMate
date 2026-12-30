@@ -1594,12 +1594,6 @@ mod imp {
 mod capture {
     //! GDI screen capture for seats.
     use keymate_ipc::seat::SeatRect;
-    #[cfg(windows)]
-    use windows_sys::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT,
-        DIB_RGB_COLORS, SRCCOPY,
-    };
 
     /// Intersects `r` with the virtual screen.
     pub fn clip(r: SeatRect, vx: i32, vy: i32, vw: i32, vh: i32) -> Option<SeatRect> {
@@ -1615,32 +1609,96 @@ mod capture {
         })
     }
 
-    /// Box-filter downscale of BGRA rows to RGB at `ow` × `oh`.
+    /// Box-filter downscale of BGRA rows to RGB at `ow` x `oh`.
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn scale_to_rgb(bgra: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
         let mut out = vec![0u8; ow * oh * 3];
-        for oy in 0..oh {
+        scale_rows(bgra, w, h, ow, oh, 0, &mut out);
+        out
+    }
+
+    /// Same result as [`scale_to_rgb`], split over the available cores when the image is big.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn scale_to_rgb_par(bgra: &[u8], w: usize, h: usize, ow: usize, oh: usize) -> Vec<u8> {
+        let mut out = vec![0u8; ow * oh * 3];
+        let threads = if w * h < 400_000 {
+            1
+        } else {
+            std::thread::available_parallelism()
+                .map_or(4, |n| n.get())
+                .clamp(1, 8)
+        };
+        if threads == 1 || oh < threads * 2 {
+            scale_rows(bgra, w, h, ow, oh, 0, &mut out);
+            return out;
+        }
+        let per = oh.div_ceil(threads);
+        std::thread::scope(|sc| {
+            for (i, chunk) in out.chunks_mut(per * ow * 3).enumerate() {
+                sc.spawn(move || scale_rows(bgra, w, h, ow, oh, i * per, chunk));
+            }
+        });
+        out
+    }
+
+    /// Fills `out` with output rows starting at `oy0`.
+    fn scale_rows(
+        bgra: &[u8],
+        w: usize,
+        h: usize,
+        ow: usize,
+        oh: usize,
+        oy0: usize,
+        out: &mut [u8],
+    ) {
+        if ow == w && oh == h {
+            // no scaling: just BGRA -> RGB
+            for (row, o) in out.chunks_exact_mut(w * 3).enumerate() {
+                let src = &bgra[(oy0 + row) * w * 4..][..w * 4];
+                for (px, d) in src.chunks_exact(4).zip(o.chunks_exact_mut(3)) {
+                    d[0] = px[2];
+                    d[1] = px[1];
+                    d[2] = px[0];
+                }
+            }
+            return;
+        }
+        // column spans do not depend on the row
+        let spans: Vec<(usize, usize)> = (0..ow)
+            .map(|ox| {
+                let x0 = ox * w / ow;
+                (x0, ((ox + 1) * w / ow).max(x0 + 1).min(w))
+            })
+            .collect();
+        let mut acc = vec![0u32; w * 3];
+        for (row, o) in out.chunks_exact_mut(ow * 3).enumerate() {
+            let oy = oy0 + row;
             let y0 = oy * h / oh;
             let y1 = ((oy + 1) * h / oh).max(y0 + 1).min(h);
-            for ox in 0..ow {
-                let x0 = ox * w / ow;
-                let x1 = ((ox + 1) * w / ow).max(x0 + 1).min(w);
-                let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
-                for y in y0..y1 {
-                    let row = &bgra[y * w * 4..];
-                    for x in x0..x1 {
-                        b += u32::from(row[x * 4]);
-                        g += u32::from(row[x * 4 + 1]);
-                        r += u32::from(row[x * 4 + 2]);
-                        n += 1;
-                    }
+            // sum the source rows of this output row per column first, then box over the columns
+            acc.fill(0);
+            for y in y0..y1 {
+                let src = &bgra[y * w * 4..][..w * 4];
+                for (px, a) in src.chunks_exact(4).zip(acc.chunks_exact_mut(3)) {
+                    a[0] += u32::from(px[2]);
+                    a[1] += u32::from(px[1]);
+                    a[2] += u32::from(px[0]);
                 }
-                let o = (oy * ow + ox) * 3;
-                out[o] = (r / n) as u8;
-                out[o + 1] = (g / n) as u8;
-                out[o + 2] = (b / n) as u8;
+            }
+            let rows = (y1 - y0) as u32;
+            for (d, &(x0, x1)) in o.chunks_exact_mut(3).zip(&spans) {
+                let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+                for a in acc[x0 * 3..x1 * 3].chunks_exact(3) {
+                    r += a[0];
+                    g += a[1];
+                    b += a[2];
+                }
+                let n = rows * (x1 - x0) as u32;
+                d[0] = (r / n) as u8;
+                d[1] = (g / n) as u8;
+                d[2] = (b / n) as u8;
             }
         }
-        out
     }
 
     pub fn encode_png(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
@@ -1684,22 +1742,124 @@ mod capture {
             bottom: r.y + r.height,
         })
         .map_err(|e| e.to_string())?;
+        let max_w = (max_width as usize).clamp(64, 8192);
+        let (ow, oh) = if w > max_w {
+            (max_w, (h * max_w / w).max(1))
+        } else {
+            (w, h)
+        };
         #[cfg(windows)]
-        let mut bgra = vec![0u8; w * h * 4];
-        #[cfg(windows)]
-        // SAFETY: standard GDI capture; every handle is checked and released, and GetDIBits writes at most
-        // w*h*4 bytes into `bgra` (32 bpp, top-down, `h` rows).
-        unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            if screen.is_null() {
-                return Err("the screen could not be captured".into());
+        let rgb = win_grab::grab(&r, ow, oh)?;
+        #[cfg(not(windows))]
+        let rgb = scale_to_rgb(&bgra, w, h, ow, oh);
+        let png = encode_png(&rgb, ow as u32, oh as u32)?;
+        Ok((png, r, ow as u32, oh as u32))
+    }
+
+    /// GDI capture into a reused DIB section (no per-call bitmap, no GetDIBits copy), scaled on all cores.
+    #[cfg(windows)]
+    mod win_grab {
+        use super::{scale_to_rgb_par, SeatRect};
+        use std::sync::Mutex;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+            SelectObject, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC,
+            SRCCOPY,
+        };
+
+        struct Surface {
+            dc: HDC,
+            bmp: HBITMAP,
+            old: HANDLE,
+            bits: *mut u8,
+            w: i32,
+            h: i32,
+        }
+        // SAFETY: the handles are only used while holding the SURFACE mutex.
+        unsafe impl Send for Surface {}
+
+        impl Surface {
+            fn new(w: i32, h: i32) -> Option<Surface> {
+                // SAFETY: plain GDI object creation; failures are checked and everything is released.
+                unsafe {
+                    let screen = GetDC(std::ptr::null_mut());
+                    if screen.is_null() {
+                        return None;
+                    }
+                    let dc = CreateCompatibleDC(screen);
+                    ReleaseDC(std::ptr::null_mut(), screen);
+                    if dc.is_null() {
+                        return None;
+                    }
+                    let mut bi: BITMAPINFO = std::mem::zeroed();
+                    bi.bmiHeader = BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        ..std::mem::zeroed()
+                    };
+                    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+                    let bmp = CreateDIBSection(
+                        dc,
+                        &bi,
+                        DIB_RGB_COLORS,
+                        &mut bits,
+                        std::ptr::null_mut(),
+                        0,
+                    );
+                    if bmp.is_null() || bits.is_null() {
+                        DeleteDC(dc);
+                        return None;
+                    }
+                    let old = SelectObject(dc, bmp);
+                    Some(Surface {
+                        dc,
+                        bmp,
+                        old,
+                        bits: bits.cast(),
+                        w,
+                        h,
+                    })
+                }
             }
-            let mem = CreateCompatibleDC(screen);
-            let bmp = CreateCompatibleBitmap(screen, r.width, r.height);
-            let ok = !mem.is_null() && !bmp.is_null() && {
-                let old = SelectObject(mem, bmp);
+        }
+
+        impl Drop for Surface {
+            fn drop(&mut self) {
+                // SAFETY: handles created in `new`, released once.
+                unsafe {
+                    SelectObject(self.dc, self.old);
+                    DeleteObject(self.bmp);
+                    DeleteDC(self.dc);
+                }
+            }
+        }
+
+        static SURFACE: Mutex<Option<Surface>> = Mutex::new(None);
+
+        /// Copies `r` from the screen and returns it box-scaled to `ow` x `oh` RGB.
+        pub fn grab(r: &SeatRect, ow: usize, oh: usize) -> Result<Vec<u8>, String> {
+            let mut guard = SURFACE.lock().unwrap_or_else(|e| e.into_inner());
+            if guard
+                .as_ref()
+                .is_none_or(|s| s.w != r.width || s.h != r.height)
+            {
+                *guard = None; // free the old size first
+                *guard = Surface::new(r.width, r.height);
+            }
+            let sf = guard.as_ref().ok_or("the screen could not be captured")?;
+            // SAFETY: the DIB section holds w*h 32-bit pixels at `bits` for as long as the surface lives (we hold
+            // the mutex), and the screen DC is released right after the copy.
+            unsafe {
+                let screen = GetDC(std::ptr::null_mut());
+                if screen.is_null() {
+                    return Err("the screen could not be captured".into());
+                }
                 let blt = BitBlt(
-                    mem,
+                    sf.dc,
                     0,
                     0,
                     r.width,
@@ -1709,47 +1869,15 @@ mod capture {
                     r.y,
                     SRCCOPY | CAPTUREBLT,
                 );
-                SelectObject(mem, old);
-                let mut bi: BITMAPINFO = std::mem::zeroed();
-                bi.bmiHeader = BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: r.width,
-                    biHeight: -r.height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    ..std::mem::zeroed()
-                };
-                blt != 0
-                    && GetDIBits(
-                        mem,
-                        bmp,
-                        0,
-                        r.height as u32,
-                        bgra.as_mut_ptr().cast(),
-                        &mut bi,
-                        DIB_RGB_COLORS,
-                    ) != 0
-            };
-            if !bmp.is_null() {
-                DeleteObject(bmp);
-            }
-            if !mem.is_null() {
-                DeleteDC(mem);
-            }
-            ReleaseDC(std::ptr::null_mut(), screen);
-            if !ok {
-                return Err("the screen could not be captured".into());
+                ReleaseDC(std::ptr::null_mut(), screen);
+                if blt == 0 {
+                    *guard = None;
+                    return Err("the screen could not be captured".into());
+                }
+                let px = std::slice::from_raw_parts(sf.bits, sf.w as usize * sf.h as usize * 4);
+                Ok(scale_to_rgb_par(px, sf.w as usize, sf.h as usize, ow, oh))
             }
         }
-        let max_w = (max_width as usize).clamp(64, 8192);
-        let (ow, oh) = if w > max_w {
-            (max_w, (h * max_w / w).max(1))
-        } else {
-            (w, h)
-        };
-        let rgb = scale_to_rgb(&bgra, w, h, ow, oh);
-        let png = encode_png(&rgb, ow as u32, oh as u32)?;
-        Ok((png, r, ow as u32, oh as u32))
     }
 
     #[cfg(test)]
