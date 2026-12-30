@@ -12,18 +12,18 @@ Measured on the development PC (3840x2400 screen, 30 iterations, milliseconds, p
 
 | step | before | after |
 |---|---:|---:|
-| status | 0.98 / 1.41 | 1.45 / 1.68 |
-| move | 1.45 / 1.83 | 2.38 / 3.27 |
-| click at x, y (move, settle, press, release) | 98 / 116 | 23 / 31 |
-| click_element | 5.6 / 6.9 | 4.2 / 11 |
-| type_text, 100 characters | 824 / 861 | 108 / 111 (paced typing, other work) |
-| type_into, 20 characters | 33 / 37 | 18 / 24 |
-| snapshot / find of the test window | 61 / 99, 53 / 68 | 0.7 / 1.1 (cached tree, other work) |
-| batch of 10 moves | 13 / 15 | 11 / 12 |
-| wait_for (true after 50 ms) | 162 / 220 | 131 / 248 |
-| screenshot, window region | 25 / 33 | 25 / 25 |
-| screenshot, full screen 3840x2400 to 1600 wide | 417 / 484 | 155 / 179 |
-| screenshot, full screen at 3840 wide | 658 / 814 | 143 / 182 |
+| status | 1.0 / 1.4 | 0.7 / 0.9 |
+| move | 1.4 / 1.8 | 0.9 / 1.0 |
+| click at x, y (move, settle, press, release) | 98 / 116 | 20 / 22 |
+| click_element | 5.6 / 6.9 | 3.2 / 5.2 |
+| type_text, 100 characters | 824 / 861 | 56 / 79 |
+| type_into, 20 characters | 33 / 37 | 15 / 33 |
+| snapshot / find of the test window | 61 / 99, 53 / 68 | 0.9 / 1.1, 0.9 / 1.1 (cached tree) |
+| batch of 10 moves | 13 / 15 | 13 / 16 |
+| wait_for (true after 50 ms) | 162 / 220 | 87 / 426 (fresh reads, ~21 ms each) |
+| screenshot, window region | 25 / 33 | 8 / 21 |
+| screenshot, full screen 3840x2400 to 1600 wide | 417 / 484 | 76 / 86 |
+| screenshot, full screen at 3840 wide | 658 / 814 | 107 / 112 |
 
 The typing, snapshot and cache rows moved because other work landed in the same period; this section's own
 changes are the click, screenshot, logging and polling rows. Run-to-run noise on a busy PC is large (the machine
@@ -37,6 +37,6 @@ What changed on the seat path:
 - The action log keeps its file open instead of creating the directory, reading the size and reopening the file
   on every action.
 - A click holds the button 10 ms (was 25) and only waits between the clicks of a double click; the MCP `click`
-  settles 8 ms after moving (was 30); `wait_for` polls from 15 ms up to 60 ms (was 40 up to 250).
+  settles 8 ms after moving (was 30); `wait_for` and `observe` poll with fresh reads (never the tree cache, since not every control raises a UIA change event), 2 ms pauses at first and 5 to 60 ms later (was 40 up to 250 ms). One fresh read of a small window costs about 21 ms in UIA itself, so p50 sits around 80-100 ms with the 50 ms delay.
 - The seat pipe already used one persistent connection with compact JSON and length-prefixed frames; no change
   was needed there. MCP output is flushed once per reply.

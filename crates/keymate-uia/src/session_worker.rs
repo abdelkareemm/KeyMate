@@ -483,10 +483,11 @@ impl Session {
         } else {
             keymate_ui::render_with(&header, &root, &stats, bounds)
         };
-        if finding && matches == 0 && !include_offscreen {
+        if finding && matches == 0 && !include_offscreen && req["no_widen"] != true {
             // nothing on screen: look at the whole window before giving up
             let mut wide = req.clone();
             wide["include_offscreen"] = json!(true);
+            wide["fresh"] = json!(false); // the fetch above is current; only the offscreen filter differs
             return self.snapshot(&wide);
         }
         json!({

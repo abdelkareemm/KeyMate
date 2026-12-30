@@ -63,8 +63,10 @@ fn target_args(a: &Value) -> Value {
             m.insert(k.into(), json!(v));
         }
     }
-    if let Some(v) = a.get("include_offscreen").and_then(Value::as_bool) {
-        m.insert("include_offscreen".into(), json!(v));
+    for k in ["include_offscreen", "bounds", "fresh"] {
+        if let Some(v) = a.get(k).and_then(Value::as_bool) {
+            m.insert(k.into(), json!(v));
+        }
     }
     Value::Object(m)
 }
@@ -100,6 +102,9 @@ impl<S: Seat> Server<S> {
         let v = self.seat.ui(&req)?;
         if v.get("text").is_some() {
             let mut t = target_args(a);
+            if let Some(o) = t.as_object_mut() {
+                o.remove("fresh"); // a one-shot flag, not part of the remembered target
+            }
             if let Some(h) = v.get("hwnd") {
                 t["hwnd"] = h.clone(); // later diffs read the same window
             }
@@ -123,8 +128,11 @@ impl<S: Seat> Server<S> {
         let old = self.last.as_ref().map(|(_, t)| t.clone());
         let limit = int(a, "observe_timeout_ms").unwrap_or(300).clamp(0, 5000) as u64;
         let t0 = Instant::now();
+        // every look is fresh: UIA change events are not raised by every control, so a cached tree could hide the change
+        let mut req = target;
+        req["fresh"] = json!(true);
         loop {
-            match self.snap(&target) {
+            match self.snap(&req) {
                 Ok(v) => {
                     let new = v["text"].as_str().unwrap_or("").to_string();
                     let d = old.as_ref().map(|o| keymate_ui::diff(o, &new));
@@ -145,7 +153,7 @@ impl<S: Seat> Server<S> {
                     }
                 }
             }
-            self.seat.pause_ms(15);
+            self.seat.pause_ms(5);
         }
     }
 
@@ -308,10 +316,17 @@ impl<S: Seat> Server<S> {
         let gone = a.get("gone").and_then(Value::as_bool).unwrap_or(false);
         let timeout = int(a, "timeout_ms").unwrap_or(5000).clamp(0, 60_000) as u64;
         let t0 = Instant::now();
-        let mut interval = 15u64;
+        let mut interval = 2u64; // a look takes ~20 ms: poll tightly at first, then ease off
         let mut last_err = String::new();
+        let mut widen = false; // polls look at what is on screen; one last pass at the deadline looks everywhere
+        let mut last_pass = false;
         loop {
             let mut req = with_op(target_args(a), "snapshot");
+            if !widen {
+                req["no_widen"] = json!(true);
+            }
+            // every poll reads the window again: not every control raises a UIA change event, and a look is cheap
+            req["fresh"] = json!(true);
             req.as_object_mut().map(|m| m.remove("title")); // `title` selects the window; title_contains is the condition
             if let Some(t) = a.get("window_title").and_then(Value::as_str) {
                 req["title"] = json!(t);
@@ -359,6 +374,11 @@ impl<S: Seat> Server<S> {
                 Err(e) => last_err = e,
             }
             if t0.elapsed() >= Duration::from_millis(timeout) {
+                if !last_pass {
+                    last_pass = true;
+                    widen = true;
+                    continue;
+                }
                 return Err(format!(
                     "timed out after {timeout} ms waiting for the condition{}",
                     if last_err.is_empty() {
@@ -368,8 +388,12 @@ impl<S: Seat> Server<S> {
                     }
                 ));
             }
-            self.seat.pause_ms(interval);
-            interval = (interval * 3 / 2).min(60);
+            if interval > 0 {
+                self.seat.pause_ms(interval);
+            }
+            if t0.elapsed() >= Duration::from_millis(400) {
+                interval = (interval * 3 / 2).clamp(5, 60);
+            }
         }
     }
 
@@ -405,6 +429,14 @@ impl<S: Seat> Server<S> {
             };
             if let Some(o) = args.as_object_mut() {
                 o.remove("observe"); // one observation for the whole batch
+                if matches!(tool, "snapshot" | "find") {
+                    for k in ["bounds", "fresh"] {
+                        // batch-level defaults for the reads in it
+                        if let (false, Some(v)) = (o.contains_key(k), a.get(k)) {
+                            o.insert(k.into(), v.clone());
+                        }
+                    }
+                }
             }
             let res = match tool {
                 "" => Err("step has no \"tool\"".to_string()),
@@ -498,11 +530,11 @@ pub(crate) fn tool_defs() -> Vec<Value> {
     vec![
         json!({"name": "snapshot", "title": "Snapshot window as text",
             "description": "FASTEST way to see a window: a compact text accessibility tree (no pixels). Each interactable element has a ref like e12 with role, name, value, state and bounds; use the refs with click_element, type_into, select_option, scroll_to and focus. Invisible, offscreen and empty nodes are pruned. Browsers include the page URL. First call on a Chrome/Edge/Electron window can take ~1 s while the page builds its accessibility tree. Use screenshot only for canvas apps and games.",
-            "inputSchema": schema(target(json!({"max_depth": n("Tree depth cap (default 24)."), "max_nodes": n("Node cap (default 400); raise it for long pages."), "include_offscreen": {"type": "boolean", "description": "Also list scrolled-out items."}})), &[]),
+            "inputSchema": schema(target(json!({"max_depth": n("Tree depth cap (default 24)."), "max_nodes": n("Node cap (default 400); raise it for long pages."), "include_offscreen": {"type": "boolean", "description": "Also list scrolled-out items."}, "bounds": {"type": "boolean", "description": "Print x,y,w,h of each element (default true); false saves tokens when you act by ref."}, "fresh": {"type": "boolean", "description": "Re-read the window instead of using the cached tree (cache is invalidated by UI events and expires after 2.5 s)."}})), &[]),
             "annotations": {"readOnlyHint": true}}),
         json!({"name": "find", "title": "Find elements",
             "description": "Search a window's tree by name text (case-insensitive substring of name or value) and/or role (button, edit, link, checkbox, ...) and return only the matches with refs. Cheaper than snapshot when you know what you want.",
-            "inputSchema": schema(target(json!({"name": {"type": "string"}, "role": {"type": "string"}, "limit": n("Max matches (default 25).")})), &[]),
+            "inputSchema": schema(target(json!({"name": {"type": "string"}, "role": {"type": "string"}, "limit": n("Max matches (default 25)."), "bounds": {"type": "boolean", "description": "Print x,y,w,h of each match (default true)."}, "fresh": {"type": "boolean", "description": "Re-read the window instead of using the cached tree."}})), &[]),
             "annotations": {"readOnlyHint": true}}),
         json!({"name": "click_element", "title": "Click element",
             "description": "Click an element by ref. Uses its Invoke/Toggle/Select/Expand action when it has one (instant, works even when covered); otherwise clicks its centre with your own pointer. Your pointer moves to it either way.",
@@ -524,6 +556,6 @@ pub(crate) fn tool_defs() -> Vec<Value> {
             "inputSchema": schema(target(json!({"name": {"type": "string"}, "role": {"type": "string"}, "gone": {"type": "boolean", "description": "Wait for it to disappear."}, "title_contains": {"type": "string"}, "url_contains": {"type": "string"}, "timeout_ms": n("Default 5000, max 60000.")})), &[])}),
         json!({"name": "batch", "title": "Run several actions in one call",
             "description": "Run a list of steps with no model round trips: each step is {\"tool\": \"click_element\", \"ref\": \"e3\"}, {\"tool\": \"type_into\", \"ref\": \"e5\", \"text\": \"hi\", \"enter\": true}, {\"tool\": \"key\", \"keys\": \"ctrl+l\"}, {\"tool\": \"type_text\", ...}, {\"tool\": \"wait_for\", ...}, {\"tool\": \"wait\", \"ms\": 200}, or any other tool except screenshot. Stops at the first error and reports every step. Refs stay valid across steps unless a step changes the page; take a snapshot first and keep batches to one screen's worth. observe: diff|snapshot appends the screen state at the end. This is the main speed win.",
-            "inputSchema": schema(json!({"steps": {"type": "array", "items": {"type": "object"}, "description": "Steps, each with a \"tool\" and that tool's arguments."}, "continue_on_error": {"type": "boolean"}, "observe": observe}), &["steps"])}),
+            "inputSchema": schema(json!({"steps": {"type": "array", "items": {"type": "object"}, "description": "Steps, each with a \"tool\" and that tool's arguments."}, "continue_on_error": {"type": "boolean"}, "bounds": {"type": "boolean", "description": "Default for the snapshot and find steps: print element bounds (default true)."}, "fresh": {"type": "boolean", "description": "Default for the snapshot and find steps: skip the tree cache."}, "observe": observe}), &["steps"])}),
     ]
 }
