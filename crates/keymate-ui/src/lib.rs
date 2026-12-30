@@ -74,7 +74,8 @@ fn is_structural(n: &Node) -> bool {
     !n.actionable && n.name.is_empty() && n.value.is_none() && STRUCTURAL.contains(&n.role.as_str())
 }
 
-/// Prunes the tree. The root is always kept. Unnamed structural containers are flattened into their parent.
+/// Prunes the tree. The root is always kept. Unnamed structural containers are flattened into their parent, and
+/// runs of adjacent text siblings (per-letter spans, split words) are merged into one text node per row.
 pub fn prune(root: Node, opts: &Options) -> (Node, PruneStats) {
     let mut stats = PruneStats::default();
     let mut budget = opts.max_nodes.max(1);
@@ -82,10 +83,125 @@ pub fn prune(root: Node, opts: &Options) -> (Node, PruneStats) {
         children: Vec::new(),
         ..root.clone()
     };
-    let kids = collect(root.children, &root.name, opts, 1, &mut budget, &mut stats);
+    // the window name already sits in the header line, so nothing is compared against it
+    let kids = collect(root.children, "", opts, 1, &mut budget, &mut stats);
     out.children = kids;
     stats.kept += 1;
     (out, stats)
+}
+
+/// Private-use code points are icon-font glyphs ("\u{f564}"): meaningless as text, costly as tokens.
+fn is_icon_glyph(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
+}
+
+fn strip_icons(s: &mut String) {
+    if s.chars().any(is_icon_glyph) {
+        *s = s.chars().filter(|c| !is_icon_glyph(*c)).collect::<String>();
+        let t = s.trim();
+        if t.len() != s.len() {
+            *s = t.to_string();
+        }
+    }
+}
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Lifts the children of unnamed structural containers and drops invisible nodes (no budget involved).
+fn flatten(nodes: Vec<Node>, opts: &Options, stats: &mut PruneStats, out: &mut Vec<Node>) {
+    for mut n in nodes {
+        if n.offscreen && !opts.include_offscreen {
+            stats.hidden_offscreen += 1;
+            continue;
+        }
+        if (n.rect.w <= 0 || n.rect.h <= 0) && n.role != "window" {
+            continue;
+        }
+        strip_icons(&mut n.name);
+        if let Some(v) = n.value.as_mut() {
+            strip_icons(v);
+        }
+        if is_structural(&n) {
+            flatten(std::mem::take(&mut n.children), opts, stats, out);
+            continue;
+        }
+        out.push(n);
+    }
+}
+
+fn is_plain_text(n: &Node) -> bool {
+    n.role == "text"
+        && !n.actionable
+        && n.children.is_empty()
+        && n.value.is_none()
+        && n.states.is_empty()
+        && !n.name.is_empty()
+}
+
+fn union(a: &Rect, b: &Rect) -> Rect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    Rect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
+}
+
+/// How two plain text nodes join: `Same` (no separator), `Space` (word gap) or `Break` (different row).
+enum Join {
+    Same,
+    Space,
+    Break,
+}
+
+fn join_kind(prev: &Node, next: &Node) -> Join {
+    let (p, q) = (&prev.rect, &next.rect);
+    let row_h = p.h.min(q.h).max(1);
+    if ((q.y + q.h / 2) - (p.y + p.h / 2)).abs() * 2 > row_h || q.x + q.w <= p.x {
+        return Join::Break;
+    }
+    if prev.name.ends_with(char::is_whitespace) || next.name.starts_with(char::is_whitespace) {
+        return Join::Same;
+    }
+    let avg = |n: &Node| n.rect.w as f32 / n.name.chars().count().max(1) as f32;
+    let char_w = (avg(prev) + avg(next)) / 2.0;
+    let gap = (q.x - (p.x + p.w)) as f32;
+    if gap > char_w * 0.45 {
+        Join::Space
+    } else {
+        Join::Same
+    }
+}
+
+/// Merges runs of adjacent plain text siblings into one text node per row, inserting a space at word gaps.
+fn merge_text_runs(nodes: Vec<Node>) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        if is_plain_text(&n) {
+            if let Some(last) = out.last_mut().filter(|l| is_plain_text(l)) {
+                if last.rect == n.rect && last.name == n.name {
+                    continue; // the same element reported twice
+                }
+                match join_kind(last, &n) {
+                    Join::Break => {}
+                    j => {
+                        if matches!(j, Join::Space) {
+                            last.name.push(' ');
+                        }
+                        last.name.push_str(&n.name);
+                        last.rect = union(&last.rect, &n.rect);
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(n);
+    }
+    out
 }
 
 fn collect(
@@ -96,31 +212,15 @@ fn collect(
     budget: &mut usize,
     stats: &mut PruneStats,
 ) -> Vec<Node> {
+    let mut flat = Vec::with_capacity(nodes.len());
+    flatten(nodes, opts, stats, &mut flat);
+    let parent_sq = squash(parent_name);
     let mut out: Vec<Node> = Vec::new();
-    for mut n in nodes {
-        if n.offscreen && !opts.include_offscreen {
-            stats.hidden_offscreen += 1;
-            continue;
-        }
-        if (n.rect.w <= 0 || n.rect.h <= 0) && n.role != "window" {
-            continue;
-        }
-        if is_structural(&n) {
-            // flatten: children move up one level
-            let lifted = collect(
-                std::mem::take(&mut n.children),
-                parent_name,
-                opts,
-                depth,
-                budget,
-                stats,
-            );
-            out.extend(lifted);
-            continue;
-        }
+    for mut n in merge_text_runs(flat) {
+        // a text/image that only repeats its (kept) parent's name adds nothing; text is never dropped otherwise
         let redundant_text = !n.actionable
             && (n.role == "text" || n.role == "image")
-            && (n.name.is_empty() || n.name == parent_name)
+            && (n.name.is_empty() || (!parent_sq.is_empty() && squash(&n.name) == parent_sq))
             && n.value.is_none();
         if redundant_text {
             continue;
@@ -134,8 +234,13 @@ fn collect(
                 continue;
             }
         }
+        // an exact duplicate (same place, same content) is one element reported twice
         if out.last().is_some_and(|p| {
-            p.role == n.role && p.name == n.name && p.value == n.value && !n.actionable
+            p.role == n.role
+                && p.name == n.name
+                && p.value == n.value
+                && p.rect == n.rect
+                && !n.actionable
         }) {
             continue;
         }
@@ -215,6 +320,11 @@ fn quote(s: &str) -> String {
 }
 
 pub fn node_line(n: &Node) -> String {
+    node_line_with(n, true)
+}
+
+/// One node as text; `bounds` appends ` @x,y wxh`.
+pub fn node_line_with(n: &Node, bounds: bool) -> String {
     let mut l = String::new();
     if let Some(id) = n.ref_id {
         let _ = write!(l, "[{}] ", ref_label(id));
@@ -231,7 +341,7 @@ pub fn node_line(n: &Node) -> String {
     for s in &n.states {
         let _ = write!(l, " {s}");
     }
-    if n.rect.w > 0 {
+    if bounds && n.rect.w > 0 {
         let _ = write!(l, " @{},{} {}x{}", n.rect.x, n.rect.y, n.rect.w, n.rect.h);
     }
     l
@@ -247,6 +357,11 @@ pub struct Header {
 }
 
 pub fn render(h: &Header, root: &Node, stats: &PruneStats) -> String {
+    render_with(h, root, stats, true)
+}
+
+/// Like [`render`]; `bounds: false` leaves out the ` @x,y wxh` suffix of every line (fewer tokens).
+pub fn render_with(h: &Header, root: &Node, stats: &PruneStats, bounds: bool) -> String {
     let mut s = format!("window {} hwnd={}", quote(&h.title), h.hwnd);
     if !h.process.is_empty() {
         let _ = write!(s, " process={}", h.process);
@@ -255,18 +370,18 @@ pub fn render(h: &Header, root: &Node, stats: &PruneStats) -> String {
         let _ = write!(s, " url={u}");
     }
     s.push('\n');
-    fn go(n: &Node, d: usize, out: &mut String) {
+    fn go(n: &Node, d: usize, bounds: bool, out: &mut String) {
         for _ in 0..d {
             out.push(' ');
         }
-        out.push_str(&node_line(n));
+        out.push_str(&node_line_with(n, bounds));
         out.push('\n');
         for k in &n.children {
-            go(k, d + 1, out);
+            go(k, d + 1, bounds, out);
         }
     }
     for k in &root.children {
-        go(k, 0, &mut s);
+        go(k, 0, bounds, &mut s);
     }
     if stats.hidden_offscreen > 0 {
         let _ = writeln!(
@@ -483,5 +598,95 @@ mod tests {
         let b = "window \"A\"\nbutton \"X\" @9,9 2x2\ntext \"u\"\n";
         assert_eq!(diff(a, b), "- text \"t\"\n+ text \"u\"\n");
         assert_eq!(diff(a, a), "");
+    }
+
+    fn leaf(name: &str, x: i32, y: i32, w: i32) -> Node {
+        Node {
+            role: "text".into(),
+            name: name.into(),
+            rect: Rect { x, y, w, h: 40 },
+            ..Default::default()
+        }
+    }
+
+    /// Letters laid out like monkeytype: pitch 48 px, a missing slot (gap of 96) is a space.
+    fn typing_row(text: &str, x0: i32, y: i32) -> Vec<Node> {
+        text.chars()
+            .enumerate()
+            .filter(|(_, c)| *c != ' ')
+            .map(|(i, c)| leaf(&c.to_string(), x0 + 48 * i as i32, y, 48))
+            .collect()
+    }
+
+    fn texts(root: &Node) -> Vec<String> {
+        root.children.iter().map(|c| c.name.clone()).collect()
+    }
+
+    #[test]
+    fn repeated_and_single_letters_survive() {
+        // "small" has two equal neighbours (the old sibling dedupe dropped one), and "a" is a single letter
+        let mut kids = typing_row("small a word", 331, 100);
+        kids.extend(typing_row("hello", 331, 160));
+        let (root, _) = prune(n("window", "W", false, kids), &Options::default());
+        assert_eq!(texts(&root), vec!["small a word", "hello"]);
+        let r = &root.children[0].rect;
+        assert_eq!((r.x, r.w), (331, 48 * 12));
+    }
+
+    #[test]
+    fn per_letter_spans_in_nested_word_groups() {
+        // each word in its own unnamed group, as Chrome exposes it
+        let word = |t: &str, x: i32| n("group", "", false, typing_row(t, x, 100));
+        let kids = vec![word("small", 331), word("a", 331 + 48 * 6), word("cat", 331 + 48 * 8)];
+        let (root, st) = prune(n("window", "W", false, kids), &Options::default());
+        assert_eq!(texts(&root), vec!["small a cat"]);
+        assert_eq!(st.kept, 2);
+    }
+
+    #[test]
+    fn named_word_keeps_its_letters_out() {
+        let word = n("text", "small", false, typing_row("small", 10, 100));
+        let (root, _) = prune(n("window", "W", false, vec![word]), &Options::default());
+        assert_eq!(texts(&root), vec!["small"]);
+        assert!(root.children[0].children.is_empty());
+    }
+
+    #[test]
+    fn text_equal_to_window_title_is_kept() {
+        let (root, _) = prune(
+            n("window", "a", false, vec![leaf("a", 0, 0, 10)]),
+            &Options::default(),
+        );
+        assert_eq!(texts(&root), vec!["a"]);
+    }
+
+    #[test]
+    fn narrow_spans_do_not_split_words() {
+        // glyph boxes narrower than the pitch (36 of 48) still read as one word
+        let kids: Vec<Node> = "hello"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| leaf(&c.to_string(), 100 + 48 * i as i32, 10, 36))
+            .collect();
+        let (root, _) = prune(n("window", "W", false, kids), &Options::default());
+        assert_eq!(texts(&root), vec!["hello"]);
+    }
+
+    #[test]
+    fn icon_font_glyphs_are_dropped() {
+        let kids = vec![
+            n("button", "\u{f564}", true, vec![]),
+            n("text", "\u{e001}", false, vec![]),
+            n("button", "Save \u{f564}", true, vec![]),
+        ];
+        let (root, _) = prune(n("window", "W", false, kids), &Options::default());
+        assert_eq!(texts(&root), vec!["", "Save"]);
+    }
+
+    #[test]
+    fn bounds_are_optional() {
+        let b = n("button", "OK", true, vec![]);
+        assert!(node_line(&b).ends_with("@10,20 30x40"));
+        assert_eq!(node_line_with(&b, false), "button \"OK\"");
     }
 }
