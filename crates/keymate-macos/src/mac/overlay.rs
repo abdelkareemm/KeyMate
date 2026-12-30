@@ -108,6 +108,12 @@ struct Shared {
     located: HashMap<String, Instant>,
     released: HashMap<String, Instant>,
     buttons: HashMap<String, u32>,
+    /// Presentation tool for the primary button (None = presentation ink off).
+    tool: Option<Tool>,
+    /// Ink to clear on the next pump.
+    clear_ink: bool,
+    /// Ink still on screen or animating (laser fade), so the pump keeps running.
+    ink_live: bool,
 }
 #[derive(Clone)]
 pub struct Handle(Arc<Mutex<Shared>>);
@@ -124,6 +130,168 @@ impl keymate_core::backend::OverlayBackend for Handle {
     }
 }
 thread_local! { static WINDOWS:RefCell<HashMap<String,Retained<AnyObject>>>=RefCell::default(); }
+thread_local! { static INK:RefCell<InkState>=RefCell::default(); }
+/// Presentation ink, kept on the main thread: the pure model shared with Windows plus one full-screen
+/// click-through window under the pointers.
+#[derive(Default)]
+struct InkState {
+    model: keymate_overlay::InkModel,
+    pens: keymate_overlay::PenTracker,
+    pending: keymate_overlay::Change,
+    layer: Option<InkLayer>,
+}
+struct InkLayer {
+    window: Retained<AnyObject>,
+    view: Retained<AnyObject>,
+    /// CG points of the top-left corner and the pixel density the canvas is drawn at.
+    origin: (f64, f64),
+    scale: f64,
+    persistent: keymate_overlay::Canvas,
+    had_laser: bool,
+}
+/// Paints new strokes and the laser trails and shows the result. Returns whether ink remains on screen.
+unsafe fn draw_ink(
+    st: &mut InkState,
+    area: (f64, f64, f64, f64),
+    main_height: f64,
+    scale: f64,
+    now: Instant,
+) -> bool {
+    use keymate_overlay::{Canvas, Change, Rgba};
+    let change = std::mem::take(&mut st.pending);
+    if st.model.is_empty() {
+        if let Some(l) = st.layer.take() {
+            let _: () = msg_send![&*l.window, orderOut: std::ptr::null::<AnyObject>()];
+        }
+        return false;
+    }
+    let (pw, ph) = (
+        (area.2 * scale).round().max(1.0) as usize,
+        (area.3 * scale).round().max(1.0) as usize,
+    );
+    let frame = NSRect::new(
+        NSPoint::new(area.0, main_height - area.1 - area.3),
+        NSSize::new(area.2, area.3),
+    );
+    let stale = st.layer.as_ref().is_none_or(|l| {
+        l.origin != (area.0, area.1)
+            || l.scale != scale
+            || l.persistent.width != pw
+            || l.persistent.height != ph
+    });
+    if stale {
+        if let Some(l) = st.layer.take() {
+            let _: () = msg_send![&*l.window, orderOut: std::ptr::null::<AnyObject>()];
+        }
+        let alloc: objc2::rc::Allocated<AnyObject> = msg_send![PointerWindow::class(), alloc];
+        let w: Retained<AnyObject> =
+            msg_send![alloc,initWithContentRect:frame,styleMask:0usize,backing:2usize,defer:false];
+        let _: () = msg_send![&*w, setReleasedWhenClosed: false];
+        let _: () = msg_send![&*w, setOpaque: false];
+        let _: () = msg_send![&*w, setIgnoresMouseEvents: true];
+        let _: () = msg_send![&*w, setHasShadow: false];
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![&*w, setBackgroundColor: clear];
+        // Just under the pointer windows, on every Space.
+        let _: () = msg_send![&*w, setLevel: super::ffi::CGWindowLevelForKey(14) as isize - 1];
+        let _: () = msg_send![&*w, setCollectionBehavior: (1usize | 16 | 64 | 256)];
+        let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSImageView), alloc];
+        let view: Retained<AnyObject> =
+            msg_send![alloc, initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), frame.size)];
+        let _: () = msg_send![&*view, setImageScaling: 1usize];
+        let _: () = msg_send![&*w, setContentView:&*view];
+        let _: () = msg_send![&*w, orderFrontRegardless];
+        st.model.painted = 0;
+        st.layer = Some(InkLayer {
+            window: w,
+            view,
+            origin: (area.0, area.1),
+            scale,
+            persistent: Canvas::new(pw, ph),
+            had_laser: false,
+        });
+    }
+    let Some(l) = st.layer.as_mut() else {
+        return false;
+    };
+    let k = scale as f32;
+    let at = |p: (f32, f32)| ((p.0 - area.0 as f32) * k, (p.1 - area.1 as f32) * k);
+    let mut dirty = stale || change != Change::None;
+    if change == Change::Rebuilt || st.model.painted > st.model.segments.len() {
+        l.persistent.clear();
+        st.model.painted = 0;
+        dirty = true;
+    }
+    for seg in &st.model.segments[st.model.painted..] {
+        let (a, b) = (at(seg.a), at(seg.b));
+        l.persistent
+            .line(a.0, a.1, b.0, b.1, seg.width * k, seg.paint_color());
+        dirty = true;
+    }
+    st.model.painted = st.model.segments.len();
+    let has_laser = !st.model.lasers.is_empty();
+    if !(dirty || has_laser || l.had_laser) {
+        return true;
+    }
+    l.had_laser = has_laser;
+    let mut laser_canvas = None;
+    if has_laser {
+        let mut c = l.persistent.clone();
+        let life = keymate_overlay::ink::LASER_LIFETIME.as_secs_f32();
+        for laser in st.model.lasers.values() {
+            let pts: Vec<_> = laser.points.iter().collect();
+            let size = laser.size * k;
+            for w in pts.windows(2) {
+                let age = (now.saturating_duration_since(w[1].stamp).as_secs_f32() / life)
+                    .clamp(0.0, 1.0);
+                let (a, b) = (at(w[0].at), at(w[1].at));
+                c.line(
+                    a.0,
+                    a.1,
+                    b.0,
+                    b.1,
+                    size * 0.6,
+                    laser.color.with_alpha((1.0 - age) * 200.0 / 255.0),
+                );
+            }
+            if let Some(head) = pts.last() {
+                let fade = 1.0
+                    - (now.saturating_duration_since(head.stamp).as_secs_f32() / life)
+                        .clamp(0.0, 1.0);
+                let (x, y) = at(head.at);
+                c.fill_circle(
+                    x,
+                    y,
+                    size * 1.4,
+                    laser.color.with_alpha(70.0 / 255.0 * fade),
+                );
+                c.fill_circle(x, y, size * 0.5 + 1.5 * k, Rgba::WHITE.with_alpha(fade));
+                c.fill_circle(x, y, size * 0.5, laser.color.with_alpha(fade));
+            }
+        }
+        laser_canvas = Some(c);
+    }
+    let canvas = laser_canvas.as_ref().unwrap_or(&l.persistent);
+    let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSBitmapImageRep), alloc];
+    let space = NSString::from_str("NSDeviceRGBColorSpace");
+    let rep: Option<Retained<AnyObject>> = msg_send![alloc,initWithBitmapDataPlanes:std::ptr::null_mut::<*mut u8>(),pixelsWide:pw as isize,pixelsHigh:ph as isize,bitsPerSample:8isize,samplesPerPixel:4isize,hasAlpha:true,isPlanar:false,colorSpaceName:&*space,bitmapFormat:0usize,bytesPerRow:(pw*4) as isize,bitsPerPixel:32isize];
+    let Some(rep) = rep else { return true };
+    let dst: *mut u8 = msg_send![&*rep, bitmapData];
+    if dst.is_null() {
+        return true;
+    }
+    let out = std::slice::from_raw_parts_mut(dst, pw * ph * 4);
+    for (o, p) in out.chunks_exact_mut(4).zip(&canvas.px) {
+        let b = p.to_le_bytes();
+        o.copy_from_slice(&[b[2], b[1], b[0], b[3]]);
+    }
+    let _: () = msg_send![&*rep, setSize: frame.size];
+    let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+    let image: Retained<AnyObject> = msg_send![alloc, initWithSize: frame.size];
+    let _: () = msg_send![&*image, addRepresentation:&*rep];
+    let _: () = msg_send![&*l.view, setImage:&*image];
+    true
+}
 impl OverlayHost {
     pub fn start() -> super::Result<Handle> {
         if MainThreadMarker::new().is_none() {
@@ -182,16 +350,21 @@ impl Handle {
     pub fn hide_all(&self) {
         self.update(Vec::new());
     }
-    /// Desktop ink has no macOS renderer yet; report the capability instead of silently succeeding.
+    /// Enables presentation ink with the given primary-button tool, or turns it off and wipes it (`None`).
     pub fn set_presentation(&self, tool: Option<Tool>) -> super::Result<()> {
+        let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        s.tool = tool;
         if tool.is_none() {
-            Ok(())
-        } else {
-            Err(super::Error::Unsupported("desktop presentation ink"))
+            s.clear_ink = true;
         }
+        drop(s);
+        self.schedule(0);
+        Ok(())
     }
     pub fn clear_ink(&self) -> super::Result<()> {
-        Err(super::Error::Unsupported("desktop presentation ink"))
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).clear_ink = true;
+        self.schedule(0);
+        Ok(())
     }
     pub fn locate(&self, id: &str, _name: &str) {
         let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -205,18 +378,24 @@ impl Handle {
         if MainThreadMarker::new().is_none() {
             return;
         }
-        let frames = {
+        let (frames, fresh, tool, clear) = {
             let mut shared = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            match shared.frames.take() {
+            let clear = std::mem::take(&mut shared.clear_ink);
+            let (frames, fresh) = match shared.frames.take() {
                 Some(frames) => {
                     shared.last_frames = frames.clone();
-                    frames
+                    (frames, true)
                 }
-                None if !shared.located.is_empty() || !shared.released.is_empty() => {
-                    shared.last_frames.clone()
+                None if !shared.located.is_empty()
+                    || !shared.released.is_empty()
+                    || shared.ink_live
+                    || clear =>
+                {
+                    (shared.last_frames.clone(), false)
                 }
                 None => return,
-            }
+            };
+            (frames, fresh, shared.tool, clear)
         };
         let located = {
             let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -243,8 +422,33 @@ impl Handle {
             }
             (s.located.clone(), s.released.clone())
         };
-        if !located.0.is_empty() || !located.1.is_empty() {
-            // Keep the locate / release animations running.
+        let now = Instant::now();
+        let ink_animating = INK.with(|ink| {
+            let mut ink = ink.borrow_mut();
+            let st = &mut *ink;
+            if clear || tool.is_none() {
+                st.pending = st.pending.merge(st.model.clear());
+            }
+            if let (Some(tool), true) = (tool, fresh) {
+                for f in frames.iter().filter(|f| f.visible) {
+                    let c = st.pens.apply(
+                        &mut st.model,
+                        tool,
+                        &f.id,
+                        (f.x as f32, f.y as f32),
+                        f.buttons,
+                        f.style.color,
+                        f.style.size,
+                        now,
+                    );
+                    st.pending = st.pending.merge(c);
+                }
+            }
+            st.model.expire(now);
+            !st.model.lasers.is_empty()
+        });
+        if !located.0.is_empty() || !located.1.is_empty() || ink_animating {
+            // Keep the locate / release / laser animations running.
             self.schedule(16);
         }
         objc2::rc::autoreleasepool(|_| {
@@ -300,6 +504,11 @@ impl Handle {
                 let _:()=msg_send![&*container,addSubview:&*view];
                 let _:()=msg_send![&**w,setContentView:&*container];let _:()=msg_send![&**w,setFrame:rect,display:true];let _:()=msg_send![&**w,orderFrontRegardless];
             }
+            // Union of every screen in CG points (top-left origin on the primary screen) for the ink layer.
+            let (mut x0,mut y0,mut x1,mut y1)=(f64::MAX,f64::MAX,f64::MIN,f64::MIN);
+            for i in 0..count{let sc:*mut AnyObject=msg_send![screens,objectAtIndex:i];let r:NSRect=msg_send![sc,frame];let top=main.size.height-(r.origin.y+r.size.height);x0=x0.min(r.origin.x);y0=y0.min(top);x1=x1.max(r.origin.x+r.size.width);y1=y1.max(top+r.size.height);}
+            let live=INK.with(|ink|draw_ink(&mut ink.borrow_mut(),(x0,y0,x1-x0,y1-y0),main.size.height,scale,now));
+            self.0.lock().unwrap_or_else(|p|p.into_inner()).ink_live=live;
         })
         });
         self.0

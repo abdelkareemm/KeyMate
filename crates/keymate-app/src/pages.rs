@@ -477,20 +477,15 @@ impl App {
 
     fn presentation_card(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
-        let description = if cfg!(target_os = "macos") {
-            "Colored pointers are available. Desktop drawing and erasing are not supported by this macOS renderer."
-        } else {
-            "Presenters draw on top of every window. Middle-click clears; right-click is a laser pointer."
-        };
+        let description =
+            "Presenters draw on top of every window. Middle-click clears; right-click is a laser pointer.";
         theme::section(ui, &p, "Presentation", Some(description));
         theme::card(ui, &p, |ui| {
             theme::field_row(ui, &p, "Tool", LABEL_W, |ui| {
                 for t in Tool::ALL {
                     let sel = self.tool == t;
                     let k = if sel { Kind::Primary } else { Kind::Secondary };
-                    if theme::button(ui, &p, k, t.name(), !cfg!(target_os = "macos")).clicked()
-                        && !sel
-                    {
+                    if theme::button(ui, &p, k, t.name(), true).clicked() && !sel {
                         self.tool = t;
                         self.routing.presentation_tool = t.name().into();
                         self.routing_changed();
@@ -538,15 +533,7 @@ impl App {
                 }
             }
             ui.add_space(8.0);
-            if theme::button(
-                ui,
-                &p,
-                Kind::Secondary,
-                "Clear annotations",
-                !cfg!(target_os = "macos"),
-            )
-            .clicked()
-            {
+            if theme::button(ui, &p, Kind::Secondary, "Clear annotations", true).clicked() {
                 self.host.clear_ink();
                 self.set_status("Annotations cleared.", Tone::Muted);
             }
