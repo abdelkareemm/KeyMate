@@ -27,6 +27,8 @@ jobs:
       - run: cargo check -p keymate-core -p keymate-macos -p keymate-app -p keymate-recovery -p keymate-mcp -p keymate-remote --locked --target aarch64-apple-darwin
       - run: cargo check -p keymate-core -p keymate-macos -p keymate-app -p keymate-recovery -p keymate-mcp -p keymate-remote --locked --target x86_64-apple-darwin
       - run: bash scripts/build-release-macos.sh --locked
+      # Install/uninstall check of the DMG in a scratch Applications folder; runs the bundle's --self-test and --status.
+      - run: bash scripts/test-install-macos.sh dist/KeyMate-macOS-universal.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: KeyMate-macOS
