@@ -67,6 +67,29 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
             mark_helper();
             Some(keymate_uia::host::worker_main())
         }
+        #[cfg(feature = "update-test")]
+        "--update-selftest" => Some(update_selftest()),
+        #[cfg(feature = "update-test")]
+        "--update-selftest-after" => {
+            // The relaunched copy proves which build it is.
+            let build = keymate_update::check::Current::this_build().build;
+            let _ = std::fs::write(
+                rest.first()
+                    .map(String::as_str)
+                    .unwrap_or("update-after.txt"),
+                format!("build={build}\n"),
+            );
+            Some(ExitCode::SUCCESS)
+        }
+        "--apply-update" => {
+            mark_helper();
+            Some(match rest.first() {
+                Some(job) => {
+                    ExitCode::from(keymate_update::apply::run(std::path::Path::new(job)) as u8)
+                }
+                None => ExitCode::from(2),
+            })
+        }
         "--relay" => {
             mark_helper();
             crate::platform::attach_console();
@@ -112,5 +135,45 @@ mod tests {
         assert!(super::run(&v(&["--safe"])).is_none());
         assert!(super::run(&v(&["--connect", "pc:47410"])).is_none());
         assert!(super::run(&v(&["-dev"])).is_none());
+    }
+}
+
+/// Test builds only (`--features update-test`): one full update from the local source set in KEYMATE_UPDATE_SOURCE
+/// without the UI: check, download, verify, then hand over to the detached helper and exit.
+#[cfg(feature = "update-test")]
+fn update_selftest() -> ExitCode {
+    use keymate_update::{check, download, install, manifest};
+    let run = || -> Result<(), String> {
+        let dd = keymate_core::config::data_dir();
+        let cur = check::Current::this_build();
+        let mut prefs = keymate_update::prefs::Prefs::default();
+        let check::Outcome::Available(m) = check::check(&dd, &mut prefs, &cur)? else {
+            return Err("no update available".into());
+        };
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let plan = install::plan(&exe, &dd)?;
+        let asset = manifest::select_asset(
+            &m,
+            manifest::current_os(),
+            manifest::current_arch(),
+            plan.kind.asset_kind(),
+        )
+        .ok_or("no matching asset")?;
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let path = download::fetch_asset(
+            &download::stage_dir(&dd, m.build),
+            &m.tag,
+            asset,
+            &cancel,
+            &mut |_| {},
+        )?;
+        install::launch_helper(&plan, &path, asset, &dd, &m.version, m.build)
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("update selftest: {e}");
+            ExitCode::FAILURE
+        }
     }
 }

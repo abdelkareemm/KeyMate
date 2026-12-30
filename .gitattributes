@@ -2,3 +2,4 @@
 crates/keymate-core/tests/fixtures/default-config.json text eol=crlf
 crates/keymate-core/tests/fixtures/profile-export.json text eol=crlf
 crates/keymate-core/tests/fixtures/rich-config.json text eol=crlf
+crates/keymate-update/tests/fixtures/* -text

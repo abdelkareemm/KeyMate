@@ -22,6 +22,7 @@
 [CmdletBinding()]
 param(
     [string]$Version,
+    [int]$Build = 0,
     [string]$TargetDir = $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }),
     [string]$OutDir = 'dist',
     [switch]$SkipBuild,
@@ -49,8 +50,11 @@ try {
     if (-not $Version) {
         $Version = (Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
     }
+    $vp = $Version.Split('.')
+    $msiVersion = if ($Build -gt 0) { "$($vp[0]).$($vp[1]).$Build" } else { $Version }
     if (-not [IO.Path]::IsPathRooted($TargetDir)) { $TargetDir = Join-Path $root $TargetDir }
     $env:CARGO_TARGET_DIR = $TargetDir
+    if ($Build -gt 0) { $env:KEYMATE_BUILD = "$Build" }
     $x64 = Join-Path $TargetDir 'release'
     $x86 = Join-Path $TargetDir 'i686-pc-windows-msvc/release'
     $lockArg = @(if ($Locked) { '--locked' })
@@ -152,7 +156,7 @@ try {
             $fs = [IO.File]::Create($icon); try { $ico.Save($fs) } finally { $fs.Dispose(); $ico.Dispose() }
         }
         $wixArgs = @('build', 'installer/KeyMate.wxs', '-arch', 'x64',
-            '-d', "SourceDir=$((Resolve-Path $portable).Path)", '-d', "Version=$Version", '-d', "HasApp=$([int]$hasApp)", '-d', "IconFile=$icon",
+            '-d', "SourceDir=$((Resolve-Path $portable).Path)", '-d', "Version=$msiVersion", '-d', "HasApp=$([int]$hasApp)", '-d', "IconFile=$icon",
             '-ext', 'WixToolset.UI.wixext', '-ext', 'WixToolset.Util.wixext', '-o', $msi, '-pdbtype', 'none')
         & $wix @wixArgs | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }

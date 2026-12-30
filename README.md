@@ -65,6 +65,10 @@ The emergency restore shortcut on a Mac is **Ctrl+Option+F11**. Settings are kep
 
 The macOS backend is newer than the Windows one, and its hardware coverage is listed in [docs/compatibility.md](docs/compatibility.md). If a macOS release asset is missing from a build, the Mac CI job failed for that build, and the Windows assets were published without it.
 
+## Updates
+
+KeyMate checks GitHub for a newer build (30 seconds after start, then every 6 hours, or **Settings > Updates > Check for updates**), shows the release notes and installs it when you press **Install now**. Updates are Ed25519-signed and SHA-256 checked before anything is installed. On macOS every build is signed with the same identity so the privacy permissions survive updates (one last re-grant is needed the first time). Details and caveats: [docs/UPDATES.md](docs/UPDATES.md).
+
 ## How it works
 
 Windows has exactly one system mouse pointer, one keyboard focus and one foreground window. KeyMate multiplexes them:

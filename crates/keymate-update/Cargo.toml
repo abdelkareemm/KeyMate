@@ -1,0 +1,27 @@
+[package]
+name = "keymate-update"
+description = "KeyMate self-update: release check, signed-manifest verification, download, and file swap with rollback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ed25519-dalek = { version = "2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_Debug"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# Test builds only: KEYMATE_UPDATE_SOURCE / KEYMATE_UPDATE_PUBKEY / KEYMATE_UPDATE_BUILD point the updater at a
+# local folder and a test key. Never enabled by default or in release builds (see docs/UPDATES.md).
+test-source = []
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

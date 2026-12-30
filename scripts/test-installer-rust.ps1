@@ -17,6 +17,7 @@ param(
     [string]$Msi = 'dist/KeyMate-Setup-x64.msi',
     [string]$OldMsi = 'artifacts/legacy/KeyMate-Setup-x64-0.2.0.msi',
     [string]$ExpectedVersion = '',
+    [string]$ExpectedMsiVersion = '',
     [string]$RecoveryExe = '',
     [switch]$NoUpgrade,
     [switch]$StaticOnly
@@ -29,6 +30,7 @@ if (-not $ExpectedVersion) {
     if (-not $versionMatch) { throw 'Workspace version is missing from Cargo.toml.' }
     $ExpectedVersion = $versionMatch.Matches[0].Groups[1].Value
 }
+if (-not $ExpectedMsiVersion) { $ExpectedMsiVersion = $ExpectedVersion }
 New-Item -ItemType Directory -Force artifacts | Out-Null
 $path = (Resolve-Path -LiteralPath $Msi).Path
 if ($NoUpgrade -or -not $OldMsi -or -not (Test-Path $OldMsi)) { $OldMsi = '' }
@@ -73,7 +75,7 @@ $report.ProductVersion = $map.ProductVersion
 $report.PayloadFileCount = $files.Count
 $report.HasApp = $hasApp
 
-Check 'Static.ProductMetadata' ($map.ProductName -eq 'KeyMate' -and $map.ProductVersion -eq $ExpectedVersion -and $map.ALLUSERS -ne '1' -and $map.UpgradeCode -eq '{DC7BF24D-F3EE-42EF-B529-750B9C985B5B}') @{ Version = $map.ProductVersion; ALLUSERS = $map.ALLUSERS; UpgradeCode = $map.UpgradeCode }
+Check 'Static.ProductMetadata' ($map.ProductName -eq 'KeyMate' -and $map.ProductVersion -eq $ExpectedMsiVersion -and $map.ALLUSERS -ne '1' -and $map.UpgradeCode -eq '{DC7BF24D-F3EE-42EF-B529-750B9C985B5B}') @{ Version = $map.ProductVersion; ALLUSERS = $map.ALLUSERS; UpgradeCode = $map.UpgradeCode }
 Check 'Static.OptInDefaults' ($map.STARTUP -eq '0' -and $map.DESKTOPSHORTCUT -eq '0')
 # One program (KeyMate.exe) plus the hook support files Windows loads into other programs.
 $required = 'KeyMate.exe', 'KeyMate.Hook64.dll', 'KeyMate.Hook32.dll', 'KeyMate.Hook32Host.exe'
@@ -142,7 +144,7 @@ try {
     $timings.InstallMs = $sw.ElapsedMilliseconds
     $arp = Arp
     Check 'Live.Install' ($code -eq 0) @{ ExitCode = $code }
-    Check $(if ($OldMsi) { 'Live.MajorUpgradeSingleEntry' } else { 'Live.SingleArpEntry' }) ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq $ExpectedVersion) @{ Entries = $arp.Count; Version = ($arp | ForEach-Object DisplayVersion) }
+    Check $(if ($OldMsi) { 'Live.MajorUpgradeSingleEntry' } else { 'Live.SingleArpEntry' }) ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq $ExpectedMsiVersion) @{ Entries = $arp.Count; Version = ($arp | ForEach-Object DisplayVersion) }
     if ($OldMsi) {
         $legacyLeft = @(Get-ChildItem $appDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'KeyMate.App*' -or $_.Extension -eq '.dll' -and $_.Name -notlike 'KeyMate.Hook*' } | ForEach-Object Name)
         Check 'Live.UpgradeRemovedLegacyPayload' ($legacyLeft.Count -eq 0) @{ Leftovers = $legacyLeft | Select-Object -First 10 }

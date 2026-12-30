@@ -37,6 +37,7 @@ mod seats_selftest;
 mod selftest;
 mod theme;
 mod tray;
+mod updates;
 mod wizard;
 
 use std::path::PathBuf;

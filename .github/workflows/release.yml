@@ -47,10 +47,12 @@ jobs:
           cargo deny --all-features check advisories bans licenses sources
       - name: Build release
         shell: pwsh
-        run: ./scripts/build-release-rust.ps1 -Locked
+        run: ./scripts/build-release-rust.ps1 -Locked -Build ${{ github.run_number }}
       - name: Installer static checks
         shell: pwsh
-        run: ./scripts/test-installer-rust.ps1 -StaticOnly
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+)\.(\d+)\.' | Select-Object -First 1).Matches[0].Groups
+          ./scripts/test-installer-rust.ps1 -StaticOnly -ExpectedMsiVersion "$($v[1].Value).$($v[2].Value).${{ github.run_number }}"
       - name: Release title and notes
         id: notes
         shell: pwsh
@@ -91,6 +93,23 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - name: Tests (crates that build on macOS)
         run: cargo test -p keymate-core -p keymate-macos -p keymate-remote --locked
+      - name: Import the stable signing identity
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_SIGNING_P12" ]; then echo "::warning::no signing secrets; ad-hoc signing (permissions reset on update)"; exit 0; fi
+          kc="$RUNNER_TEMP/keymate-signing.keychain-db"; pw="$(uuidgen)"
+          echo "$MACOS_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/id.p12" -k "$kc" -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -p codesigning "$kc"
+          echo "KEYMATE_SIGN_IDENTITY=KeyMate Code Signing" >> "$GITHUB_ENV"
       - name: Build universal app, DMG and zip
         run: bash scripts/build-release-macos.sh --locked --build ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
@@ -129,6 +148,19 @@ jobs:
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           echo "title=$(cat RELEASE-TITLE.txt)" >> "$GITHUB_OUTPUT"
+      - name: Signed update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::UPDATE_SIGNING_KEY is not set"; exit 1; }
+          version=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          python3 scripts/make-update-manifest.py dist "${{ github.run_number }}" "$version" "build-${{ github.run_number }}" dist/RELEASE-NOTES.md
+          umask 077
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update.pem"
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/update.pem" -in dist/latest.json -out "$RUNNER_TEMP/latest.sig"
+          rm -f "$RUNNER_TEMP/update.pem"
+          base64 -w0 "$RUNNER_TEMP/latest.sig" > dist/latest.json.sig
+          cat dist/latest.json | head -c 600; echo; cat dist/latest.json.sig; echo
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -142,3 +174,5 @@ jobs:
             dist/KeyMate-macOS-universal.dmg
             dist/KeyMate-macOS-universal.zip
             dist/SHA256SUMS.txt
+            dist/latest.json
+            dist/latest.json.sig

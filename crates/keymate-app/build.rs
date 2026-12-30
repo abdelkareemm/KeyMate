@@ -7,6 +7,13 @@ fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=KEYMATE_UIACCESS");
+    // The CI run number: the updater compares builds by it (0 for a local build).
+    println!("cargo:rerun-if-env-changed=KEYMATE_BUILD");
+    if let Ok(b) = std::env::var("KEYMATE_BUILD") {
+        if !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()) {
+            println!("cargo:rustc-env=KEYMATE_BUILD={b}");
+        }
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

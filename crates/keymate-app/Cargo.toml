@@ -17,6 +17,7 @@ keymate-overlay = { path = "../keymate-overlay" }
 keymate-uia = { path = "../keymate-uia" }
 keymate-platform = { path = "../keymate-platform" }
 keymate-recovery = { path = "../keymate-recovery" }
+keymate-update = { path = "../keymate-update" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 png = "0.18"
@@ -39,6 +40,8 @@ default = ["router", "sdk"]
 router = ["dep:keymate-win32"]
 # Host the KeyMate SDK server (CORE's keymate-ipc) for KeyMate-aware apps; off until enabled in Settings.
 sdk = ["dep:keymate-ipc", "dep:keymate-remote", "dep:keymate-mcp"]
+# Test builds only: lets KEYMATE_UPDATE_SOURCE/PUBKEY/BUILD point the updater at a local folder (docs/UPDATES.md).
+update-test = ["keymate-update/test-source"]
 
 [build-dependencies]
 embed-resource = "3"

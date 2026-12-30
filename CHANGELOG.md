@@ -8,6 +8,11 @@ Builds are unsigned. None of these releases has been verified with physical mult
 
 ## [Unreleased]
 
+### Automatic updates
+- KeyMate checks GitHub for new builds (about 30 s after start, every 6 h, or from Settings), asks, verifies an Ed25519-signed manifest and the SHA-256 of the download, and installs it on Windows (installer or portable copy, with rollback) and macOS (in place). See [docs/UPDATES.md](docs/UPDATES.md).
+- macOS builds are signed with one stable self-signed identity so permissions persist across updates. The first update to this version needs one last permission re-grant.
+- The MSI version is now `major.minor.<build>` so every build upgrades the previous one.
+
 ### One program on each system
 - KeyMate is now a single program: `KeyMate.exe` on Windows and `KeyMate.app` on macOS. The separate `KeyMate.Remote.exe` / *KeyMate Remote.app* viewer, `KeyMate.Mcp.exe`, `KeyMate.Recovery.exe`, `KeyMate.AutomationHost.exe` and `KeyMate.Relay.exe` are gone; their code runs inside KeyMate. Upgrading removes the old files and the *KeyMate Remote* Start menu shortcut.
 - Join another computer from the **Remote Desktop** page, or start `KeyMate.exe --connect <address> --code <code>`.

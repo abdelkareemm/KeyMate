@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the macOS release: one universal (arm64 + x86_64) KeyMate.app, ad-hoc signed, packed into
+# Builds the macOS release: one universal (arm64 + x86_64) KeyMate.app, signed with the stable KeyMate identity (ad-hoc if none), packed into
 # dist/KeyMate-macOS-universal.dmg and .zip with dist/SHA256SUMS-macOS.txt.
 #
 #   scripts/build-release-macos.sh [--locked] [--build N]
@@ -33,10 +33,12 @@ targets=(aarch64-apple-darwin x86_64-apple-darwin)
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
 dist="$root/dist"
+sign_identity="${KEYMATE_SIGN_IDENTITY:--}"
 stage="$dist/macos"
 rm -rf "$stage" "$dist/KeyMate-macOS-universal.dmg" "$dist/KeyMate-macOS-universal.zip" "$dist/SHA256SUMS-macOS.txt"
 mkdir -p "$stage"
 
+export KEYMATE_BUILD="$build_number"
 for t in "${targets[@]}"; do
   cargo build --release $locked -p keymate-app --bin KeyMate --target "$t"
 done
@@ -58,9 +60,17 @@ make_app() {
   printf 'APPL????' >"$app/Contents/PkgInfo"
   cp "$stage/KeyMate.icns" "$app/Contents/Resources/KeyMate.icns"
   cp "$stage/$exe" "$app/Contents/MacOS/$exe"
-  # Ad-hoc signature (no Developer ID): Gatekeeper still warns on first open, but the bundle is sealed and
-  # macOS can remember the privacy permissions given to it.
-  codesign --force --deep --sign - --entitlements installer/macos/KeyMate.entitlements "$app"
+  # One stable signing identity for every build keeps the designated requirement
+  # (identifier "com.keymate.app" and certificate leaf = H"<sha1>") identical, so macOS keeps the privacy
+  # permissions across updates. Without the identity (fork PRs, local builds) fall back to ad-hoc.
+  codesign --force --deep --sign "$sign_identity" --identifier "$id" --entitlements installer/macos/KeyMate.entitlements "$app"
+  if [[ "$sign_identity" != "-" ]]; then
+    codesign -dvv "$app" 2>&1 | grep -E "^(Identifier|Authority|TeamIdentifier|Signature|CDHash)" || true
+    codesign -d -r- "$app" 2>&1 | grep -E "designated" || true
+    if codesign -d -r- "$app" 2>&1 | grep -q 'cdhash'; then
+      echo "designated requirement is tied to a cdhash; permissions would reset on every update" >&2; exit 1
+    fi
+  fi
   codesign --verify --deep --strict --verbose=2 "$app"
 }
 

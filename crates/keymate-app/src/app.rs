@@ -196,7 +196,11 @@ pub struct App {
     pub(crate) last_emergency: Option<String>,
     pub(crate) monitors: Vec<logic::Monitor>,
     monitors_at: Instant,
-    allow_close: bool,
+    pub(crate) allow_close: bool,
+    pub(crate) updater: keymate_update::updater::Updater,
+    pub(crate) update_review: bool,
+    pub(crate) update_requested: bool,
+    pub(crate) update_tray_seen: Option<u32>,
     capture: Option<Capture>,
     pub(crate) started: Instant,
     pub(crate) startup_ms: Option<u128>,
@@ -440,6 +444,13 @@ impl App {
             monitors: platform::monitors(),
             monitors_at: Instant::now(),
             allow_close: false,
+            updater: {
+                let ctx = cc.egui_ctx.clone();
+                keymate_update::updater::Updater::start(data_dir(), move || ctx.request_repaint())
+            },
+            update_review: false,
+            update_requested: false,
+            update_tray_seen: None,
             capture: opts.capture.map(|dir| Capture {
                 dir,
                 queue: Page::ALL.iter().rev().copied().collect(),
@@ -481,6 +492,7 @@ impl App {
                 app.open_setup();
             }
         }
+        app.update_housekeeping();
         app
     }
 
@@ -625,7 +637,7 @@ impl App {
         route_config(&self.config, &self.routing, self.collab_on)
     }
 
-    fn publish_tray(&self) {
+    pub(crate) fn publish_tray(&self) {
         if let Some(t) = &self.tray {
             t.update(TrayState {
                 sharing: self.host.sharing(),
@@ -638,6 +650,7 @@ impl App {
                     .map(|p| (p.id.clone(), p.name.clone(), p.allow_input))
                     .collect(),
                 seats: crate::seats::tray_state(),
+                update: self.update_tray_label(),
             });
         }
     }
@@ -1049,6 +1062,10 @@ impl App {
             dev!("tray", "{cmd:?}");
             match cmd {
                 TrayCmd::Open => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+                TrayCmd::UpdateOpen => {
+                    self.update_review = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 TrayCmd::Start => self.start_sharing(),
                 TrayCmd::Stop => self.pause(""),
                 TrayCmd::Mode(m) => self.set_mode(m),
@@ -1744,6 +1761,7 @@ impl eframe::App for App {
         self.power_events(ctx);
         crate::seats::approval_window(ctx, &self.p);
         crate::remote::approval_window(ctx, &self.p);
+        self.updates_ui(ctx);
         if crate::seats::take_tray_dirty() {
             self.publish_tray();
         }

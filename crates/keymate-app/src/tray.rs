@@ -21,6 +21,8 @@ pub enum TrayCmd {
     /// Pause or resume AI agent and remote seats.
     PauseSeats(bool),
     Emergency,
+    /// Show the update dialog.
+    UpdateOpen,
     Exit,
 }
 
@@ -33,6 +35,8 @@ pub struct TrayState {
     pub users: Vec<(String, String, bool)>,
     /// Seats allowed: Some(paused) shows the pause item.
     pub seats: Option<bool>,
+    /// Label of an available update, shown as a menu item.
+    pub update: Option<String>,
 }
 
 impl Default for TrayState {
@@ -43,6 +47,7 @@ impl Default for TrayState {
             mode: OperatingMode::SharedDesktop,
             users: Vec::new(),
             seats: None,
+            update: None,
         }
     }
 }
@@ -55,6 +60,7 @@ pub(crate) const ID_EMERGENCY: usize = 5;
 pub(crate) const ID_EXIT: usize = 6;
 pub(crate) const ID_SEATS: usize = 7;
 pub(crate) const ID_LOCATE: usize = 8;
+pub(crate) const ID_UPDATE: usize = 9;
 pub(crate) const ID_MODE: usize = 100;
 pub(crate) const ID_PRESET: usize = 200;
 pub(crate) const ID_USER: usize = 300;
@@ -129,6 +135,9 @@ pub fn menu(s: &TrayState) -> Vec<MenuEntry> {
             true,
         ));
     }
+    if let Some(label) = &s.update {
+        m.push(item(ID_UPDATE, label, false, true));
+    }
     m.push(MenuEntry::Separator);
     m.push(item(
         ID_EMERGENCY,
@@ -151,6 +160,7 @@ pub fn command_for(id: usize, s: &TrayState) -> Option<TrayCmd> {
         ID_LOCATE => TrayCmd::LocateAll,
         ID_EMERGENCY => TrayCmd::Emergency,
         ID_SEATS => TrayCmd::PauseSeats(!s.seats.unwrap_or(true)),
+        ID_UPDATE => TrayCmd::UpdateOpen,
         ID_EXIT => TrayCmd::Exit,
         n if (ID_MODE..ID_PRESET).contains(&n) => {
             TrayCmd::Mode(*OperatingMode::ALL.get(n - ID_MODE)?)
@@ -174,7 +184,7 @@ fn dispatch(host: &Host, tx: &Sender<TrayCmd>, wake: &(dyn Fn() + Send), cmd: Tr
     if cmd == TrayCmd::Emergency {
         host.emergency(crate::platform::EMERGENCY_TRAY_REASON);
     }
-    if matches!(cmd, TrayCmd::Open | TrayCmd::Exit) {
+    if matches!(cmd, TrayCmd::Open | TrayCmd::UpdateOpen | TrayCmd::Exit) {
         if let Some(w) = crate::platform::own_main_window() {
             crate::platform::bring_to_front(w);
         }

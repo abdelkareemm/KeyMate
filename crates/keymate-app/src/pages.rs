@@ -2704,6 +2704,7 @@ impl App {
                     .color(p.muted),
             );
         });
+        self.updates_card(ui);
         theme::section(ui, &p, "Privacy", None);
         theme::card(ui, &p, |ui| {
             ui.label(RichText::new("Everything stays on this PC: no account, telemetry, cloud service, input logs or clipboard history. Settings are stored in your Windows profile under %LOCALAPPDATA%\\KeyMate. No administrator rights or drivers are needed.").color(p.text));
