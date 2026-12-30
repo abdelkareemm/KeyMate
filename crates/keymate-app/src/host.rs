@@ -1107,7 +1107,11 @@ mod adapter {
                     },
                 ),
                 (
-                    "Post failures (elevated windows)",
+                    if cfg!(target_os = "macos") {
+                        "Post failures"
+                    } else {
+                        "Post failures (elevated windows)"
+                    },
                     s.post_failures.to_string(),
                 ),
                 (
@@ -1391,9 +1395,11 @@ mod adapter {
                     let mut msg: MSG = std::mem::zeroed();
                     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                         if msg.message == WM_HOTKEY {
-                            shared.emergency(
-                                "Emergency stop (Ctrl+Alt+F11). Normal Windows input is restored.",
-                            );
+                            shared.emergency(&format!(
+                                "Emergency stop ({}). Normal {} input is restored.",
+                                crate::platform_text::emergency_combo(),
+                                crate::platform_text::os_name()
+                            ));
                         }
                     }
                 }

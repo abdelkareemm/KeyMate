@@ -282,7 +282,13 @@ impl App {
 
     fn step_people(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
-        ui.label(theme::semibold("Who is sharing this PC?", 19.0).color(p.text));
+        ui.label(
+            theme::semibold(
+                format!("Who is sharing {}?", crate::platform_text::computer()),
+                19.0,
+            )
+            .color(p.text),
+        );
         ui.label(theme::muted(
             &p,
             "Everyone gets their own pointer, keyboard and colour on the same desktop. You can add more people later.",
@@ -417,7 +423,7 @@ impl App {
         ui.label(theme::semibold("Touchpads and touchscreens", 19.0).color(p.text));
         ui.label(theme::muted(
             &p,
-            "A touchpad belongs to one person like a mouse. A touchscreen is shared: Windows cannot tell whose finger touched it, so touches act as the normal Windows pointer.",
+            format!("A touchpad belongs to one person like a mouse. A touchscreen is shared: {0} cannot tell whose finger touched it, so touches act as the normal {0} pointer.", crate::platform_text::os_name()),
         ));
         ui.add_space(10.0);
         let touch: Vec<(String, String, DevKind)> = self
@@ -523,7 +529,7 @@ impl App {
         ui.label(theme::semibold("Try it together", 19.0).color(p.text));
         ui.label(theme::muted(
             &p,
-            "Start sharing, then everyone at once: move your pointer, click into any window (for example Notepad) and type a few letters. Press Ctrl+Alt+F11 at any time to stop.",
+            format!("Start sharing, then everyone at once: move your pointer, click into any window (for example {}) and type a few letters. Press {} at any time to stop.", crate::platform_text::example_app(), crate::platform_text::emergency_combo()),
         ));
         ui.add_space(10.0);
         if !self.host.sharing() {
@@ -577,7 +583,7 @@ impl App {
         ui.label(theme::semibold("You're set", 19.0).color(p.text));
         ui.label(theme::muted(
             &p,
-            "KeyMate keeps running in the notification area. Start or stop sharing there or on Overview; Ctrl+Alt+F11 always restores normal input.",
+            format!("KeyMate keeps running in the {}. Start or stop sharing there or on Overview; {} always restores normal input.", crate::platform_text::tray_area(), crate::platform_text::emergency_combo()),
         ));
         ui.add_space(16.0);
         if theme::button(ui, &p, Kind::Primary, "Close", true).clicked() {

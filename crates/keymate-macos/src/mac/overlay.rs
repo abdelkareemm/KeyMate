@@ -25,6 +25,51 @@ objc2::define_class!(
         } }
     }
 );
+/// The label text as an 8-bit coverage mask (semibold system font), so the shared sprite code draws the same
+/// rounded coloured pill as on Windows.
+unsafe fn text_mask(text: &str, px: f64) -> Option<keymate_overlay::raster::Mask> {
+    if text.is_empty() {
+        return None;
+    }
+    let string = NSString::from_str(text);
+    let weight: f64 = 0.3; // NSFontWeightSemibold
+    let font: *mut AnyObject = msg_send![class!(NSFont),systemFontOfSize:px,weight:weight];
+    let white: *mut AnyObject = msg_send![class!(NSColor), whiteColor];
+    let attrs: Retained<AnyObject> = msg_send![class!(NSMutableDictionary), dictionary];
+    let (kf, kc) = (NSString::from_str("NSFont"), NSString::from_str("NSColor"));
+    let _: () = msg_send![&*attrs,setObject:font,forKey:&*kf];
+    let _: () = msg_send![&*attrs,setObject:white,forKey:&*kc];
+    let size: NSSize = msg_send![&*string,sizeWithAttributes:&*attrs];
+    let (width, height) = (
+        (size.width.ceil() as usize).max(1) + 2,
+        (size.height.ceil() as usize).max(1),
+    );
+    let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSBitmapImageRep), alloc];
+    let space = NSString::from_str("NSDeviceRGBColorSpace");
+    let rep: Retained<AnyObject> = msg_send![alloc,initWithBitmapDataPlanes:std::ptr::null_mut::<*mut u8>(),pixelsWide:width as isize,pixelsHigh:height as isize,bitsPerSample:8isize,samplesPerPixel:4isize,hasAlpha:true,isPlanar:false,colorSpaceName:&*space,bitmapFormat:0usize,bytesPerRow:(width*4) as isize,bitsPerPixel:32isize];
+    let data: *mut u8 = msg_send![&*rep, bitmapData];
+    if data.is_null() {
+        return None;
+    }
+    std::ptr::write_bytes(data, 0, width * height * 4);
+    let ctx: *mut AnyObject =
+        msg_send![class!(NSGraphicsContext),graphicsContextWithBitmapImageRep:&*rep];
+    if ctx.is_null() {
+        return None;
+    }
+    let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+    let _: () = msg_send![class!(NSGraphicsContext),setCurrentContext:ctx];
+    let _: () = msg_send![&*string,drawAtPoint:NSPoint::new(1.0,0.0),withAttributes:&*attrs];
+    let _: () = msg_send![ctx, flushGraphics];
+    let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+    // Premultiplied RGBA of white text: the alpha byte is the coverage.
+    let px = std::slice::from_raw_parts(data, width * height * 4);
+    Some(keymate_overlay::raster::Mask {
+        width,
+        height,
+        data: px.chunks_exact(4).map(|p| p[3]).collect(),
+    })
+}
 // libdispatch (part of libSystem): run the AppKit work on the main queue, so pointers move even while the
 // KeyMate window is hidden, minimised or idle (egui only repaints the window when something in it changes).
 #[repr(C)]
@@ -215,9 +260,10 @@ impl Handle {
             let screen:*mut AnyObject=msg_send![screens,objectAtIndex:0usize];
             let main:NSRect=msg_send![screen,frame];
             for f in frames.iter().filter(|f|f.visible){
-                let sprite=keymate_overlay::sprite::render(&f.style,1.0,&keymate_overlay::SpriteState{pressed:f.buttons!=0,ripple:located.1.get(&f.id).map(|t|(t.elapsed().as_secs_f32()/0.36).min(1.0)),locate:located.0.get(&f.id).map(|t|t.elapsed().as_secs_f32().min(1.0)),..Default::default()},None);
-                let label_width=if f.style.label.is_empty(){0.0}else{(f.style.label.chars().count().min(64) as f64*8.0+16.0).min(528.0)};
-                let rect=NSRect::new(NSPoint::new(f.x-sprite.hot_x as f64,main.size.height-f.y-sprite.canvas.height as f64+sprite.hot_y as f64),NSSize::new(sprite.canvas.width as f64+label_width,sprite.canvas.height as f64));
+                let label_px=(f.style.size*0.46).clamp(11.0,22.0).round() as f64;
+                let label=if f.style.label.is_empty(){None}else{text_mask(&f.style.label.chars().take(64).collect::<String>(),label_px)};
+                let sprite=keymate_overlay::sprite::render(&f.style,1.0,&keymate_overlay::SpriteState{pressed:f.buttons!=0,ripple:located.1.get(&f.id).map(|t|(t.elapsed().as_secs_f32()/0.36).min(1.0)),locate:located.0.get(&f.id).map(|t|t.elapsed().as_secs_f32().min(1.0)),..Default::default()},label.as_ref());
+                let rect=NSRect::new(NSPoint::new(f.x-sprite.hot_x as f64,main.size.height-f.y-sprite.canvas.height as f64+sprite.hot_y as f64),NSSize::new(sprite.canvas.width as f64,sprite.canvas.height as f64));
                 let w=windows.entry(f.id.clone()).or_insert_with(||{
                     let alloc:objc2::rc::Allocated<AnyObject>=msg_send![PointerWindow::class(),alloc];
                     let w:Retained<AnyObject>=msg_send![alloc,initWithContentRect:rect,styleMask:0usize,backing:2usize,defer:false];
@@ -247,15 +293,6 @@ impl Handle {
                 let container_alloc:objc2::rc::Allocated<AnyObject>=msg_send![class!(NSView),alloc];
                 let container:Retained<AnyObject>=msg_send![container_alloc,initWithFrame:NSRect::new(NSPoint::new(0.0,0.0),rect.size)];
                 let _:()=msg_send![&*container,addSubview:&*view];
-                if label_width>0.0 {
-                    let text=NSString::from_str(&f.style.label.chars().take(64).collect::<String>());
-                    let label:Retained<AnyObject>=msg_send![class!(NSTextField),labelWithString:&*text];
-                    let color:*mut AnyObject=msg_send![class!(NSColor),whiteColor];
-                    let background:*mut AnyObject=msg_send![class!(NSColor),blackColor];
-                    let _:()=msg_send![&*label,setTextColor:color];let _:()=msg_send![&*label,setBackgroundColor:background];let _:()=msg_send![&*label,setDrawsBackground:true];
-                    let _:()=msg_send![&*label,setFrame:NSRect::new(NSPoint::new(sprite.canvas.width as f64-4.0,(sprite.canvas.height as f64/2.0-9.0).max(0.0)),NSSize::new(label_width,20.0))];
-                    let _:()=msg_send![&*container,addSubview:&*label];
-                }
                 let _:()=msg_send![&**w,setContentView:&*container];let _:()=msg_send![&**w,setFrame:rect,display:true];let _:()=msg_send![&**w,orderFrontRegardless];
             }
         })

@@ -23,6 +23,7 @@ mod platform;
 #[cfg(not(windows))]
 #[path = "platform_unix.rs"]
 mod platform;
+mod platform_text;
 mod power;
 mod remote;
 mod sdk;
@@ -144,7 +145,12 @@ fn run_app() {
         Ok(a) => a,
         Err(e) => {
             platform::attach_console();
-            eprintln!("KeyMate: {e}\nUsage: KeyMate.exe [-dev] [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>] [--connect <host[:port]> [--code <code>] [--name <name>]]\n       KeyMate.exe --mcp [--name N] [--remote A --code C] | --recovery <command> | --recover | --restore-input | --status | --relay [bind]");
+            let prog = if cfg!(windows) {
+                "KeyMate.exe"
+            } else {
+                "KeyMate"
+            };
+            eprintln!("KeyMate: {e}\nUsage: {prog} [-dev] [--safe] [--theme Light|Dark|System] [--selftest-routing <report.json>] [--selftest-seats <report.json> [keymate-e2e.exe]] [--capture <folder>] [--connect <host[:port]> [--code <code>] [--name <name>]]\n       {prog} --mcp [--name N] [--remote A --code C] | --recovery <command> | --recover | --restore-input | --status | --relay [bind]");
             std::process::exit(2);
         }
     };

@@ -375,7 +375,10 @@ pub fn validate_shortcuts(profiles: &[UserProfile]) -> Vec<ShortcutIssue> {
                     &p.id,
                     &normal,
                     Severity::Error,
-                    "Conflicts with a Windows system shortcut.",
+                    &format!(
+                        "Conflicts with a {} system shortcut.",
+                        crate::platform_text::os_name()
+                    ),
                 ));
             } else if COMMON_APPLICATION.contains(&normal.as_str()) {
                 issues.push(issue(
@@ -417,6 +420,14 @@ pub fn validate_shortcuts(profiles: &[UserProfile]) -> Vec<ShortcutIssue> {
 
 pub fn normalize_executable(text: &str) -> String {
     let t = text.trim().trim_matches('"').trim();
+    if cfg!(target_os = "macos") {
+        // Rules name the running process, which is the application's name: a picked `.app` bundle becomes that.
+        let bundle = t.trim_end_matches('/');
+        return match bundle.strip_suffix(".app") {
+            Some(stem) => stem.rsplit('/').next().unwrap_or(stem).to_string(),
+            None => t.to_string(),
+        };
+    }
     if t.is_empty()
         || t.contains('\\')
         || t.contains('/')
@@ -737,13 +748,13 @@ pub fn header_pill(
 }
 
 /// Overview hero title and body.
-pub fn hero(sharing: bool, ready: bool) -> (&'static str, &'static str) {
+pub fn hero(sharing: bool, ready: bool) -> (&'static str, String) {
     if sharing {
-        ("Your desktop is being shared", "Each person's mouse moves their own pointer and each keyboard types where its person last clicked. Press Ctrl+Alt+F11 at any time to stop everything and restore normal input.")
+        ("Your desktop is being shared", format!("Each person's mouse moves their own pointer and each keyboard types where its person last clicked. Press {} at any time to stop everything and restore normal input.", crate::platform_text::emergency_combo()))
     } else if ready {
-        ("Ready to share this desktop", "Start the shared desktop to give every assigned mouse its own pointer and every assigned keyboard its own typing target. Nothing is installed or changed in Windows; stopping restores normal input.")
+        ("Ready to share this desktop", format!("Start the shared desktop to give every assigned mouse its own pointer and every assigned keyboard its own typing target. Nothing is installed or changed in {}; stopping restores normal input.", crate::platform_text::os_name()))
     } else {
-        ("Connect people to their devices", "Assign at least one connected mouse or keyboard to a person. The quickest way is Identify: pick a person, then press a key or move the mouse they will use.")
+        ("Connect people to their devices", "Assign at least one connected mouse or keyboard to a person. The quickest way is Identify: pick a person, then press a key or move the mouse they will use.".into())
     }
 }
 

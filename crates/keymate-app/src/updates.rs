@@ -232,7 +232,7 @@ impl App {
                 });
             }
             ui.add_space(4.0);
-            ui.label(RichText::new("Checks github.com about 30 seconds after start and every 6 hours. Nothing about you or this PC is sent, and an update is only installed when its signature and checksum verify. See docs/UPDATES.md.").size(12.5).color(p.muted));
+            ui.label(RichText::new("Checks github.com about 30 seconds after start and every 6 hours. Nothing about you or this PC is sent, and an update is only installed when its signature and checksum verify. See docs/UPDATES.md.".replace("this PC", crate::platform_text::computer())).size(12.5).color(p.muted));
         });
     }
 }

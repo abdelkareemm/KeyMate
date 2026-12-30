@@ -1386,9 +1386,9 @@ mod imp {
                 }
                 ui.add_space(8.0);
                 ui.label(RichText::new(match kind {
-                    SeatKind::Agent => "If you approve, this AI agent gets its own coloured pointer and keyboard on this desktop. It can see the screen, move, click and type in the windows it chooses while sharing runs. People always come first: it waits while someone is using the same window. You can pause or remove it at any time, and Ctrl+Alt+F11 stops it.",
-                    SeatKind::Remote => "If you approve, this person gets their own coloured pointer and keyboard on this desktop and can see the screen. You can pause or remove them at any time, and Ctrl+Alt+F11 stops them.",
-                }).color(p.text));
+                    SeatKind::Agent => "If you approve, this AI agent gets its own coloured pointer and keyboard on this desktop. It can see the screen, move, click and type in the windows it chooses while sharing runs. People always come first: it waits while someone is using the same window. You can pause or remove it at any time, and {} stops it.",
+                    SeatKind::Remote => "If you approve, this person gets their own coloured pointer and keyboard on this desktop and can see the screen. You can pause or remove them at any time, and {} stops them.",
+                }.replace("{}", crate::platform_text::emergency_combo())).color(p.text));
                 ui.add_space(10.0);
                 theme::switch(ui, p, &mut remember, "Approve this name automatically next time");
                 ui.add_space(14.0);
@@ -1426,7 +1426,7 @@ mod imp {
             ui,
             p,
             "AI agents and remote seats",
-            Some("Let an AI agent (for example Claude Code or Codex through KeyMate.Mcp.exe) or a remote participant use this desktop with its own pointer and keyboard."),
+            Some("Let an AI agent (for example Claude Code or Codex through KeyMate --mcp) or a remote participant use this desktop with its own pointer and keyboard."),
         );
         let (mut allow, seats, log, status, remembered) = with(|s| {
             (
@@ -1454,7 +1454,7 @@ mod imp {
             if theme::switch(ui, p, &mut allow, "Allow AI agents and remote seats").changed() {
                 set_allowed(allow);
             }
-            ui.label(theme::muted(p, "Off by default. Only programs running as you on this PC can connect, and each new connection asks you first."));
+            ui.label(theme::muted(p, format!("Off by default. Only programs running as you on {} can connect, and each new connection asks you first.", crate::platform_text::computer())));
             if !status.is_empty() {
                 ui.add_space(6.0);
                 ui.label(RichText::new(&status).color(p.danger));
@@ -1553,7 +1553,13 @@ mod imp {
             if !log.is_empty() {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Recent seat actions").color(p.text).strong());
-                ui.label(theme::muted(p, "Actions only; typed text is never recorded. Full log: %LOCALAPPDATA%\\KeyMate\\logs\\seat-actions.log"));
+                ui.label(theme::muted(
+                    p,
+                    format!(
+                        "Actions only; typed text is never recorded. Full log: {}",
+                        crate::platform_text::seat_log_display()
+                    ),
+                ));
                 for l in &log {
                     ui.label(RichText::new(l).small().monospace().color(p.muted));
                 }

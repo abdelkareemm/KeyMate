@@ -326,7 +326,9 @@ mod imp {
                 Some(inv) => {
                     let ip = keymate_remote::host::primary_lan_ip()
                         .map(|a| a.to_string())
-                        .unwrap_or_else(|| "this PC's address".into());
+                        .unwrap_or_else(|| {
+                            format!("{}'s address", crate::platform_text::computer())
+                        });
                     ui.label(theme::muted(
                         p,
                         "Give the other person this address and code:",

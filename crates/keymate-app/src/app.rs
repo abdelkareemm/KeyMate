@@ -99,7 +99,13 @@ impl Page {
     pub fn subtitle(self) -> &'static str {
         match self {
             Page::Overview => "Who is sharing this desktop right now",
-            Page::Users => "Names, colours and pointers for everyone at this PC",
+            Page::Users => {
+                if cfg!(target_os = "macos") {
+                    "Names, colours and pointers for everyone at this Mac"
+                } else {
+                    "Names, colours and pointers for everyone at this PC"
+                }
+            }
             Page::Devices => "Connect each mouse and keyboard to a person",
             Page::Workspaces => "Optional screen regions for each person",
             Page::Applications => "Who owns which window, and how keys reach each app",
@@ -295,19 +301,22 @@ pub fn start_blocker(
     router: bool,
     hotkey: bool,
     connected_assigned: usize,
-) -> Result<(), &'static str> {
+) -> Result<(), String> {
     if !input_running {
-        return Err("Cannot start: the input service is not running. Restart KeyMate; if it keeps failing, export a diagnostics report.");
+        return Err("Cannot start: the input service is not running. Restart KeyMate; if it keeps failing, export a diagnostics report.".into());
     }
     if !router {
-        return Err("Cannot start: this build of KeyMate does not include the input router.");
+        return Err(
+            "Cannot start: this build of KeyMate does not include the input router.".into(),
+        );
     }
     if !hotkey {
-        return Err("Cannot start: Ctrl+Alt+F11 is taken by another program, so there would be no emergency stop. Close that program and try again.");
+        return Err(format!("Cannot start: {} is taken by another program, so there would be no emergency stop. Close that program and try again.", crate::platform_text::emergency_combo()));
     }
     if connected_assigned == 0 {
         return Err(
-            "Assign at least one connected mouse or keyboard to a person who has input enabled.",
+            "Assign at least one connected mouse or keyboard to a person who has input enabled."
+                .into(),
         );
     }
     Ok(())
@@ -370,7 +379,10 @@ impl App {
         let mut problems = start.problems;
         problems.extend(power_problem);
         if platform::restore_cursor_if_marker() {
-            problems.push("The Windows pointer was restored after an unexpected exit.".into());
+            problems.push(format!(
+                "The {} pointer was restored after an unexpected exit.",
+                crate::platform_text::os_name()
+            ));
         }
         let mut status = (String::from("Ready."), Tone::Muted);
         if let Some(m) = loaded.recovery_message.clone().or(routing_msg) {
@@ -762,7 +774,7 @@ impl App {
                 let tool = (self.config.mode == OperatingMode::Presentation).then_some(self.tool);
                 self.host.set_presentation(tool);
                 self.last_emergency = None;
-                self.set_status("Shared desktop is on. Each person's mouse moves their own pointer; each keyboard types where its person last clicked. Ctrl+Alt+F11 stops everything.", Tone::Success);
+                self.set_status(format!("Shared desktop is on. Each person's mouse moves their own pointer; each keyboard types where its person last clicked. {} stops everything.", crate::platform_text::emergency_combo()), Tone::Success);
             }
             Err(e) => self.set_status(format!("Sharing could not start: {e}"), Tone::Danger),
         }
@@ -784,9 +796,12 @@ impl App {
         if was || !reason.is_empty() {
             self.set_status(
                 if reason.is_empty() {
-                    "Sharing stopped. Normal Windows input is back."
+                    format!(
+                        "Sharing stopped. Normal {} input is back.",
+                        crate::platform_text::os_name()
+                    )
                 } else {
-                    reason
+                    reason.to_string()
                 },
                 Tone::Muted,
             );
@@ -1022,7 +1037,10 @@ impl App {
             match ev {
                 UiEvent::Emergency(reason) => {
                     crate::ownership::clear_borders();
-                    crate::remote::stop_all("Emergency stop at the host (Ctrl+Alt+F11)");
+                    crate::remote::stop_all(&format!(
+                        "Emergency stop at the host ({})",
+                        crate::platform_text::emergency_combo()
+                    ));
                     self.host.set_collaboration(false);
                     self.collab_on = false;
                     self.last_emergency = Some(reason.clone());
@@ -1041,14 +1059,38 @@ impl App {
                     self.config.assign(&device, Some(&user));
                     self.changed();
                     self.devices = self.host.devices();
-                    let dname = self.devices.iter().find(|d| d.id.eq_ignore_ascii_case(&device)).map(|d| d.name.clone()).unwrap_or(device);
-                    let uname = self.config.profile(&user).map(|p| p.name.clone()).unwrap_or(user);
-                    self.set_status(format!("{dname} assigned to {uname}. Nothing that was typed was kept."), Tone::Success);
+                    let dname = self
+                        .devices
+                        .iter()
+                        .find(|d| d.id.eq_ignore_ascii_case(&device))
+                        .map(|d| d.name.clone())
+                        .unwrap_or(device);
+                    let uname = self
+                        .config
+                        .profile(&user)
+                        .map(|p| p.name.clone())
+                        .unwrap_or(user);
+                    self.set_status(
+                        format!("{dname} assigned to {uname}. Nothing that was typed was kept."),
+                        Tone::Success,
+                    );
                 }
                 UiEvent::Shortcut { user, action } => self.run_shortcut(&user, &action),
-                UiEvent::HotkeyUnavailable => self.set_status("Ctrl+Alt+F11 is taken by another program. Sharing cannot start until it is free.", Tone::Danger),
+                UiEvent::HotkeyUnavailable => self.set_status(
+                    format!(
+                        "{} is taken by another program. Sharing cannot start until it is free.",
+                        crate::platform_text::emergency_combo()
+                    ),
+                    Tone::Danger,
+                ),
                 UiEvent::CollabKey { user, vk, ch } => {
-                    if self.page == Page::Collaboration && (crate::seats::is_seat_user(&user) || self.config.profile(&user).is_some_and(|p| p.allow_collaboration)) {
+                    if self.page == Page::Collaboration
+                        && (crate::seats::is_seat_user(&user)
+                            || self
+                                .config
+                                .profile(&user)
+                                .is_some_and(|p| p.allow_collaboration))
+                    {
                         if let Some(c) = ch.filter(|_| collab::edit_for_vk(vk).is_none()) {
                             self.collab.apply(&user, collab::Edit::Insert(c));
                         } else if let Some(e) = collab::edit_for_vk(vk) {
@@ -1220,7 +1262,7 @@ impl App {
                     p.y,
                     p.buttons,
                     if p.holds_system_pointer {
-                        ", holds the Windows pointer"
+                        ", holds the system pointer"
                     } else {
                         ""
                     }
@@ -1482,9 +1524,10 @@ impl App {
                                 ui.label(theme::semibold("Emergency stop", 13.0).color(p.text));
                             });
                             ui.label(
-                                RichText::new(
-                                    "Ctrl + Alt + F11 restores normal input at any time.",
-                                )
+                                RichText::new(format!(
+                                    "{} restores normal input at any time.",
+                                    crate::platform_text::emergency_combo().replace('+', " + ")
+                                ))
                                 .size(12.0)
                                 .color(p.muted),
                             );
@@ -1689,7 +1732,13 @@ impl eframe::App for App {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            self.set_status("KeyMate keeps sharing in the notification area. Use Exit there, or stop sharing first.", Tone::Muted);
+            self.set_status(
+                format!(
+                    "KeyMate keeps sharing in the {}. Use Exit there, or stop sharing first.",
+                    crate::platform_text::tray_area()
+                ),
+                Tone::Muted,
+            );
         }
         self.set_collab(self.page == Page::Collaboration && self.host.sharing());
         self.rail(ctx);
@@ -1849,7 +1898,7 @@ mod tests {
             .contains("router"));
         assert!(start_blocker(true, true, false, 1)
             .unwrap_err()
-            .contains("Ctrl+Alt+F11"));
+            .contains(crate::platform_text::emergency_combo()));
         assert!(start_blocker(true, true, true, 0)
             .unwrap_err()
             .contains("Assign"));

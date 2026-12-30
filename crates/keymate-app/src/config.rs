@@ -68,7 +68,13 @@ impl Label for ConflictPolicy {
 impl Label for ClipboardMode {
     fn label(&self) -> &'static str {
         match self {
-            ClipboardMode::SharedSystem => "Shared Windows clipboard",
+            ClipboardMode::SharedSystem => {
+                if cfg!(target_os = "macos") {
+                    "Shared macOS clipboard"
+                } else {
+                    "Shared Windows clipboard"
+                }
+            }
             ClipboardMode::PerUserLogical => "Per-person KeyMate clipboard",
             ClipboardMode::ExplicitCommands => "Explicit KeyMate copy/paste commands",
             ClipboardMode::Disabled => "Disabled",
@@ -111,7 +117,13 @@ impl Theme {
 impl Label for Theme {
     fn label(&self) -> &'static str {
         match self {
-            Theme::System => "Use Windows setting",
+            Theme::System => {
+                if cfg!(target_os = "macos") {
+                    "Use macOS setting"
+                } else {
+                    "Use Windows setting"
+                }
+            }
             Theme::Light => "Light",
             Theme::Dark => "Dark",
         }

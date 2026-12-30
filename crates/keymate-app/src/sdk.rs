@@ -148,7 +148,10 @@ mod imp {
             .unwrap_or_else(|p| p.into_inner())
             .clone();
         let mut text = match clients.len() {
-            0 => "On. Waiting for KeyMate-aware apps on this PC; none are connected.".to_string(),
+            0 => format!(
+                "On. Waiting for KeyMate-aware apps on {}; none are connected.",
+                crate::platform_text::computer()
+            ),
             _ => {
                 let names: Vec<String> = clients
                     .iter()

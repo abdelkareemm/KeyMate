@@ -297,7 +297,10 @@ impl App {
                 ),
                 (
                     self.host.hotkey_ready(),
-                    "Emergency stop Ctrl+Alt+F11 ready".to_string(),
+                    format!(
+                        "Emergency stop {} ready",
+                        crate::platform_text::emergency_combo()
+                    ),
                 ),
                 (
                     connected > 0,
@@ -368,7 +371,7 @@ impl App {
                         x.x,
                         x.y,
                         if x.holds_system_pointer {
-                            " (controls the Windows pointer)"
+                            " (controls the system pointer)"
                         } else {
                             ""
                         }
@@ -554,7 +557,7 @@ impl App {
 
     pub(crate) fn page_users(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
-        ui.label(RichText::new("Everyone at this PC gets a colour, a name label and their own pointer. Changes apply immediately, even while sharing.").color(p.muted));
+        ui.label(RichText::new(format!("Everyone at {} gets a colour, a name label and their own pointer. Changes apply immediately, even while sharing.", crate::platform_text::computer())).color(p.muted));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if theme::button(
@@ -769,7 +772,7 @@ impl App {
                             let r = ui
                                 .add(
                                     egui::TextEdit::singleline(&mut buf)
-                                        .hint_text("e.g. notepad, chrome")
+                                        .hint_text(crate::platform_text::preferred_apps_hint())
                                         .desired_width(ui.available_width().min(320.0)),
                                 )
                                 .on_hover_text(
@@ -1281,32 +1284,34 @@ impl App {
                 });
             });
         });
-        theme::section(ui, &p, "Isolated environment", Some("For full isolation, run an app in Windows Sandbox; KeyMate can write a starter configuration."));
-        theme::card(ui, &p, |ui| {
-            ui.label(RichText::new("Windows Sandbox needs Windows 11 Pro or Enterprise with the feature turned on. The configuration maps nothing from this PC except a read-only Downloads folder.").color(p.muted));
-            ui.add_space(8.0);
-            if theme::button(
-                ui,
-                &p,
-                Kind::Secondary,
-                "Create Sandbox configuration…",
-                true,
-            )
-            .clicked()
-            {
-                if let Some(path) = platform::file_dialog(
+        if !cfg!(target_os = "macos") {
+            theme::section(ui, &p, "Isolated environment", Some("For full isolation, run an app in Windows Sandbox; KeyMate can write a starter configuration."));
+            theme::card(ui, &p, |ui| {
+                ui.label(RichText::new("Windows Sandbox needs Windows 11 Pro or Enterprise with the feature turned on. The configuration maps nothing from this PC except a read-only Downloads folder.").color(p.muted));
+                ui.add_space(8.0);
+                if theme::button(
+                    ui,
+                    &p,
+                    Kind::Secondary,
+                    "Create Sandbox configuration…",
                     true,
-                    "Save Sandbox configuration",
-                    &[("Windows Sandbox", "*.wsb")],
-                    Some("KeyMate.wsb"),
-                ) {
-                    match std::fs::write(&path, sandbox_config()) {
-                        Ok(()) => self.set_status(format!("Sandbox configuration saved to {}. Double-click it to start the sandbox.", path.display()), Tone::Success),
-                        Err(e) => self.set_status(format!("Could not save: {e}"), Tone::Danger),
+                )
+                .clicked()
+                {
+                    if let Some(path) = platform::file_dialog(
+                        true,
+                        "Save Sandbox configuration",
+                        &[("Windows Sandbox", "*.wsb")],
+                        Some("KeyMate.wsb"),
+                    ) {
+                        match std::fs::write(&path, sandbox_config()) {
+                            Ok(()) => self.set_status(format!("Sandbox configuration saved to {}. Double-click it to start the sandbox.", path.display()), Tone::Success),
+                            Err(e) => self.set_status(format!("Could not save: {e}"), Tone::Danger),
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
     }
 
     fn monitor_map(&mut self, ui: &mut egui::Ui) {
@@ -1427,17 +1432,19 @@ impl App {
             );
             if on {
                 ui.add_space(4.0);
-                let mut borders = self.routing.window_borders;
-                if theme::switch(
-                    ui,
-                    &p,
-                    &mut borders,
-                    "Colour owned window frames (Windows 11)",
-                )
-                .changed()
-                {
-                    self.routing.window_borders = borders;
-                    self.routing_changed();
+                if !cfg!(target_os = "macos") {
+                    let mut borders = self.routing.window_borders;
+                    if theme::switch(
+                        ui,
+                        &p,
+                        &mut borders,
+                        "Colour owned window frames (Windows 11)",
+                    )
+                    .changed()
+                    {
+                        self.routing.window_borders = borders;
+                        self.routing_changed();
+                    }
                 }
                 let mut auto = self.routing.auto_assign_new_windows;
                 if theme::switch(
@@ -1649,14 +1656,18 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_rule)
-                        .hint_text("Program, e.g. notepad.exe")
+                        .hint_text(crate::platform_text::program_hint())
                         .desired_width(260.0),
                 );
                 if theme::button(ui, &p, Kind::Secondary, "Browse…", true).clicked() {
                     if let Some(path) = platform::file_dialog(
                         false,
-                        "Choose a program",
-                        &[("Programs", "*.exe")],
+                        if cfg!(target_os = "macos") {
+                            "Choose an application"
+                        } else {
+                            "Choose a program"
+                        },
+                        &[crate::platform_text::program_filter()],
                         None,
                     ) {
                         self.new_rule = path.display().to_string();
@@ -1740,14 +1751,14 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.launch_path)
-                        .hint_text("Path to a program")
+                        .hint_text(crate::platform_text::launch_hint())
                         .desired_width(360.0),
                 );
                 if theme::button(ui, &p, Kind::Secondary, "Browse…", true).clicked() {
                     if let Some(path) = platform::file_dialog(
                         false,
-                        "Choose a program",
-                        &[("Programs", "*.exe")],
+                        if cfg!(target_os = "macos") { "Choose an application" } else { "Choose a program" },
+                        &[crate::platform_text::program_filter()],
                         None,
                     ) {
                         self.launch_path = path.display().to_string();
@@ -2077,10 +2088,10 @@ impl App {
                     ui.add_space(8.0);
                     let note = match self.config.clipboard_mode {
                         ClipboardMode::SharedSystem => {
-                            "Everyone shares the normal Windows clipboard."
+                            &format!("Everyone shares the normal {} clipboard.", crate::platform_text::os_name())
                         }
                         ClipboardMode::PerUserLogical => {
-                            "Each person's copy is kept apart: Ctrl+V and Shift+Insert paste their own. Hand a copy to someone below."
+                            if cfg!(target_os = "macos") { "Each person's copy is kept apart: Cmd+V pastes their own. Hand a copy to someone below." } else { "Each person's copy is kept apart: Ctrl+V and Shift+Insert paste their own. Hand a copy to someone below." }
                         }
                         ClipboardMode::ExplicitCommands => {
                             "Each person's copy is kept apart; content moves to someone else only with Send below."
@@ -2094,7 +2105,7 @@ impl App {
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(
-                                "Pasting from a menu or toolbar uses whatever is on the Windows clipboard at that moment. Contents are kept in memory only and never saved.",
+                                format!("Pasting from a menu or toolbar uses whatever is on the {} clipboard at that moment. Contents are kept in memory only and never saved.", crate::platform_text::os_name()),
                             )
                             .small()
                             .color(p.muted),
@@ -2147,7 +2158,10 @@ impl App {
                     s.age_ms / 1000
                 );
                 if s.on_system_clipboard {
-                    line.push_str(" (on the Windows clipboard now)");
+                    line.push_str(&format!(
+                        " (on the {} clipboard now)",
+                        crate::platform_text::os_name()
+                    ));
                 }
                 ui.label(line);
                 if can_send {
@@ -2259,9 +2273,9 @@ impl App {
                         &p,
                         "Emergency shortcut",
                         if self.host.hotkey_ready() {
-                            "Ctrl+Alt+F11 registered"
+                            format!("{} registered", crate::platform_text::emergency_combo())
                         } else {
-                            "Not registered"
+                            "Not registered".to_string()
                         },
                         LABEL_W,
                     );
@@ -2409,7 +2423,7 @@ impl App {
                             "Person",
                             "Position",
                             "Buttons",
-                            "Windows pointer",
+                            crate::platform_text::pointer_header(),
                             "Typing into",
                         ] {
                             ui.label(theme::muted(&p, h));
@@ -2582,11 +2596,13 @@ impl App {
                         }
                     });
                     ui.add_space(4.0);
-                    ui.label(RichText::new("System follows the Windows light or dark setting. Pointer colours are checked for contrast against both.").size(12.5).color(p.muted));
+                    ui.label(RichText::new(format!("System follows the {} light or dark setting. Pointer colours are checked for contrast against both.", crate::platform_text::os_name())).size(12.5).color(p.muted));
                 } else {
                     theme::card_title(ui, &p, "Startup", None);
                     let mut on = platform::autostart_enabled();
-                    if theme::switch(ui, &p, &mut on, "Start with Windows").changed() {
+                    if theme::switch(ui, &p, &mut on, crate::platform_text::autostart_label())
+                        .changed()
+                    {
                         match platform::set_autostart(on) {
                             Ok(()) => {
                                 self.config.start_with_windows = on;
@@ -2614,7 +2630,7 @@ impl App {
                     &mut r.route_keyboard,
                 ),
                 (
-                    "Hide the Windows pointer while sharing",
+                    crate::platform_text::hide_pointer_label(),
                     &mut r.hide_system_cursor,
                 ),
                 (
@@ -2643,7 +2659,7 @@ impl App {
             ) {
                 r.hover_lease_milliseconds = lease as i32;
             }
-            ui.label(RichText::new("How long the Windows pointer stays with the person who last moved, so hover menus and tooltips do not flicker between people.").size(12.5).color(p.muted));
+            ui.label(RichText::new(format!("How long the {} pointer stays with the person who last moved, so hover menus and tooltips do not flicker between people.", crate::platform_text::os_name())).size(12.5).color(p.muted));
             if r != self.routing {
                 self.routing = r;
                 self.routing_changed();
@@ -2707,7 +2723,7 @@ impl App {
         self.updates_card(ui);
         theme::section(ui, &p, "Privacy", None);
         theme::card(ui, &p, |ui| {
-            ui.label(RichText::new("Everything stays on this PC: no account, telemetry, cloud service, input logs or clipboard history. Settings are stored in your Windows profile under %LOCALAPPDATA%\\KeyMate. No administrator rights or drivers are needed.").color(p.text));
+            ui.label(RichText::new(format!("Everything stays on {}: no account, telemetry, cloud service, input logs or clipboard history. Settings are stored {}. No administrator rights or drivers are needed.", crate::platform_text::computer(), if cfg!(target_os = "macos") { format!("in {}", crate::platform_text::data_dir_display()) } else { format!("in your Windows profile under {}", crate::platform_text::data_dir_display()) })).color(p.text));
             ui.add_space(10.0);
             let mut sdk = self.routing.sdk_enabled;
             if theme::switch(
@@ -2732,7 +2748,7 @@ impl App {
 
     fn shortcuts_card(&mut self, ui: &mut egui::Ui) {
         let p = self.p;
-        theme::section(ui, &p, "Personal shortcuts", Some("Each person's keyboard can trigger actions for that person only. Ctrl+Alt+F11 is always the emergency stop."));
+        theme::section(ui, &p, "Personal shortcuts", Some(&format!("Each person's keyboard can trigger actions for that person only. {} is always the emergency stop.", crate::platform_text::emergency_combo())));
         let issues = logic::validate_shortcuts(&self.config.profiles);
         theme::card(ui, &p, |ui| {
             let actions: Vec<(usize, String)> = logic::SHORTCUT_ACTIONS

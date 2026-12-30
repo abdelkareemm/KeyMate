@@ -82,8 +82,11 @@ pub fn resolve_app(query: &str, start_menu: &[(String, String)]) -> Launch {
     if DENIED.contains(&q) {
         return Launch::Denied;
     }
-    if let Some((_, exe)) = BUILTIN.iter().find(|(n, _)| *n == q) {
-        return Launch::Run((*exe).into());
+    // The built-in names are Windows programs; on macOS only installed apps resolve.
+    if !cfg!(target_os = "macos") {
+        if let Some((_, exe)) = BUILTIN.iter().find(|(n, _)| *n == q) {
+            return Launch::Run((*exe).into());
+        }
     }
     let exact = start_menu.iter().find(|(n, _)| n.to_lowercase() == q);
     let loose = || {
@@ -191,9 +194,11 @@ pub fn handle(uid: &str, args: &Value, host: &Host) -> Result<Value, String> {
                 Launch::Run(t) => t,
                 Launch::Denied => return Err(format!("{app} cannot be started by a seat")),
                 Launch::Unknown => {
-                    return Err(format!(
-                    "no app named {app}: use the name of a Start-menu app, notepad, calc or paint"
-                ))
+                    return Err(if cfg!(target_os = "macos") {
+                        format!("no app named {app}: use the name of an installed application, for example TextEdit")
+                    } else {
+                        format!("no app named {app}: use the name of a Start-menu app, notepad, calc or paint")
+                    })
                 }
             };
             if busy(sys::foreground()) {
