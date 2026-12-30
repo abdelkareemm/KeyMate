@@ -10,13 +10,16 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{mpsc, Arc, Mutex},
 };
+/// AX window, its origin at the press, pointer at the press.
+type WindowDrag = (ffi::Cf, (f64, f64), (f64, f64));
+
 struct User {
     text_target: Option<ffi::Cf>,
     mouse_pid: u32,
     /// The held buttons were pressed on KeyMate's own window (they go to [`own_input`], not to a process).
     own: bool,
     /// A left drag on another app's title bar: (AX window, its origin at the press, pointer at the press).
-    window_drag: Option<(ffi::Cf, (f64, f64), (f64, f64))>,
+    window_drag: Option<WindowDrag>,
     semantic: u32,
     p: PointerSnapshot,
     keys: [bool; 256],
@@ -1028,12 +1031,7 @@ const TITLE_BAR: f64 = 28.0;
 
 /// A press on the bare title bar of window `target` (not on its buttons or a toolbar control) starts a window
 /// drag: returns its AX window, origin and the press point.
-fn title_drag(
-    target: isize,
-    element: Option<&ffi::Cf>,
-    x: f64,
-    y: f64,
-) -> Option<(ffi::Cf, (f64, f64), (f64, f64))> {
+fn title_drag(target: isize, element: Option<&ffi::Cf>, x: f64, y: f64) -> Option<WindowDrag> {
     let info = super::desktop::window_info(target)?;
     let b = info.bounds;
     if y < b.top as f64 || y >= b.top as f64 + TITLE_BAR || x < b.left as f64 || x >= b.right as f64
