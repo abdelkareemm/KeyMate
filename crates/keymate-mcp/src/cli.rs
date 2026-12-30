@@ -108,6 +108,10 @@ mod live {
             let args = args.clone();
             self.run(|c| c.ui(args.clone()))
         }
+        fn window(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+            let args = args.clone();
+            self.run(|c| c.window(args.clone()))
+        }
         fn pause_ms(&mut self, ms: u64) {
             std::thread::sleep(Duration::from_millis(ms));
         }

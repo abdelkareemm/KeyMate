@@ -11,6 +11,7 @@
 pub mod cli;
 mod elements;
 mod remote_seat;
+mod winmgmt;
 
 use keymate_ipc::seat::{base64_encode, SeatButton, SeatRect, SeatStatus, SeatWindow};
 use serde_json::{json, Value};
@@ -38,6 +39,10 @@ pub trait Seat {
     /// Accessibility-tree request (`args.op` = `snapshot` or `act`); returns the backend's result object.
     fn ui(&mut self, _args: &Value) -> Result<Value, String> {
         Err("this seat cannot read window contents as text; use screenshot".into())
+    }
+    /// Window and app management (`args.op` = `activate`, `minimize`, `restore`, `open_url`, `launch`).
+    fn window(&mut self, _args: &Value) -> Result<Value, String> {
+        Err("this seat cannot manage windows or start apps".into())
     }
     /// Pause between drag steps (real sleep in the binary, nothing in tests).
     fn pause_ms(&mut self, _ms: u64) {}
@@ -131,6 +136,9 @@ impl<S: Seat> Server<S> {
     fn call_inner(&mut self, name: &str, a: &Value) -> Result<Vec<Value>, String> {
         if elements::is_element_tool(name) {
             return self.element_tool(name, a);
+        }
+        if winmgmt::is_window_tool(name) {
+            return self.window_tool(name, a);
         }
         let s = &mut self.seat;
         match name {
@@ -335,7 +343,7 @@ impl<S: Seat> Server<S> {
     }
 }
 
-const INSTRUCTIONS: &str = "FAST PATH: read windows as text, not pixels. Call snapshot to get a compact accessibility tree where every interactable element has a ref like e12 (role, name, value, state, bounds), then act on refs with click_element, type_into, select_option, scroll_to and focus, and chain several steps in ONE call with batch (stops at the first error, optionally returns a fresh snapshot or diff). Use wait_for instead of sleeping, find to look for one element without the whole tree, and the observe option (diff or snapshot) on any action to see its effect without another round trip. Refs stay valid until the next snapshot; a stale-ref error means snapshot again. Use screenshot plus x/y tools only for canvas apps, games and anything snapshot cannot see. You control your own KeyMate seat on a shared Windows desktop: a separate coloured pointer and keyboard. People may be using the same desktop at the same time with their own pointers; they always come first. Coordinates are virtual-screen pixels (use screenshot to see them). Typing goes to the window you last clicked or claimed. If a tool says 'deferred' or 'paused', wait and try again later instead of retrying rapidly.";
+const INSTRUCTIONS: &str = "FAST PATH: read windows as text, not pixels. Call snapshot to get a compact accessibility tree where every interactable element has a ref like e12 (role, name, value, state, bounds), then act on refs with click_element, type_into, select_option, scroll_to and focus, and chain several steps in ONE call with batch (stops at the first error, optionally returns a fresh snapshot or diff). Use wait_for instead of sleeping, find to look for one element without the whole tree, and the observe option (diff or snapshot) on any action to see its effect without another round trip. Refs stay valid until the next snapshot; a stale-ref error means snapshot again. Use screenshot plus x/y tools only for canvas apps, games and anything snapshot cannot see. You control your own KeyMate seat on a shared Windows desktop: a separate coloured pointer and keyboard. People may be using the same desktop at the same time with their own pointers; they always come first. Coordinates are virtual-screen pixels (use screenshot to see them). If a window you need is covered or minimized, call activate_window (it also points your keyboard there and returns the title and page URL) instead of minimizing what is in front; open_url and launch start a page or an app and return its window handle. Typing goes to the window you last clicked or claimed. If a tool says 'deferred' or 'paused', wait and try again later instead of retrying rapidly.";
 
 pub(crate) fn text(s: &str) -> Value {
     json!({"type": "text", "text": s})
@@ -553,6 +561,7 @@ pub fn tool_list() -> Vec<Value> {
             "annotations": {"readOnlyHint": true}}),
     ];
     v.extend(elements::tool_defs());
+    v.extend(winmgmt::tool_defs());
     v
 }
 
@@ -645,6 +654,13 @@ mod tests {
                 900,
             ))
         }
+        fn window(&mut self, args: &Value) -> Result<Value, String> {
+            self.log.push(format!("window {}", args));
+            if args["title"] == "busy" {
+                return Err("deferred: a person is using the foreground window".into());
+            }
+            Ok(json!({"hwnd": 77, "title": "Docs", "process": "chrome"}))
+        }
         fn ui(&mut self, args: &Value) -> Result<Value, String> {
             self.log.push(format!("ui {}", args));
             match args["op"].as_str() {
@@ -704,6 +720,41 @@ mod tests {
             .filter_map(|c| c["text"].as_str())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn window_tools_are_listed_and_work_alone_and_in_batch() {
+        let names: Vec<String> = tool_list()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        for n in winmgmt::WINDOW_TOOLS {
+            assert!(names.iter().any(|x| x == n), "{n}");
+        }
+        assert!(INSTRUCTIONS.contains("activate_window"));
+        let mut s = Server::new(Fake::default());
+        let r = call(&mut s, "activate_window", json!({"hwnd": "0x4D"}));
+        assert!(s.seat.log[0].contains("\"hwnd\":77"), "{:?}", s.seat.log);
+        let t = text_of(&r);
+        assert!(t.contains("Docs") && t.contains("77"), "{t}");
+        // browsers get their URL from a one-node snapshot
+        assert!(s
+            .seat
+            .log
+            .iter()
+            .any(|l| l.starts_with("ui ") && l.contains("max_nodes")));
+        let r = call(&mut s, "activate_window", json!({"title": "busy"}));
+        assert!(text_of(&r).contains("deferred") || r["result"]["isError"] == true);
+        let r = call(&mut s, "open_url", json!({"url": "javascript:alert(1)"}));
+        assert!(r["result"]["isError"] == true, "{r}");
+        let r = call(&mut s, "activate_window", json!({}));
+        assert!(r["result"]["isError"] == true);
+        let r = call(
+            &mut s,
+            "batch",
+            json!({"steps": [{"tool": "open_url", "url": "https://example.com"}, {"tool": "launch", "app": "notepad"}]}),
+        );
+        assert!(text_of(&r).contains("2 step(s)"), "{}", text_of(&r));
     }
 
     #[test]
