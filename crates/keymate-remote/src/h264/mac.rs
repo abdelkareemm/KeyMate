@@ -115,6 +115,7 @@ extern "C" {
     static kVTCompressionPropertyKey_MaxFrameDelayCount: CFTypeRef;
     static kVTCompressionPropertyKey_MaxKeyFrameInterval: CFTypeRef;
     static kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: CFTypeRef;
+    static kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder: CFTypeRef;
     static kVTProfileLevel_H264_Main_AutoLevel: CFTypeRef;
     static kVTEncodeFrameOptionKey_ForceKeyFrame: CFTypeRef;
     fn VTCompressionSessionCreate(
@@ -130,6 +131,12 @@ extern "C" {
         session: *mut CFTypeRef,
     ) -> OSStatus;
     fn VTSessionSetProperty(session: CFTypeRef, key: CFTypeRef, value: CFTypeRef) -> OSStatus;
+    fn VTSessionCopyProperty(
+        session: CFTypeRef,
+        key: CFTypeRef,
+        alloc: CFTypeRef,
+        value: *mut CFTypeRef,
+    ) -> OSStatus;
     fn VTCompressionSessionPrepareToEncodeFrames(session: CFTypeRef) -> OSStatus;
     fn VTCompressionSessionEncodeFrame(
         session: CFTypeRef,
@@ -326,6 +333,8 @@ struct Encoder {
     rx: Receiver<(Vec<u8>, bool)>,
     _out: Box<EncOut>,
     bitrate_kbps: u32,
+    /// VideoToolbox reports a hardware encoder for this session.
+    hardware: bool,
 }
 
 impl Encoder {
@@ -395,9 +404,29 @@ impl Encoder {
             rx,
             _out: out,
             bitrate_kbps: 0,
+            hardware: false,
         };
         enc.set_bitrate(bitrate_kbps);
         unsafe { VTCompressionSessionPrepareToEncodeFrames(enc.session.0) };
+        let mut hw: CFTypeRef = ptr::null();
+        let st = unsafe {
+            VTSessionCopyProperty(
+                enc.session.0,
+                kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                ptr::null(),
+                &mut hw,
+            )
+        };
+        if st == 0 && !hw.is_null() {
+            enc.hardware = hw == unsafe { kCFBooleanTrue };
+            unsafe { CFRelease(hw) };
+        }
+        if !enc.hardware {
+            eprintln!(
+                "remote: VideoToolbox is encoding H.264 in software ({}x{})",
+                size.0, size.1
+            );
+        }
         Ok(enc)
     }
 
@@ -718,7 +747,14 @@ impl MacBackend {
 
 impl Backend for MacBackend {
     fn name(&self) -> String {
-        "ScreenCaptureKit + VideoToolbox (hardware)".into()
+        format!(
+            "ScreenCaptureKit + VideoToolbox ({})",
+            if self.enc.hardware {
+                "hardware"
+            } else {
+                "software"
+            }
+        )
     }
 
     fn source(&self) -> ScreenRect {

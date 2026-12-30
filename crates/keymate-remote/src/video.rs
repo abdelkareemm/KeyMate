@@ -84,7 +84,10 @@ pub struct VideoSettings {
 pub fn default_source(codecs: &[Codec], s: &VideoSettings) -> Box<dyn VideoSource> {
     if codecs.contains(&Codec::H264) && std::env::var_os("KEYMATE_REMOTE_NO_H264").is_none() {
         match H264Source::new(s) {
-            Ok(src) => return Box::new(src),
+            Ok(src) => {
+                eprintln!("KeyMate remote: streaming H.264 via {}", src.backend_name());
+                return Box::new(src);
+            }
             // no hardware or software encoder, no capture permission: the viewer gets JPEG instead
             Err(e) => eprintln!("KeyMate remote: H.264 unavailable ({e}), streaming JPEG"),
         }
