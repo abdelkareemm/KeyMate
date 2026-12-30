@@ -149,6 +149,52 @@ pub(crate) struct PendingLaunch {
     pub before: std::collections::HashSet<isize>,
 }
 
+/// Once, when the window first knows its screen: shrink the 1280x860 start size and move the window
+/// so it fits the screen's work area (a 1440x900 Mac has a menu bar and Dock; a 1366x768 or scaled
+/// laptop has a taskbar), instead of starting with its bottom or right edge off-screen.
+fn fit_to_screen(ctx: &egui::Context) {
+    let id = egui::Id::new("keymate-fitted-to-screen");
+    if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+        return;
+    }
+    let (Some(monitor), Some(outer), Some(inner)) = ctx.input(|i| {
+        let v = i.viewport();
+        (v.monitor_size, v.outer_rect, v.inner_rect)
+    }) else {
+        return;
+    };
+    ctx.data_mut(|d| d.insert_temp(id, true));
+    // Menu bar above and Dock below on macOS; the taskbar below on Windows.
+    let (top, bottom) = if cfg!(target_os = "macos") {
+        (34.0, 80.0)
+    } else {
+        (0.0, 56.0)
+    };
+    let deco = outer.size() - inner.size();
+    let avail = egui::vec2(monitor.x - 16.0, monitor.y - top - bottom) - deco;
+    let size = inner.size().min(avail).max(egui::vec2(900.0, 560.0));
+    if size != inner.size() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    }
+    // Window coordinates are global; only nudge a window that starts on the screen measured here.
+    if outer.min.x < 0.0
+        || outer.min.y < 0.0
+        || outer.min.x >= monitor.x
+        || outer.min.y >= monitor.y
+    {
+        return;
+    }
+    let outer_size = size + deco;
+    let max = egui::pos2(
+        (monitor.x - outer_size.x).max(0.0),
+        (monitor.y - bottom - outer_size.y).max(top),
+    );
+    let pos = egui::pos2(outer.min.x.clamp(0.0, max.x), outer.min.y.clamp(top, max.y));
+    if pos != outer.min {
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+    }
+}
+
 pub struct App {
     pub(crate) host: Host,
     events: Receiver<UiEvent>,
@@ -1727,6 +1773,9 @@ impl eframe::App for App {
             self.startup_ms = Some(self.started.elapsed().as_millis());
         }
         self.apply_theme(ctx);
+        if self.capture.is_none() {
+            fit_to_screen(ctx);
+        }
         self.handle_events(ctx);
         self.keyboard_nav(ctx);
         self.refresh_live();
