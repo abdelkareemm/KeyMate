@@ -131,7 +131,10 @@ fn full_session_with_approval_frames_input_permission_and_kick() {
         .unwrap(); // Win key: blocked on Windows hosts
     wait("input", || {
         let l = log.lock().unwrap();
-        l.iter().any(|e| e.contains("Text(\"hi\")")).then_some(())
+        // On a Mac host the Command key arrives after the text, so wait for both there.
+        (l.iter().any(|e| e.contains("Text(\"hi\")"))
+            && (cfg!(windows) || l.iter().any(|e| e.contains("vk: 91"))))
+        .then_some(())
     });
     {
         let l = log.lock().unwrap();
