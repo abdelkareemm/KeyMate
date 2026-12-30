@@ -67,6 +67,37 @@ Arguments after `--mcp`: `--name <display name>` (or `KEYMATE_SEAT_NAME`), `--he
 
 ### Tools
 
+### Windows and apps: activate, open_url, launch
+
+| Tool | What it does |
+|---|---|
+| `activate_window` `{hwnd \| title \| process}` | Restores the window if minimized, brings it to the front and points the seat's keyboard at it. Returns the title and, for browsers, the page URL, so no extra snapshot is needed. |
+| `minimize_window`, `restore_window` | Same targeting. Minimizing someone else's window is the last resort; prefer `activate_window` on the window you need. |
+| `open_url` `{url, browser?}` | Opens an `http://` or `https://` address (default browser, or chrome, msedge, firefox, brave, opera, vivaldi) and returns the new window's handle. |
+| `launch` `{app}` | Starts a Start-menu app by name (or notepad, calc, paint) and returns the new window's handle. |
+
+Safety reasoning. These act on the shared desktop exactly as a person at the PC would (raise a window, click a link, open
+an app from the Start menu), so they add no capability beyond what a seat's clicks and keys already have, and they are
+bounded further:
+
+- **The person keeps priority.** `activate_window`, `open_url` and `launch` take the foreground, so they answer
+  `deferred` (nothing changed, try again shortly) when a person typed or clicked in the current foreground window
+  within the last 1.5 s. `minimize_window` also defers when a person used the target window.
+- **Only web addresses.** `open_url` accepts absolute `http`/`https` URLs without credentials; `file:`, `javascript:`,
+  `data:`, `ms-*:`, UNC paths and everything else are refused by the app (not just by the MCP server), so a remote seat
+  cannot bypass the check.
+- **No paths or command lines.** `launch` takes a plain app name resolved against the built-in list (notepad, calc,
+  paint) and the Start-menu shortcuts. Shells and script hosts (cmd, powershell, pwsh, wscript, cscript, mshta,
+  regedit, reg, rundll32, wt, bash, msiexec) are never started.
+- **Logged.** Every request goes to `seat-actions.log` and the Collaboration page (as "window activate", "window open_url
+  scheme://host", "window launch name"); URL paths, queries and the like are never logged. The usual pause, emergency stop,
+  approval and rate limit apply.
+- **Event-driven wait.** `open_url` and `launch` return as soon as the new window (or a changed title in an existing
+  browser window) appears, up to 10 s, then error with "no new window"; there are no fixed sleeps.
+
+macOS uses `open` (URLs and `open -a <app>`) and raises windows with `NSRunningApplication` activate and AXRaise;
+`minimize_window` is not available there.
+
 ### Fast path: read windows as text (no screenshots)
 
 An agent that screenshots, thinks, clicks and screenshots again spends most of its time on model round trips and

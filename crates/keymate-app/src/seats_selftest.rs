@@ -183,6 +183,11 @@ fn open_target(exe: &Path, title: &str, x: i32, y: i32) -> Result<Target, String
     })
 }
 
+fn fg_window() -> isize {
+    // SAFETY: no preconditions.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
+}
+
 fn edit_text(h: HWND) -> String {
     // SAFETY: WM_GETTEXT into a buffer of the advertised size (+1 for NUL).
     unsafe {
@@ -481,6 +486,44 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
         busy && c2.is_ok() && waited >= 250,
         format!("person active {busy}; agent click waited {waited} ms then {c2:?}"),
     );
+
+    // activate_window: B is moved over A, the seat brings A back and its typing lands in A
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOP, SWP_NOSIZE};
+        let mut ra: windows_sys::Win32::Foundation::RECT = unsafe { std::mem::zeroed() };
+        // SAFETY: valid windows and out pointer; B is a test window of this selftest.
+        unsafe {
+            GetWindowRect(a.hwnd, &mut ra);
+            SetWindowPos(b.hwnd, HWND_TOP, ra.left + 5, ra.top + 5, 0, 0, SWP_NOSIZE);
+        }
+        crate::os::router::force_foreground(b.hwnd as isize);
+        std::thread::sleep(Duration::from_millis(1700)); // the person's last input ages past the 1.5 s window
+        let covered = crate::os::util::root(fg_window()) == b.hwnd as isize;
+        let before = edit_text(a.edit);
+        let t0 = Instant::now();
+        let act = client.window(serde_json::json!({"op": "activate", "hwnd": a.hwnd as i64}));
+        let took = t0.elapsed().as_millis();
+        let marker = "ACT-OK";
+        let typed = client.type_text(marker);
+        let landed = wait_until(2000, || {
+            edit_text(a.edit).len() >= before.len() + marker.len()
+        });
+        let fg = crate::os::util::root(fg_window()) == a.hwnd as isize;
+        add(
+            "activate_window raises a covered window and typing lands in it",
+            covered && act.is_ok() && fg && typed.is_ok() && landed && edit_text(a.edit).contains(marker),
+            format!("covered {covered}; activate {act:?} in {took} ms; foreground A {fg}; type {typed:?}; landed {landed}"),
+        );
+        // a bad URL and a denied app are refused before anything starts
+        let bad = client
+            .window(serde_json::json!({"op": "open_url", "url": "file:///C:/Windows/notepad.exe"}));
+        let deny = client.window(serde_json::json!({"op": "launch", "app": "cmd"}));
+        add(
+            "open_url and launch refuse unsafe targets",
+            bad.is_err() && deny.is_err(),
+            format!("file: {bad:?}; cmd {deny:?}"),
+        );
+    }
 
     // pause
     crate::seats::set_paused(true);
