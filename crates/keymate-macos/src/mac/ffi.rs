@@ -474,6 +474,7 @@ extern "C" {
     pub fn proc_name(pid: i32, buffer: *mut c_void, size: u32) -> i32;
     pub fn proc_pidpath(pid: i32, buffer: *mut c_void, size: u32) -> i32;
     pub fn getpid() -> i32;
+    pub fn kill(pid: i32, sig: i32) -> i32;
     pub fn flock(fd: i32, op: i32) -> i32;
     pub fn mach_absolute_time() -> u64;
     pub fn mach_timebase_info(info: *mut MachTimebase) -> i32;

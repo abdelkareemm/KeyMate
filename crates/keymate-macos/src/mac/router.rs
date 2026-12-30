@@ -21,6 +21,9 @@ struct User {
     /// A left drag on another app's title bar: (AX window, its origin at the press, pointer at the press).
     window_drag: Option<WindowDrag>,
     semantic: u32,
+    /// The app behind `p.keyboard_target`: keys keep going there when that window goes away (a closed Finder
+    /// or browser tab is a window of its own on macOS) as long as the app runs.
+    key_pid: u32,
     p: PointerSnapshot,
     keys: [bool; 256],
     bounds: Option<RectI>,
@@ -238,11 +241,7 @@ impl SharedDesktopRouter {
             // A compatibility focus lease is only considered for keyboard events. Mouse
             // routing always stays semantic/PID-targeted and never moves the OS pointer.
             if matches!(packet.payload, RawPayload::Keyboard { .. }) {
-                let pid = s
-                    .users
-                    .get(&user)
-                    .map(|u| util::window_pid(u.p.keyboard_target))
-                    .unwrap_or(0);
+                let pid = s.users.get(&user).map(|u| key_pid(u)).unwrap_or(0);
                 s.begin_focus_fallback(&user, pid);
             }
             let clip = s.clipboard.clone();
@@ -255,6 +254,7 @@ impl SharedDesktopRouter {
                 text_target: None,
                 mouse_pid: 0,
                 semantic: 0,
+                key_pid: 0,
                 p: PointerSnapshot {
                     user_id: user.clone(),
                     x: 0.,
@@ -341,6 +341,7 @@ impl SharedDesktopRouter {
                                 }
                                 u.p.buttons |= 1 << i;
                                 u.p.keyboard_target = target;
+                                u.key_pid = std::process::id();
                                 u.text_target = None;
                             } else if u.p.buttons & (1 << i) != 0 {
                                 u.p.buttons &= !(1 << i);
@@ -438,6 +439,7 @@ impl SharedDesktopRouter {
                             u.window_drag = Some(drag);
                             u.p.buttons |= 1;
                             u.p.keyboard_target = target;
+                            u.key_pid = util::window_pid(target);
                             u.text_target = None;
                             pointer_lease.button(&user, point, u.p.buttons, packet.tick_ms);
                             mlog!(
@@ -466,6 +468,7 @@ impl SharedDesktopRouter {
                                 }
                                 u.p.buttons |= 1 << i;
                                 u.p.keyboard_target = target;
+                                u.key_pid = hit_pid;
                             } else {
                                 u.p.buttons &= !(1 << i);
                             }
@@ -582,7 +585,7 @@ impl SharedDesktopRouter {
                     if let (Some(c), true) = (&clip, down) {
                         clipboard_key(c, &user, &u.keys, vkey);
                     }
-                    let pid = util::window_pid(u.p.keyboard_target);
+                    let pid = key_pid(u);
                     if pid > 0 {
                         let ok = super::inject::key(pid, vkey as u8, down, f);
                         if down {
@@ -763,6 +766,7 @@ impl RouterHandle {
             .get_mut(user)
         {
             u.p.keyboard_target = h;
+            u.key_pid = util::window_pid(h);
         }
     }
     /// Windows-only fast path for seat typing; macOS types seat text with key events.
@@ -785,7 +789,7 @@ impl RouterHandle {
                 u.text_target
                     .as_ref()
                     .is_some_and(|e| ax::insert_text(e.ptr(), text))
-                    || inject::text(util::window_pid(u.p.keyboard_target), text)
+                    || inject::text(key_pid(u), text)
             })
     }
     pub fn set_user_bounds(&self, user: &str, b: Option<RectI>) {
@@ -999,7 +1003,7 @@ pub mod seat {
             return false;
         }
         s.users.get(&user).is_some_and(|u| {
-            let pid = util::window_pid(u.p.keyboard_target);
+            let pid = key_pid(u);
             // Real key strokes first: apps such as Terminal accept AXSelectedText writes (reporting success) and
             // ignore them, and some drop keycode-0 Unicode events. Strokes behave exactly like a key press.
             if let Some((vk, shift)) = keymate_core::keycodes::us_strokes(c) {
@@ -1081,8 +1085,22 @@ fn clipboard_key(c: &clipboard::ClipboardBroker, user: &Arc<str>, keys: &[bool; 
     }
 }
 
-fn release(u: &mut User) {
+/// The app a user's keys go to: the keyboard target's owner, or the app that owned it while it still runs.
+fn key_pid(u: &User) -> u32 {
     let pid = util::window_pid(u.p.keyboard_target);
+    if pid > 0 || u.p.keyboard_target == 0 || u.key_pid == 0 {
+        return pid;
+    }
+    // SAFETY: signal 0 only checks that the process exists.
+    if unsafe { ffi::kill(u.key_pid as i32, 0) } == 0 {
+        u.key_pid
+    } else {
+        0
+    }
+}
+
+fn release(u: &mut User) {
+    let pid = key_pid(u);
     for (vk, held) in u.keys.iter_mut().enumerate() {
         if *held {
             inject::key(pid, vk as u8, false, 0);
