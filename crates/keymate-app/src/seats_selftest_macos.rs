@@ -11,7 +11,7 @@
 //! `open -n -W -a /Applications/KeyMate.app --args --selftest-seats /tmp/keymate-seats.json`.
 
 use crate::host::{Host, Pointer, RouteConfig};
-use keymate_ipc::seat::{SeatKind, SeatWindow};
+use keymate_ipc::seat::{SeatButton, SeatKind, SeatWindow};
 use keymate_ipc::{SeatClient, SeatError};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -24,6 +24,7 @@ const AGENT_NAME: &str = "Selftest agent";
 const VK_CMD: u16 = 0x5B;
 const VK_S: u16 = 0x53;
 const VK_W: u16 = 0x57;
+const VK_Q: u16 = 0x51;
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
@@ -280,6 +281,20 @@ pub fn run(report_path: &Path) -> i32 {
 }
 
 /// Opens a scratch file in TextEdit without activating it, has the seat click into it, type `text`, save and close.
+/// Quits TextEdit with the agent's own Cmd+Q when this test started it. Sending it Apple events instead
+/// (`osascript ... to quit`) would make macOS ask the person for Automation access.
+fn quit_textedit(client: &mut SeatClient, name: &str, was_running: bool) {
+    if was_running {
+        return;
+    }
+    if find_window(client, name).is_some() {
+        let _ = cmd(client, VK_W);
+        wait_until(3000, || find_window(client, name).is_none());
+    }
+    let _ = cmd(client, VK_Q);
+    wait_until(3000, || !running("TextEdit"));
+}
+
 fn textedit_check(
     host: &Host,
     client: &mut SeatClient,
@@ -293,7 +308,9 @@ fn textedit_check(
     }
     let was_running = running("TextEdit");
     let opened = Command::new("/usr/bin/open")
-        .args(["-g", "-a", "TextEdit"])
+        // In front: macOS drops posted keys for an app that is not active, so the scratch document must be the
+        // key window before the agent types (a background `open -g` left the file empty).
+        .args(["-a", "TextEdit"])
         .arg(&file)
         .status()
         .is_ok_and(|s| s.success());
@@ -312,21 +329,44 @@ fn textedit_check(
             ),
         );
     };
-    // Claim the window instead of clicking it: other windows (Terminal, the live KeyMate) may cover the scratch
-    // document, and a click there would land on them and point the keys at the wrong app.
-    let claim = client.claim(w.hwnd);
-    let target = wait_until(1500, || {
-        pointer(host, seat_user).is_some_and(|p| p.keyboard_target as i64 == w.hwnd)
+    // Type only when the scratch document is the frontmost window at the point the agent clicks: then the
+    // click (which also gives the router its text target) and every key land in it and nowhere else.
+    let (x, y) = (w.rect.x + w.rect.width / 2, w.rect.y + w.rect.height / 2);
+    let mut front = None;
+    let in_front = wait_until(4000, || {
+        front = client.list_windows().ok().and_then(|ws| {
+            ws.into_iter().find(|v| {
+                x >= v.rect.x
+                    && y >= v.rect.y
+                    && x < v.rect.x + v.rect.width
+                    && y < v.rect.y + v.rect.height
+            })
+        });
+        front.as_ref().is_some_and(|v| v.hwnd == w.hwnd)
     });
+    let claim = client.claim(w.hwnd);
+    let click = if in_front {
+        client
+            .move_to(x, y)
+            .and_then(|_| client.click(SeatButton::Left, 1))
+    } else {
+        Ok(())
+    };
+    let target = in_front
+        && wait_until(1500, || {
+            pointer(host, seat_user).is_some_and(|p| p.keyboard_target as i64 == w.hwnd)
+        });
     if !target {
-        // Never type when the keys would go anywhere but the scratch document.
+        // Never type when the keys could go anywhere but the scratch document.
+        quit_textedit(client, &name, was_running);
         let _ = std::fs::remove_file(&file);
         return (
             false,
             format!(
-                "claim of TextEdit window {} \"{}\": {claim:?}; keyboard target is {:?}, not that window, so nothing was typed",
+                "TextEdit window {} \"{}\": topmost window at ({x}, {y}) is {:?}; claim {claim:?}, click {click:?}; keyboard target {:?}; nothing was typed",
                 w.hwnd,
                 w.title,
+                front.map(|v| (v.hwnd, v.process, v.title)),
                 pointer(host, seat_user).map(|p| p.keyboard_target)
             ),
         );
@@ -340,17 +380,12 @@ fn textedit_check(
     let content = std::fs::read_to_string(&file).unwrap_or_default();
     let close = cmd(client, VK_W);
     let closed = wait_until(3000, || find_window(client, &name).is_none());
-    if !was_running {
-        // TextEdit was started by this test: quit it again (it has no other documents).
-        let _ = Command::new("/usr/bin/osascript")
-            .args(["-e", "tell application \"TextEdit\" to quit"])
-            .status();
-    }
+    quit_textedit(client, &name, was_running);
     let _ = std::fs::remove_file(&file);
     (
         saved && closed,
         format!(
-            "window {} \"{}\" at ({}, {}) {}x{}; claim {claim:?}, keyboard target set {target}; type {typed:?}; Cmd+S {save:?} -> file {content:?}; Cmd+W {close:?}, closed {closed}; TextEdit was running before {was_running}",
+            "window {} \"{}\" at ({}, {}) {}x{}; claim {claim:?}, click {click:?}, keyboard target set {target}; type {typed:?}; Cmd+S {save:?} -> file {content:?}; Cmd+W {close:?}, closed {closed}; TextEdit was running before {was_running}",
             w.hwnd, w.title, w.rect.x, w.rect.y, w.rect.width, w.rect.height
         ),
     )
