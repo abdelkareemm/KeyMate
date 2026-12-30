@@ -11,7 +11,7 @@
 //! `open -n -W -a /Applications/KeyMate.app --args --selftest-seats /tmp/keymate-seats.json`.
 
 use crate::host::{Host, Pointer, RouteConfig};
-use keymate_ipc::seat::{SeatButton, SeatKind, SeatWindow};
+use keymate_ipc::seat::{SeatKind, SeatWindow};
 use keymate_ipc::{SeatClient, SeatError};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -312,14 +312,25 @@ fn textedit_check(
             ),
         );
     };
-    // The text area: below the title bar, inside the window.
-    let (x, y) = (w.rect.x + w.rect.width / 2, w.rect.y + w.rect.height / 2);
-    let click = client
-        .move_to(x, y)
-        .and_then(|_| client.click(SeatButton::Left, 1));
+    // Claim the window instead of clicking it: other windows (Terminal, the live KeyMate) may cover the scratch
+    // document, and a click there would land on them and point the keys at the wrong app.
+    let claim = client.claim(w.hwnd);
     let target = wait_until(1500, || {
-        pointer(host, seat_user).is_some_and(|p| p.keyboard_target != 0)
+        pointer(host, seat_user).is_some_and(|p| p.keyboard_target as i64 == w.hwnd)
     });
+    if !target {
+        // Never type when the keys would go anywhere but the scratch document.
+        let _ = std::fs::remove_file(&file);
+        return (
+            false,
+            format!(
+                "claim of TextEdit window {} \"{}\": {claim:?}; keyboard target is {:?}, not that window, so nothing was typed",
+                w.hwnd,
+                w.title,
+                pointer(host, seat_user).map(|p| p.keyboard_target)
+            ),
+        );
+    }
     let typed = client.type_text(text);
     std::thread::sleep(Duration::from_millis(300));
     let save = cmd(client, VK_S);
@@ -339,7 +350,7 @@ fn textedit_check(
     (
         saved && closed,
         format!(
-            "window {} \"{}\" at ({}, {}) {}x{}; click {click:?}, keyboard target set {target}; type {typed:?}; Cmd+S {save:?} -> file {content:?}; Cmd+W {close:?}, closed {closed}; TextEdit was running before {was_running}",
+            "window {} \"{}\" at ({}, {}) {}x{}; claim {claim:?}, keyboard target set {target}; type {typed:?}; Cmd+S {save:?} -> file {content:?}; Cmd+W {close:?}, closed {closed}; TextEdit was running before {was_running}",
             w.hwnd, w.title, w.rect.x, w.rect.y, w.rect.width, w.rect.height
         ),
     )
