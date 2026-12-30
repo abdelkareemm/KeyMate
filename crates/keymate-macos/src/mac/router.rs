@@ -415,13 +415,17 @@ impl SharedDesktopRouter {
                     } else {
                         hit_pid
                     };
-                    if presses
+                    // A press in the frontmost app is posted as a real click (focus, caret, selection and drags
+                    // work: Chrome's web content accepts AXPress anywhere and then ignores the click). Background
+                    // apps get AXPress, since posted presses don't reach them.
+                    let front = presses
                         && u.p.buttons == 0
-                        && opts.seat_activate
-                        && packet.device_id.starts_with("seat-")
-                    {
-                        seat_activate(&user, hit_pid);
-                    }
+                        && hit_pid != 0
+                        && if opts.seat_activate && packet.device_id.starts_with("seat-") {
+                            seat_activate(&user, hit_pid)
+                        } else {
+                            super::ax::frontmost_pid() == hit_pid
+                        };
                     // The window posted events name: only while it belongs to the process they go to
                     // (a drag keeps going to the app it started in).
                     let window = if pid == hit_pid { target } else { 0 };
@@ -514,6 +518,7 @@ impl SharedDesktopRouter {
                                 // A single left press runs the element's action (AXPress) and a right press
                                 // opens its menu (AXShowMenu): posted presses don't reach a background app.
                                 let action = match (i, clicks) {
+                                    _ if front => None,
                                     (0, 1) => Some("AXPress"),
                                     (1, _) => Some("AXShowMenu"),
                                     _ => None,
@@ -1112,15 +1117,18 @@ fn primary_activity_ms() -> u64 {
 /// Brings the app a seat (remote person or AI agent) presses in to the front, so its keys reach it: macOS
 /// drops key events posted to a background app. Like Windows' seat rule it never takes the front while the
 /// Mac's own person is busy (HID input in the last 1.5 s or a button held) or during Secure Input.
-fn seat_activate(user: &str, pid: u32) {
+/// Returns whether the app is frontmost now.
+fn seat_activate(user: &str, pid: u32) -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if super::ax::frontmost_pid() == pid {
+        return true;
+    }
     if pid == 0
         || pid == std::process::id()
         || *OFF
             .get_or_init(|| std::env::var("KEYMATE_SEAT_ACTIVATE").is_ok_and(|v| v.trim() == "0"))
-        || super::ax::frontmost_pid() == pid
     {
-        return;
+        return false;
     }
     // SAFETY: plain state queries; 1 = kCGEventSourceStateHIDSystemState, u32::MAX = any input.
     let idle = unsafe { ffi::CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
@@ -1132,19 +1140,26 @@ fn seat_activate(user: &str, pid: u32) {
     } else if hid::secure_input() {
         "Secure Input is on"
     } else {
-        super::ax::activate_pid(pid);
+        // Activation is asynchronous; wait a moment (once per switch) so this press can go as a real click.
+        let ok = super::ax::activate_pid(pid)
+            && (0..15).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                super::ax::frontmost_pid() == pid
+            });
         mlog!(
             "router",
-            "seat activates {} ({user})",
-            util::process_name(pid)
+            "seat activates {} ({user}){}",
+            util::process_name(pid),
+            if ok { "" } else { ": not frontmost yet" }
         );
-        return;
+        return ok;
     };
     mlog!(
         "router",
         "seat does not activate {} ({user}): {why}",
         util::process_name(pid)
     );
+    false
 }
 
 /// Per-person clipboard bookkeeping for a key-down (keys use Windows VK codes; Command = VK_LWIN/VK_RWIN).
