@@ -637,7 +637,11 @@ mod tests {
     fn per_letter_spans_in_nested_word_groups() {
         // each word in its own unnamed group, as Chrome exposes it
         let word = |t: &str, x: i32| n("group", "", false, typing_row(t, x, 100));
-        let kids = vec![word("small", 331), word("a", 331 + 48 * 6), word("cat", 331 + 48 * 8)];
+        let kids = vec![
+            word("small", 331),
+            word("a", 331 + 48 * 6),
+            word("cat", 331 + 48 * 8),
+        ];
         let (root, st) = prune(n("window", "W", false, kids), &Options::default());
         assert_eq!(texts(&root), vec!["small a cat"]);
         assert_eq!(st.kept, 2);
