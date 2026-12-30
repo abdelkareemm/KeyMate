@@ -108,7 +108,7 @@ fn human_click(x: i32, y: i32) {
     mouse(MOUSEEVENTF_LEFTUP, x, y);
 }
 
-fn wait_until(ms: u64, mut f: impl FnMut() -> bool) -> bool {
+pub(crate) fn wait_until(ms: u64, mut f: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     loop {
         if f() {
@@ -125,11 +125,11 @@ fn pointer(host: &Host, user: &str) -> Option<Pointer> {
     host.snapshot().into_iter().find(|p| p.user_id == user)
 }
 
-struct Target {
+pub(crate) struct Target {
     child: Child,
-    hwnd: HWND,
-    edit: HWND,
-    center: (i32, i32),
+    pub(crate) hwnd: HWND,
+    pub(crate) edit: HWND,
+    pub(crate) center: (i32, i32),
 }
 
 impl Drop for Target {
@@ -139,9 +139,19 @@ impl Drop for Target {
     }
 }
 
-fn open_target(exe: &Path, title: &str, x: i32, y: i32) -> Result<Target, String> {
-    let child = Command::new(exe)
-        .args(["target", title, &x.to_string(), &y.to_string()])
+pub(crate) fn open_target(
+    exe: &Path,
+    title: &str,
+    x: i32,
+    y: i32,
+    buttons: bool,
+) -> Result<Target, String> {
+    let mut cmd = Command::new(exe);
+    cmd.args(["target", title, &x.to_string(), &y.to_string()]);
+    if buttons {
+        cmd.arg("buttons");
+    }
+    let child = cmd
         .spawn()
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
     let cls = crate::os::util::wide("KeyMateTestTarget");
@@ -206,7 +216,7 @@ fn stuck_keys() -> Vec<u16> {
         .collect()
 }
 
-fn default_e2e() -> PathBuf {
+pub(crate) fn default_e2e() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     for name in ["keymate-e2e.exe", "KeyMate.E2E.exe"] {
@@ -256,8 +266,8 @@ pub fn run(report_path: &Path, e2e: Option<PathBuf>) -> i32 {
         (primary.x + primary.width / 2.0) as i32,
         (primary.y + primary.height / 2.0) as i32,
     );
-    let a = open_target(&e2e, "KM-Seat-Agent", cx - 460, cy - 160);
-    let b = open_target(&e2e, "KM-Seat-Human", cx + 40, cy - 160);
+    let a = open_target(&e2e, "KM-Seat-Agent", cx - 460, cy - 160, false);
+    let b = open_target(&e2e, "KM-Seat-Human", cx + 40, cy - 160, false);
     let (a, b) = match (a, b) {
         (Ok(a), Ok(b)) => (a, b),
         (a, b) => {

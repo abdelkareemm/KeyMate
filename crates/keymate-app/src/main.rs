@@ -30,6 +30,8 @@ mod sdk;
 mod seat_windows;
 mod seats;
 #[cfg(all(windows, feature = "router", feature = "sdk"))]
+mod seats_bench;
+#[cfg(all(windows, feature = "router", feature = "sdk"))]
 mod seats_selftest;
 #[cfg(windows)]
 mod selftest;
@@ -42,6 +44,8 @@ use std::path::PathBuf;
 struct Args {
     selftest: Option<PathBuf>,
     seat_selftest: Option<(PathBuf, Option<PathBuf>)>,
+    /// `--bench`: run the seat latency benchmark instead of the seat self-test; `--iterations N` sets the sample count.
+    seat_bench: Option<usize>,
     theme: Option<config::Theme>,
     safe: bool,
     capture: Option<PathBuf>,
@@ -55,6 +59,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args {
         selftest: None,
         seat_selftest: None,
+        seat_bench: None,
         theme: None,
         safe: false,
         capture: None,
@@ -80,6 +85,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     .unwrap_or_else(|| PathBuf::from("keymate-seat-selftest.json"));
                 let e2e = it.next_if(|n| !n.starts_with("--")).map(PathBuf::from);
                 a.seat_selftest = Some((report, e2e));
+            }
+            "--bench" => {
+                if a.seat_bench.is_none() {
+                    a.seat_bench = Some(30);
+                }
+            }
+            "--iterations" => {
+                let v = it.next().ok_or("--iterations needs a number")?;
+                a.seat_bench = Some(v.parse().map_err(|_| format!("Bad --iterations '{v}'."))?);
             }
             "--theme" => {
                 let v = it.next().ok_or("--theme needs Light, Dark or System")?;
@@ -154,7 +168,10 @@ fn run_app() {
     if let Some((report, _e2e)) = args.seat_selftest {
         platform::attach_console();
         #[cfg(all(windows, feature = "router", feature = "sdk"))]
-        std::process::exit(seats_selftest::run(&report, _e2e));
+        std::process::exit(match args.seat_bench {
+            Some(n) => seats_bench::run(&report, _e2e, n.max(3)),
+            None => seats_selftest::run(&report, _e2e),
+        });
         #[cfg(not(all(windows, feature = "router", feature = "sdk")))]
         {
             eprintln!(

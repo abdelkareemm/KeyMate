@@ -234,7 +234,12 @@ fn main() {
     if args.len() >= 4 && args[0] == "target" {
         let x = args[2].parse().unwrap_or(100);
         let y = args[3].parse().unwrap_or(100);
-        std::process::exit(target::run(&args[1], x, y));
+        std::process::exit(target::run(
+            &args[1],
+            x,
+            y,
+            args.get(4).is_some_and(|a| a == "buttons"),
+        ));
     }
     let arg = |name: &str| {
         args.iter()

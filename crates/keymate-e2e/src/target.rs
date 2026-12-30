@@ -11,9 +11,10 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, LoadCursorW, MoveWindow,
-    PostQuitMessage, RegisterClassW, SendMessageW, TranslateMessage, IDC_ARROW, MSG, WNDCLASSW,
-    WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetDlgItem, GetMessageW, LoadCursorW,
+    MoveWindow, PostQuitMessage, RegisterClassW, SendMessageW, TranslateMessage, IDC_ARROW, MSG,
+    WNDCLASSW, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WS_VSCROLL,
 };
 
 #[cfg(target_pointer_width = "32")]
@@ -22,6 +23,9 @@ pub const CLASS: &str = "KeyMateTestTarget32";
 pub const CLASS: &str = "KeyMateTestTarget";
 
 static mut EDIT: HWND = std::ptr::null_mut();
+/// Bench mode: two buttons under the edit ("Go" and "Other") for element-click latency tests.
+static mut BUTTONS: bool = false;
+const BAR: i32 = 40;
 
 const ES_MULTILINE: u32 = 0x4;
 const ES_AUTOVSCROLL: u32 = 0x40;
@@ -99,17 +103,40 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 SendMessageW(e, 0x00C5, 0, 0); // EM_LIMITTEXT 0 = max
                 SetWindowSubclass(e, Some(edit_proc), 1, 0);
                 EDIT = e;
+                if BUTTONS {
+                    let bc = wide("BUTTON");
+                    for (i, t) in ["Go", "Other"].iter().enumerate() {
+                        let tt = wide(t);
+                        CreateWindowExW(
+                            0,
+                            bc.as_ptr(),
+                            tt.as_ptr(),
+                            WS_CHILD | WS_VISIBLE,
+                            4 + i as i32 * 104,
+                            0,
+                            100,
+                            30,
+                            h,
+                            (2 + i) as _,
+                            GetModuleHandleW(std::ptr::null()),
+                            std::ptr::null(),
+                        );
+                    }
+                }
                 0
             }
             0x0005 => {
-                MoveWindow(
-                    EDIT,
-                    0,
-                    0,
-                    (l & 0xFFFF) as i32,
-                    ((l >> 16) & 0xFFFF) as i32,
-                    1,
-                );
+                let bar = if BUTTONS { BAR } else { 0 };
+                let (w, ht) = ((l & 0xFFFF) as i32, ((l >> 16) & 0xFFFF) as i32);
+                MoveWindow(EDIT, 0, 0, w, (ht - bar).max(1), 1);
+                if BUTTONS {
+                    for i in 0..2 {
+                        let b = GetDlgItem(h, 2 + i);
+                        if !b.is_null() {
+                            MoveWindow(b, 4 + i * 104, ht - bar + 5, 100, 30, 1);
+                        }
+                    }
+                }
                 0
             }
             0x0007 => {
@@ -125,7 +152,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
     }
 }
 
-pub fn run(title: &str, x: i32, y: i32) -> i32 {
+pub fn run(title: &str, x: i32, y: i32, buttons: bool) -> i32 {
+    // SAFETY: written once before the window exists.
+    unsafe { BUTTONS = buttons };
     let cls = wide(CLASS);
     let t = wide(title);
     // SAFETY: standard window class registration / creation / message loop on this thread.
