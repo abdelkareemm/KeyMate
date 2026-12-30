@@ -80,6 +80,12 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            // macOS Local Network privacy fails LAN connections with EHOSTUNREACH until KeyMate is allowed
+            Error::Io(e) if cfg!(target_os = "macos") && e.raw_os_error() == Some(65) => write!(
+                f,
+                "network error: {e}. If the other computer is on this network, allow KeyMate in System \
+                 Settings → Privacy & Security → Local Network"
+            ),
             Error::Io(e) => write!(f, "network error: {e}"),
             Error::Pairing(m) => write!(f, "pairing failed: {m}"),
             Error::Crypto => f.write_str("a message failed authentication"),
