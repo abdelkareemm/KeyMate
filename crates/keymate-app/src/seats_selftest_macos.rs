@@ -84,7 +84,26 @@ fn find_window(client: &mut SeatClient, file: &str) -> Option<SeatWindow> {
         .find(|w| w.process.contains("TextEdit") && w.title.contains(file))
 }
 
+/// Keeps the running KeyMate's hidden-pointer marker: this test's own stop/emergency paths clear the shared
+/// `cursor-hidden.marker`, so it is put back when the test ends if the live instance had one.
+struct LiveMarker(Option<Vec<u8>>);
+
+impl LiveMarker {
+    fn keep() -> Self {
+        Self(std::fs::read(keymate_macos::cursors::marker_path()).ok())
+    }
+}
+
+impl Drop for LiveMarker {
+    fn drop(&mut self) {
+        if let Some(bytes) = &self.0 {
+            let _ = std::fs::write(keymate_macos::cursors::marker_path(), bytes);
+        }
+    }
+}
+
 pub fn run(report_path: &Path) -> i32 {
+    let _live_marker = LiveMarker::keep();
     let mut checks: Vec<Check> = Vec::new();
     let mut add = |name: &str, passed: bool, detail: String| {
         println!("{} {name}: {detail}", if passed { "PASS" } else { "FAIL" });
