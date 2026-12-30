@@ -24,6 +24,7 @@ pub mod host;
 pub mod keys;
 pub mod proto;
 pub mod relay;
+pub mod h264;
 pub mod transport;
 pub mod video;
 pub mod viewer;
