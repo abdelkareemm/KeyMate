@@ -47,6 +47,9 @@ enum State {
 
 struct Live {
     conn: Connection,
+    /// Decoder for H.264 video, created with the first video record.
+    h264: Option<crate::decode::H264Pipeline>,
+    wake: client::Wake,
     host: Option<String>,
     permission: Permission,
     color: Option<String>,
@@ -165,7 +168,14 @@ impl Viewer {
                 let ctx = ctx.clone();
                 std::sync::Arc::new(move || ctx.request_repaint())
             };
-            let r = client::connect_with_wake(&addr, &code, &name, Duration::from_secs(5), wake)
+            let mut opts = client::ConnectOptions {
+                wake,
+                ..client::ConnectOptions::default()
+            };
+            if crate::decode::h264_available() {
+                opts.codecs.insert(0, "h264".into());
+            }
+            let r = client::connect_with(&addr, &code, &name, Duration::from_secs(5), opts)
                 .map_err(|e| e.to_string());
             ctx.request_repaint();
             if let Err(mpsc::SendError(Ok(connection))) = tx.send(r) {
@@ -224,6 +234,11 @@ impl Viewer {
                     Ok(Ok(conn)) => {
                         next = Some(State::Live(Box::new(Live {
                             conn,
+                            h264: None,
+                            wake: {
+                                let ctx = ctx.clone();
+                                std::sync::Arc::new(move || ctx.request_repaint())
+                            },
                             host: None,
                             permission: Permission::ViewOnly,
                             color: None,
@@ -503,7 +518,7 @@ fn predicted_pointer(painter: &egui::Painter, at: egui::Pos2, color: Option<&str
 }
 
 fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
-    let mut latest: Option<(usize, usize, Vec<u8>)> = None;
+    let mut latest: Option<egui::ColorImage> = None;
     while let Ok(ev) = l.conn.events.try_recv() {
         match ev {
             ClientEvent::Waiting => {}
@@ -520,17 +535,26 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
             }
             ClientEvent::Negotiated(v) => l.host_version = v,
             ClientEvent::Permission(p) => l.permission = p,
-            // the viewer offers JPEG only until it has an H.264 decoder
-            ClientEvent::Video { .. } => {}
-            ClientEvent::Frame {
-                width,
-                height,
-                rgba,
-                bytes,
+            ClientEvent::Video {
+                capture_ms,
+                keyframe,
+                data,
                 ..
             } => {
+                let p = l.h264.get_or_insert_with(|| {
+                    let input = l.conn.input.clone();
+                    crate::decode::H264Pipeline::new(
+                        l.wake.clone(),
+                        std::sync::Arc::new(move || {
+                            let _ = input.request_keyframe();
+                        }),
+                    )
+                });
+                p.push(data, keyframe, capture_ms);
+            }
+            ClientEvent::Frame { image, bytes, .. } => {
                 // latest picture wins: older ones queued behind it are never uploaded
-                latest = Some((width, height, rgba));
+                latest = Some(image);
                 l.decoded.1 += 1;
                 l.kbps.1 += bytes;
             }
@@ -538,13 +562,17 @@ fn poll_events(ctx: &egui::Context, l: &mut Live) -> Option<String> {
             ClientEvent::Closed(reason) => return Some(format!("Disconnected: {reason}")),
         }
     }
-    if let Some((width, height, rgba)) = latest {
-        let img = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
+    if let Some(d) = l.h264.as_ref().and_then(|p| p.take()) {
+        latest = Some(d.image);
+        l.decoded.1 += 1;
+        l.kbps.1 += d.bytes;
+    }
+    if let Some(img) = latest {
+        l.frame_size = img.size;
         match &mut l.texture {
             Some(t) => t.set(img, TextureOptions::LINEAR),
             None => l.texture = Some(ctx.load_texture("remote", img, TextureOptions::LINEAR)),
         }
-        l.frame_size = [width, height];
         l.fresh = true;
     }
     None

@@ -76,9 +76,9 @@ impl RemoteSeat {
                     ClientEvent::Frame {
                         width,
                         height,
-                        rgba,
+                        image,
                         ..
-                    } => s.frame = Some((width, height, Arc::new(rgba))),
+                    } => s.frame = Some((width, height, Arc::new(image.as_raw().to_vec()))),
                     ClientEvent::Latency(_)
                     | ClientEvent::Negotiated(_)
                     | ClientEvent::Video { .. } => {}

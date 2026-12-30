@@ -98,12 +98,12 @@ fn full_session_with_approval_frames_input_permission_and_kick() {
     if let ClientEvent::Frame {
         width,
         height,
-        rgba,
+        image,
         ..
     } = next_event(&c, |e| matches!(e, ClientEvent::Frame { .. }))
     {
         assert!(width > 0 && width <= 480);
-        assert_eq!(rgba.len(), width * height * 4);
+        assert_eq!(image.pixels.len(), width * height);
     }
     // several frames (flow control acks keep the stream going)
     for _ in 0..3 {

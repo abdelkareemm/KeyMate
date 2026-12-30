@@ -30,12 +30,12 @@ pub enum ClientEvent {
     Negotiated(u32),
     /// The host changed what this person may do.
     Permission(Permission),
-    /// A decoded frame (RGBA).
+    /// A decoded frame, already in the form the viewer uploads (so the UI thread does no conversion).
     Frame {
         seq: u64,
         width: usize,
         height: usize,
-        rgba: Vec<u8>,
+        image: eframe::egui::ColorImage,
         bytes: usize,
         /// Host Unix milliseconds when the screen was captured (0 from protocol 1/2 hosts).
         capture_ms: u64,
@@ -334,32 +334,42 @@ fn connect_impl(
         })),
     };
     let ack = input.clone();
-    let slot: JpegSlot = Arc::new((Mutex::new((None, false)), Condvar::new()));
+    let slot: JpegSlot = Arc::new((Mutex::new((Default::default(), false)), Condvar::new()));
     {
         let (slot, tx, wake) = (slot.clone(), tx.clone(), wake.clone());
         std::thread::Builder::new()
             .name("KeyMate Remote Decode".into())
-            .spawn(move || loop {
-                let (seq, capture_ms, jpeg) = {
-                    let (m, cv) = &*slot;
-                    let mut g = lock(m);
-                    loop {
-                        if let Some(f) = g.0.take() {
-                            break f;
+            .spawn(move || {
+                let mut jpeg = crate::decode::JpegDecoder;
+                loop {
+                    let (seq, capture_ms, data) = {
+                        let (m, cv) = &*slot;
+                        let mut g = lock(m);
+                        loop {
+                            if let Some(f) = g.0.take() {
+                                break f;
+                            }
+                            if g.1 {
+                                return;
+                            }
+                            g = cv.wait(g).unwrap_or_else(|p| p.into_inner());
                         }
-                        if g.1 {
-                            return;
-                        }
-                        g = cv.wait(g).unwrap_or_else(|p| p.into_inner());
-                    }
-                };
-                if let Ok((w, hgt, rgba)) = crate::capture::decode_jpeg(&jpeg) {
+                    };
+                    let bytes = data.len();
+                    let Ok(mut pics) = crate::decode::VideoDecoder::decode(&mut jpeg, &data) else {
+                        continue;
+                    };
+                    let Some(p) = pics.pop() else { continue };
                     let ev = ClientEvent::Frame {
                         seq,
-                        width: w,
-                        height: hgt,
-                        rgba,
-                        bytes: jpeg.len(),
+                        width: p.width,
+                        height: p.height,
+                        // converted here so the UI thread only hands the picture to the GPU
+                        image: eframe::egui::ColorImage::from_rgba_premultiplied(
+                            [p.width, p.height],
+                            &p.rgba,
+                        ),
+                        bytes,
                         capture_ms,
                     };
                     match tx.try_send(ev) {

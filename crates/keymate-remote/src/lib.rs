@@ -19,6 +19,7 @@ pub mod bench;
 pub mod capture;
 pub mod client;
 pub mod crypto;
+pub mod decode;
 pub mod host;
 pub mod keys;
 pub mod proto;
