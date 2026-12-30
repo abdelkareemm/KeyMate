@@ -108,6 +108,19 @@ mod imp {
         f(g.get_or_insert_with(State::default))
     }
 
+    /// macOS: a seat's click on KeyMate's own window is an Accessibility press, which egui only runs on its next
+    /// frame; an idle window draws none until someone at the Mac moves, so wake it a few times after a button.
+    fn wake_after_button() {
+        if cfg!(target_os = "macos") {
+            std::thread::spawn(|| {
+                for ms in [30, 120, 400] {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    wake();
+                }
+            });
+        }
+    }
+
     fn wake() {
         TRAY_DIRTY.store(true, Ordering::SeqCst);
         let w = with(|s| s.wake.clone());
@@ -884,6 +897,9 @@ mod imp {
                 if !inj::button(seat, map_button(*button), *down) {
                     return fail();
                 }
+                if !*down {
+                    wake_after_button();
+                }
                 Ok(SeatReply::Done)
             }
             SeatRequest::Click { button, count } => {
@@ -895,6 +911,7 @@ mod imp {
                     }
                     std::thread::sleep(Duration::from_millis(10));
                     inj::button(seat, b, false);
+                    wake_after_button();
                     if i + 1 < *count {
                         std::thread::sleep(Duration::from_millis(35)); // keep multi-clicks inside the double-click time
                     }
