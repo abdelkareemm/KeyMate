@@ -1501,7 +1501,15 @@ impl App {
                     let selected = self.page == *page;
                     let (rect, resp) = ui
                         .allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
-                    let resp = resp.on_hover_text(format!("Ctrl+{}", i + 1));
+                    let resp = resp.on_hover_text(format!(
+                        "{}+{}",
+                        if cfg!(target_os = "macos") {
+                            "Cmd"
+                        } else {
+                            "Ctrl"
+                        },
+                        i + 1
+                    ));
                     resp.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::WidgetType::SelectableLabel,
@@ -1694,7 +1702,8 @@ impl App {
     fn keyboard_nav(&mut self, ctx: &egui::Context) {
         ctx.input_mut(|i| {
             for (n, k) in Page::SHORTCUT_KEYS.iter().enumerate() {
-                if i.consume_key(egui::Modifiers::CTRL, *k) {
+                // Ctrl+1… on Windows, Cmd+1… on macOS.
+                if i.consume_key(egui::Modifiers::COMMAND, *k) {
                     self.page = Page::ALL[n];
                 }
             }

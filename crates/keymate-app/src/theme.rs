@@ -457,7 +457,9 @@ pub fn kv(ui: &mut Ui, p: &Palette, label: &str, value: impl Into<String>, label
         ui.spacing_mut().interact_size.y = 22.0;
         ui.spacing_mut().item_spacing.y = 6.0;
         field_row(ui, p, label, label_width, |ui| {
-            ui.label(RichText::new(value).color(p.text));
+            // Wrap long values (macOS pointer advice, long window titles) inside the card instead of
+            // running past its edge.
+            ui.add(egui::Label::new(RichText::new(value).color(p.text)).wrap());
         });
     });
 }

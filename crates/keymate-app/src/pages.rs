@@ -403,7 +403,11 @@ impl App {
                 ),
                 (
                     OperatingMode::IsolatedWorkstations,
-                    "One monitor per person, like separate PCs.",
+                    if cfg!(target_os = "macos") {
+                        "One display per person, like separate Macs."
+                    } else {
+                        "One monitor per person, like separate PCs."
+                    },
                 ),
                 (
                     OperatingMode::Presentation,
