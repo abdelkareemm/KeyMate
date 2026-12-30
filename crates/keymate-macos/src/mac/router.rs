@@ -15,6 +15,8 @@ struct User {
     mouse_pid: u32,
     /// The held buttons were pressed on KeyMate's own window (they go to [`own_input`], not to a process).
     own: bool,
+    /// A left drag on another app's title bar: (AX window, its origin at the press, pointer at the press).
+    window_drag: Option<(ffi::Cf, (f64, f64), (f64, f64))>,
     semantic: u32,
     p: PointerSnapshot,
     keys: [bool; 256],
@@ -264,6 +266,7 @@ impl SharedDesktopRouter {
                 keys: [false; 256],
                 bounds: None,
                 own: false,
+                window_drag: None,
             });
             u.p.last_activity_ms = packet.tick_ms;
             u.p.pointer_only = opts.pointer_only_users.contains(&user);
@@ -405,6 +408,46 @@ impl SharedDesktopRouter {
                         y: u.p.y as i32,
                     };
                     pointer_lease.motion(&user, point);
+                    // Title-bar drags move the window through Accessibility: posted drags never move
+                    // another app's window, and this needs neither the system cursor nor activation.
+                    if let Some((w, (ox, oy), (sx, sy))) = &u.window_drag {
+                        if button_flags & 2 != 0 {
+                            u.window_drag = None;
+                            u.p.buttons &= !1;
+                            pointer_lease.button(&user, point, u.p.buttons, packet.tick_ms);
+                            mlog!(
+                                "router",
+                                "{user} window drag ends at ({:.0}, {:.0})",
+                                u.p.x,
+                                u.p.y
+                            );
+                        } else if dx != 0 || dy != 0 {
+                            super::ax::set_window_position(
+                                w.ptr(),
+                                ox + (u.p.x - sx),
+                                oy + (u.p.y - sy),
+                            );
+                        }
+                        return;
+                    }
+                    if button_flags & 1 != 0 && u.p.buttons == 0 {
+                        if let Some(drag) = title_drag(target, element.as_ref(), u.p.x, u.p.y) {
+                            u.window_drag = Some(drag);
+                            u.p.buttons |= 1;
+                            u.p.keyboard_target = target;
+                            u.text_target = None;
+                            pointer_lease.button(&user, point, u.p.buttons, packet.tick_ms);
+                            mlog!(
+                                "router",
+                                "{user} window drag starts at ({:.0}, {:.0}) on {} ({})",
+                                u.p.x,
+                                u.p.y,
+                                target,
+                                util::process_name(hit_pid)
+                            );
+                            return;
+                        }
+                    }
                     for (i, (down, up)) in [(1, 2), (4, 8), (16, 32), (64, 128), (256, 512)]
                         .into_iter()
                         .enumerate()
@@ -468,13 +511,32 @@ impl SharedDesktopRouter {
                         }
                     }
                     if button_flags & 0xc00 != 0 {
-                        super::inject::wheel(
-                            pid,
-                            window,
+                        let horizontal = button_flags & 0x800 != 0;
+                        // Only the session path really scrolls (see inject::wheel_at); a held system button
+                        // (a person's drag) falls back to the per-process post.
+                        let ok = pid != 0
+                            && super::inject::wheel_at(u.p.x, u.p.y, button_data, horizontal);
+                        if !ok {
+                            super::inject::wheel(
+                                pid,
+                                window,
+                                u.p.x,
+                                u.p.y,
+                                button_data,
+                                horizontal,
+                            );
+                        }
+                        mlog!(
+                            "router",
+                            "{user} {} wheel {button_data} at ({:.0}, {:.0}) -> pid {pid} {}",
+                            if horizontal { "horizontal" } else { "vertical" },
                             u.p.x,
                             u.p.y,
-                            button_data,
-                            button_flags & 0x800 != 0,
+                            if ok {
+                                "via the session"
+                            } else {
+                                "posted to the app"
+                            }
                         );
                     } else if dx != 0 || dy != 0 {
                         super::inject::motion(
@@ -961,6 +1023,36 @@ pub mod seat {
 
 /// When the Mac's own person last typed, clicked or moved (their built-in keyboard and trackpad are never seized,
 /// so the HID system's idle time is theirs; seats' input is posted to apps and does not reset it). 0 = unknown.
+/// Height of a standard macOS title bar, in points.
+const TITLE_BAR: f64 = 28.0;
+
+/// A press on the bare title bar of window `target` (not on its buttons or a toolbar control) starts a window
+/// drag: returns its AX window, origin and the press point.
+fn title_drag(
+    target: isize,
+    element: Option<&ffi::Cf>,
+    x: f64,
+    y: f64,
+) -> Option<(ffi::Cf, (f64, f64), (f64, f64))> {
+    let info = super::desktop::window_info(target)?;
+    let b = info.bounds;
+    if y < b.top as f64 || y >= b.top as f64 + TITLE_BAR || x < b.left as f64 || x >= b.right as f64
+    {
+        return None;
+    }
+    let role = element
+        .map(|e| super::ax::role(e.ptr()))
+        .unwrap_or_default();
+    if !matches!(
+        role.as_str(),
+        "AXWindow" | "AXStaticText" | "AXToolbar" | ""
+    ) {
+        return None;
+    }
+    let w = super::ax::ax_window_of(&info)?;
+    Some((w, (b.left as f64, b.top as f64), (x, y)))
+}
+
 fn primary_activity_ms() -> u64 {
     // SAFETY: plain query; 1 = kCGEventSourceStateHIDSystemState, u32::MAX = kCGAnyInputEventType.
     let idle = unsafe { ffi::CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
@@ -998,6 +1090,9 @@ fn release(u: &mut User) {
             inject::key(pid, vk as u8, false, 0);
             *held = false;
         }
+    }
+    if u.window_drag.take().is_some() {
+        u.p.buttons &= !1; // a window drag posted no press
     }
     for b in 0..5 {
         if u.own && u.p.buttons & (1 << b) != 0 {

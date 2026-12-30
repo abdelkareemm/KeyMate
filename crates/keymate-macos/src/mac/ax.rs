@@ -251,6 +251,18 @@ pub(crate) fn activate_pid(pid: u32) -> bool {
     asked || ax
 }
 
+/// Moves a window (an AXWindow element) so its top-left corner is at (x, y) in global points.
+pub(crate) fn set_window_position(w: CFTypeRef, x: f64, y: f64) -> bool {
+    let p = ffi::CGPoint { x, y };
+    // SAFETY: the buffer matches kAXValueCGPointType; the result is owned.
+    let Some(v) = Cf::new(unsafe {
+        ffi::AXValueCreate(ffi::kAXValueCGPointType, (&p as *const ffi::CGPoint).cast())
+    }) else {
+        return false;
+    };
+    set_value(w, "AXPosition", v.ptr())
+}
+
 /// Minimizes (true) or restores (false) an app window to/from the Dock.
 pub(crate) fn set_minimized(w: CFTypeRef, minimized: bool) -> bool {
     // SAFETY: static CF booleans.

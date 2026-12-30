@@ -105,26 +105,65 @@ pub fn mouse(
         true
     }
 }
-pub fn wheel(pid: u32, window: isize, x: f64, y: f64, delta: i16, horizontal: bool) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    unsafe {
-        let Some(e) = Cf::new(ffi::CGEventCreateScrollWheelEvent2(
+/// A pixel scroll event at (x, y). `delta` uses Windows wheel units and signs (+ = up / right); macOS's
+/// horizontal axis is the other way round (+ = left).
+fn wheel_event(x: f64, y: f64, delta: i16, horizontal: bool) -> Option<Cf> {
+    // SAFETY: plain CoreGraphics constructor; the result is owned by Cf.
+    let e = Cf::new(unsafe {
+        ffi::CGEventCreateScrollWheelEvent2(
             std::ptr::null_mut(),
             0,
             2,
             if horizontal { 0 } else { delta as i32 },
-            if horizontal { delta as i32 } else { 0 },
+            if horizontal { -(delta as i32) } else { 0 },
             0,
-        )) else {
+        )
+    })?;
+    // SAFETY: e is a live event.
+    unsafe { ffi::CGEventSetLocation(e.ptr() as _, ffi::CGPoint { x, y }) };
+    Some(e)
+}
+
+/// Scroll posted to one process. AppKit drops these (no window scrolls), so it is only a fallback; see
+/// [`wheel_at`].
+pub fn wheel(pid: u32, window: isize, x: f64, y: f64, delta: i16, horizontal: bool) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let Some(e) = wheel_event(x, y, delta, horizontal) else {
+        return false;
+    };
+    set_window(&e, window);
+    // SAFETY: e is a live event.
+    unsafe { ffi::CGEventPostToPid(pid as i32, e.ptr() as _) };
+    true
+}
+
+/// Scroll the window under (x, y) the way a real wheel does: the window server routes a scroll event by the
+/// system cursor, so it is posted to the session with the cursor briefly at (x, y) and the cursor is put straight
+/// back. Refused (false) while the system pointer's own button is held, so a person's drag is never disturbed.
+pub fn wheel_at(x: f64, y: f64, delta: i16, horizontal: bool) -> bool {
+    // SAFETY: plain state queries; 1 = kCGEventSourceStateHIDSystemState.
+    if (0..3).any(|b| unsafe { ffi::CGEventSourceButtonState(1, b) }) {
+        return false;
+    }
+    let Some(e) = wheel_event(x, y, delta, horizontal) else {
+        return false;
+    };
+    // SAFETY: CGEventCreate(NULL) makes an event carrying the current cursor location; e is a live event.
+    unsafe {
+        let Some(now) = Cf::new(ffi::CGEventCreate(std::ptr::null_mut())) else {
             return false;
         };
-        ffi::CGEventSetLocation(e.ptr() as _, ffi::CGPoint { x, y });
-        set_window(&e, window);
-        ffi::CGEventPostToPid(pid as i32, e.ptr() as _);
-        true
+        let back = ffi::CGEventGetLocation(now.ptr() as _);
+        ffi::CGEventPost(1, e.ptr() as _); // kCGSessionEventTap
+        if (back.x - x).abs() > 0.5 || (back.y - y).abs() > 0.5 {
+            ffi::CGWarpMouseCursorPosition(back);
+            // A warp briefly freezes the cursor against the mouse; reconnect at once.
+            ffi::CGAssociateMouseAndMouseCursorPosition(true);
+        }
     }
+    true
 }
 
 pub fn motion(pid: u32, window: isize, x: f64, y: f64, buttons: u32, flags: u64) -> bool {
