@@ -142,6 +142,7 @@ fn proxy(target: SocketAddr, one_way: Duration, kbps: u32) -> SocketAddr {
 
 pub fn run(o: &BenchOpts) -> Result<BenchResult, String> {
     std::env::set_var("KEYMATE_REMOTE_FORCE_FRAMES", "1");
+    let _motion = Motion::start();
     let cfg = HostConfig {
         port: 0,
         bind: Ipv4Addr::LOCALHOST.into(),
@@ -196,6 +197,15 @@ pub fn run(o: &BenchOpts) -> Result<BenchResult, String> {
             Ok(e) => e,
             Err(_) => break,
         };
+        if std::env::var_os("KEYMATE_BENCH_TRACE").is_some() {
+            match &ev {
+                ClientEvent::Frame { .. } => eprintln!("frame"),
+                ClientEvent::Video { keyframe, data, .. } => {
+                    eprintln!("video key={keyframe} {}", data.len())
+                }
+                other => eprintln!("{other:?}"),
+            }
+        }
         let now = Instant::now();
         let (size, cap_ms, c) = match ev {
             ClientEvent::Frame {
@@ -268,4 +278,120 @@ pub fn run_matrix(seconds: u64) -> Vec<(BenchOpts, Result<BenchResult, String>)>
         }
     }
     out
+}
+
+/// Moving content for the capture: a 640x360 click-through window in the bottom-right corner that repaints a
+/// scrolling pattern about 60 times a second (Desktop Duplication only delivers frames when the screen changes,
+/// and the real desktop is usually still). Dropping the returned value closes the window. No-op off Windows.
+pub struct Motion {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Motion {
+    pub fn start() -> Motion {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = stop.clone();
+        let thread = std::thread::spawn(move || motion_loop(&s2));
+        Motion {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Motion {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn motion_loop(_: &std::sync::atomic::AtomicBool) {}
+
+#[cfg(windows)]
+fn motion_loop(stop: &std::sync::atomic::AtomicBool) {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetDC, ReleaseDC, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        SRCCOPY,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetSystemMetrics, ShowWindow, SM_CXSCREEN, SM_CYSCREEN,
+        SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_POPUP,
+    };
+    const W: i32 = 640;
+    const H: i32 = 360;
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    // SAFETY: plain Win32 calls on a window and DC created and released here.
+    unsafe {
+        let x = GetSystemMetrics(SM_CXSCREEN) - W;
+        let y = GetSystemMetrics(SM_CYSCREEN) - H - 48;
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
+            class.as_ptr(),
+            null(),
+            WS_POPUP,
+            x,
+            y,
+            W,
+            H,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let mut bi: BITMAPINFO = std::mem::zeroed();
+        bi.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: W,
+            biHeight: -H,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..std::mem::zeroed()
+        };
+        let mut px = vec![0u32; (W * H) as usize];
+        let mut t = 0u32;
+        let mut rng = 0x9E37_79B9u32;
+        while !stop.load(std::sync::atomic::Ordering::Acquire) {
+            for (i, p) in px.iter_mut().enumerate() {
+                let (cx, cy) = ((i as u32) % W as u32, (i as u32) / W as u32);
+                rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (rng >> 30) & 1; // a hint of noise
+                let r = (cx.wrapping_add(t * 5) & 255) | noise;
+                let g = (cy.wrapping_add(t * 3) & 255) | noise;
+                let b = ((cx ^ cy).wrapping_add(t * 7) & 255) | noise;
+                *p = (r << 16) | (g << 8) | b;
+            }
+            let dc = GetDC(hwnd);
+            StretchDIBits(
+                dc,
+                0,
+                0,
+                W,
+                H,
+                0,
+                0,
+                W,
+                H,
+                px.as_ptr().cast(),
+                &bi,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+            ReleaseDC(hwnd, dc);
+            t = t.wrapping_add(1);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        DestroyWindow(hwnd);
+    }
 }

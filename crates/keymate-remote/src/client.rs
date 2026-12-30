@@ -380,11 +380,32 @@ fn connect_impl(
             })?;
     }
     let rx_wake = wake.clone();
+    // The host stops sending while its bytes in flight are unreported, so a report is due 50 ms after the
+    // first record of an interval even when no further record arrives (a lone keyframe on a still screen).
+    let stats_rx = Arc::new(Mutex::new(VideoStats::default()));
+    {
+        let (stats, reporter) = (stats_rx.clone(), input.clone());
+        let _ = std::thread::Builder::new()
+            .name("KeyMate Remote Report".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(20));
+                let now = Instant::now();
+                let report = {
+                    let mut st = lock(&stats);
+                    st.due(now).then(|| st.take_report(now))
+                };
+                if let Some(r) = report {
+                    if reporter.send_msg(&Msg::Report(r)).is_err() {
+                        return;
+                    }
+                }
+            });
+    }
     std::thread::Builder::new()
         .name("KeyMate Remote Receive".into())
         .spawn(move || {
             let mut pending = Some(first);
-            let mut stats = VideoStats::default();
+            let stats = stats_rx;
             let mut need_key = false;
             let reason = loop {
                 let msg = match pending.take() {
@@ -403,9 +424,12 @@ fn connect_impl(
                             }
                             Ok(Record::Video(h, data)) => {
                                 let now = Instant::now();
-                                stats.note(&h, data.len(), now);
-                                if stats.due(now) {
-                                    let _ = ack.send_msg(&Msg::Report(stats.take_report(now)));
+                                {
+                                    let mut st = lock(&stats);
+                                    st.note(&h, data.len(), now);
+                                    if st.due(now) {
+                                        let _ = ack.send_msg(&Msg::Report(st.take_report(now)));
+                                    }
                                 }
                                 match h.codec {
                                     Codec::Jpeg => {

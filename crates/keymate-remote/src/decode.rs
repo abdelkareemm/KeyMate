@@ -275,6 +275,8 @@ mod mf {
         staging: Option<(ID3D11Texture2D, u32, u32)>,
         provides_samples: bool,
         out_size: (usize, usize),
+        /// Padded frame size and row pitch of the NV12 output (system-memory buffers without `IMF2DBuffer`).
+        coded: (usize, usize, usize),
         out_cap: u32,
         time: i64,
         gpu: bool,
@@ -298,7 +300,9 @@ mod mf {
                     let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
                 }
                 let (mut device, mut ctx, mut manager) = (None, None, None);
-                if let Some((d, c, m)) = Self::gpu_manager() {
+                // KEYMATE_REMOTE_SOFT_DECODE=1 forces the system-memory path (what a PC without a GPU decoder uses)
+                let soft = std::env::var_os("KEYMATE_REMOTE_SOFT_DECODE").is_some();
+                if let Some((d, c, m)) = Self::gpu_manager().filter(|_| !soft) {
                     if mft
                         .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, m.as_raw() as usize)
                         .is_ok()
@@ -324,6 +328,7 @@ mod mf {
                     staging: None,
                     provides_samples: false,
                     out_size: (0, 0),
+                    coded: (0, 0, 0),
                     out_cap: 0,
                     time: 0,
                     gpu: manager.is_some(),
@@ -387,6 +392,15 @@ mod mf {
                             .map_err(|x| e("output type", x))?;
                         let fs = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
                         self.out_size = ((fs >> 32) as usize, (fs & 0xFFFF_FFFF) as usize);
+                        let stride = self
+                            .mft
+                            .GetOutputCurrentType(0)
+                            .ok()
+                            .and_then(|c| c.GetUINT32(&MF_MT_DEFAULT_STRIDE).ok())
+                            .map(|v| (v as i32).unsigned_abs() as usize)
+                            .filter(|v| *v >= self.out_size.0)
+                            .unwrap_or(self.out_size.0);
+                        self.coded = (self.out_size.0, self.out_size.1, stride);
                         // the MFT pads to macroblocks; the aperture is the real picture size
                         let mut area = [0u8; 16];
                         let cur = self.mft.GetOutputCurrentType(0).unwrap_or(t);
@@ -470,7 +484,35 @@ mod mf {
                     }
                 }
                 // software MFT: system-memory NV12, pitch from the 2-D buffer
-                let b2d = buf.cast::<IMF2DBuffer>().map_err(|x| e("2d buffer", x))?;
+                let Ok(b2d) = buf.cast::<IMF2DBuffer>() else {
+                    // plain memory buffer (the software decoder): rows are `coded.2` bytes apart, the chroma
+                    // plane follows the luma plane
+                    let (mut p, mut max, mut cur) = (std::ptr::null_mut::<u8>(), 0u32, 0u32);
+                    buf.Lock(&mut p, Some(&mut max), Some(&mut cur))
+                        .map_err(|x| e("lock", x))?;
+                    let (_, ch, pitch) = self.coded;
+                    let (pitch, rows) = if pitch > 0 && ch > 0 && pitch * ch * 3 / 2 <= cur as usize
+                    {
+                        (pitch, ch)
+                    } else {
+                        // unknown padding: derive the pitch from the data size
+                        let pitch = w.max(1);
+                        (pitch, (cur as usize * 2 / 3 / pitch).max(h))
+                    };
+                    let need = pitch * rows * 3 / 2;
+                    let r = if need <= cur as usize {
+                        let all = std::slice::from_raw_parts(p, need);
+                        Ok(Picture {
+                            width: w,
+                            height: h,
+                            rgba: nv12_to_rgba(all, pitch, &all[pitch * rows..], pitch, w, h),
+                        })
+                    } else {
+                        Err(Error::Protocol("H.264 decoder: short output buffer".into()))
+                    };
+                    let _ = buf.Unlock();
+                    return r;
+                };
                 let (mut p, mut pitch) = (std::ptr::null_mut::<u8>(), 0i32);
                 b2d.Lock2D(&mut p, &mut pitch).map_err(|x| e("lock", x))?;
                 let pitch = pitch.unsigned_abs() as usize;
