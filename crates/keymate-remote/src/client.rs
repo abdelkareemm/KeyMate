@@ -70,6 +70,7 @@ struct VideoStats {
     devs: u32,
     prev: Option<(Instant, u64)>,
     since: Option<Instant>,
+    min_delay_us: Option<i64>,
 }
 
 impl VideoStats {
@@ -89,6 +90,10 @@ impl VideoStats {
             self.devs += 1;
         }
         self.prev = Some((now, h.sent_us));
+        if h.sent_us > 0 {
+            let d = crate::host::now_us() as i64 - h.sent_us as i64;
+            self.min_delay_us = Some(self.min_delay_us.map_or(d, |m| m.min(d)));
+        }
     }
 
     fn due(&self, now: Instant) -> bool {
@@ -108,6 +113,7 @@ impl VideoStats {
                 .unwrap_or(0),
             delay_trend_us: self.trend_us.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
             jitter_us: (self.abs_dev_us / self.devs.max(1) as u64).min(u32::MAX as u64) as u32,
+            min_delay_us: self.min_delay_us.take(),
         };
         self.frames = 0;
         self.lost = 0;
@@ -127,6 +133,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[derive(Clone)]
 pub struct InputSender {
     inner: Arc<Mutex<Writer>>,
+    /// Best (lowest round trip) host clock estimate so far: (round trip ms, host clock minus ours in ms).
+    clock: Arc<Mutex<Option<(u32, i64)>>>,
 }
 
 struct Writer {
@@ -162,6 +170,13 @@ impl InputSender {
     /// Asks the host for a keyframe (the decoder lost sync). Only for hosts that negotiated protocol 3.
     pub fn request_keyframe(&self) -> Result<()> {
         self.send_msg(&Msg::RequestKeyframe)
+    }
+
+    /// Host clock minus this computer's clock in milliseconds, from the ping with the shortest round trip so far
+    /// (`None` until a protocol 3 host answered a ping). Lets the viewer turn the host's capture timestamps into a
+    /// glass-to-glass latency even when the two clocks differ.
+    pub fn clock_offset_ms(&self) -> Option<i64> {
+        lock(&self.clock).map(|c| c.1)
     }
 
     /// Leaves the session politely.
@@ -332,6 +347,7 @@ fn connect_impl(
             stream: stream.try_clone()?,
             open: true,
         })),
+        clock: Arc::new(Mutex::new(None)),
     };
     let ack = input.clone();
     let slot: JpegSlot = Arc::new((Mutex::new((Default::default(), false)), Condvar::new()));
@@ -498,9 +514,19 @@ fn connect_impl(
                         });
                         continue;
                     }
-                    Ok(Msg::Pong { t, .. }) => ClientEvent::Latency(
-                        crate::host::now_ms().saturating_sub(t).min(60_000) as u32,
-                    ),
+                    Ok(Msg::Pong { t, host_ms }) => {
+                        let now = crate::host::now_ms();
+                        let rtt = now.saturating_sub(t).min(60_000) as u32;
+                        if host_ms > 0 {
+                            // the host stamped its clock about half way through the round trip
+                            let offset = host_ms as i64 - (t as i64 + now as i64) / 2;
+                            let mut c = lock(&ack.clock);
+                            if c.is_none_or(|(best, _)| rtt <= best) {
+                                *c = Some((rtt, offset));
+                            }
+                        }
+                        ClientEvent::Latency(rtt)
+                    }
                     Ok(Msg::Denied { reason }) | Ok(Msg::Bye { reason }) => break reason,
                     Ok(_) => continue,
                     Err(Error::Crypto) => break "a message failed authentication".into(),

@@ -195,6 +195,11 @@ pub struct Report {
     pub delay_trend_us: i32,
     /// Mean absolute deviation of the same per-frame values in microseconds.
     pub jitter_us: u32,
+    /// Smallest (arrival − `sent_us`) of this interval's frames in microseconds, viewer clock minus host clock (so
+    /// it carries the clock offset; only its changes matter). A queue on the path raises it; Wi-Fi stalls that
+    /// delay a few frames do not. Absent from older viewers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_delay_us: Option<i64>,
 }
 
 /// Header of a frame record.
@@ -362,6 +367,7 @@ mod tests {
                 interval_ms: 50,
                 delay_trend_us: -120,
                 jitter_us: 40,
+                min_delay_us: Some(-7),
             }),
             Msg::Pong { t: 1, host_ms: 2 },
             Msg::Input(Input::Move { x: 0.5, y: 0.25 }),

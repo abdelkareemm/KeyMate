@@ -155,7 +155,16 @@ pub struct Congestion {
     hold_until: Instant,
     min_rtt_ms: f64,
     last_dropped: u64,
+    /// Recent (time, smallest one-way delay) per report, for the queue estimate (viewers that send it).
+    delays: VecDeque<(Instant, i64)>,
 }
+
+/// How long the lowest one-way delay is remembered as the empty-queue baseline.
+const DELAY_BASE_WINDOW: Duration = Duration::from_secs(10);
+/// A queue estimate above this means the path is overloaded.
+const QUEUE_OVERUSE_MS: f64 = 30.0;
+/// The delay trend only counts once at least this much queue has built up (Wi-Fi jitter alone shows big trends).
+const QUEUE_TREND_MS: f64 = 8.0;
 
 impl Congestion {
     pub fn new(start_kbps: u32, min_kbps: u32, max_kbps: u32) -> Congestion {
@@ -171,6 +180,7 @@ impl Congestion {
             hold_until: Instant::now(),
             min_rtt_ms: 200.0,
             last_dropped: 0,
+            delays: VecDeque::new(),
         }
     }
 
@@ -193,6 +203,22 @@ impl Congestion {
         // two frames at the target, or what the link carries during one round trip plus ~60 ms of queue
         let floor = (self.target_kbps * 1000.0 / 8.0 / 15.0 * 2.0).max(64_000.0);
         (bw * (rtt + 0.02)).max(floor) as u64
+    }
+
+    /// Queue on the path in ms (smallest delay of the last three reports minus the lowest of the last 10 s).
+    fn queue_ms(&mut self, min_delay_us: Option<i64>, now: Instant) -> Option<f64> {
+        let d = min_delay_us?;
+        self.delays.push_back((now, d));
+        while self
+            .delays
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > DELAY_BASE_WINDOW)
+        {
+            self.delays.pop_front();
+        }
+        let base = self.delays.iter().map(|x| x.1).min()?;
+        let recent = self.delays.iter().rev().take(3).map(|x| x.1).min()?;
+        Some((recent - base) as f64 / 1000.0)
     }
 
     /// Feeds one report; `dropped` is the host's own count of frames it dropped from its queue so far.
@@ -223,7 +249,13 @@ impl Congestion {
         self.trend_ewma_us = 0.6 * self.trend_ewma_us + 0.4 * r.delay_trend_us as f64;
         let new_drops = dropped > self.last_dropped;
         self.last_dropped = dropped;
-        let overuse = self.trend_ewma_us > 2500.0 || new_drops;
+        let trend_up = self.trend_ewma_us > 2500.0;
+        let overuse = match self.queue_ms(r.min_delay_us, now) {
+            // A standing queue raises every frame's delay; Wi-Fi stalls only delay the frames caught in them, so
+            // the smallest delay of the last ~150 ms against the 10 s baseline is the queue, without that noise.
+            Some(q) => new_drops || q > QUEUE_OVERUSE_MS || (trend_up && q > QUEUE_TREND_MS),
+            None => new_drops || trend_up,
+        };
         if overuse {
             if now >= self.hold_until {
                 let base = if self.rate_kbps > 0.0 {
@@ -334,5 +366,34 @@ mod tests {
         c.on_report(&report(0, 0), 0, t0);
         c.on_report(&report(50_000, 0), 3, t0 + Duration::from_millis(50));
         assert!(c.target_kbps() < 8000);
+    }
+
+    #[test]
+    fn wifi_jitter_alone_does_not_lower_the_bitrate_but_a_queue_does() {
+        let mut c = Congestion::new(6000, 800, 30_000);
+        let t0 = Instant::now();
+        let mut bytes = 0;
+        for i in 1..=40u64 {
+            bytes += (c.target_kbps() as u64 * 1000 / 8) / 20;
+            // big swings of the per-interval trend, as Wi-Fi aggregation and power save cause, but some frame of
+            // every interval still gets through without queueing
+            let trend = if i % 2 == 0 { 40_000 } else { -30_000 };
+            let r = Report {
+                min_delay_us: Some(5_000 + (i % 3) as i64 * 1_000),
+                ..report(bytes, trend)
+            };
+            c.on_report(&r, 0, t0 + Duration::from_millis(50 * i));
+        }
+        let grown = c.target_kbps();
+        assert!(grown > 6000, "{grown}");
+        for i in 41..=50u64 {
+            bytes += 20_000;
+            let r = Report {
+                min_delay_us: Some(5_000 + (i - 40) as i64 * 10_000),
+                ..report(bytes, 2_000)
+            };
+            c.on_report(&r, 0, t0 + Duration::from_millis(50 * i));
+        }
+        assert!(c.target_kbps() < grown, "{} {}", c.target_kbps(), grown);
     }
 }
