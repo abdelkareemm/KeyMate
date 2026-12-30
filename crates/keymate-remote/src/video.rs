@@ -81,6 +81,9 @@ pub struct VideoSettings {
 }
 
 /// Picks the source for a viewer that can decode `codecs`. The H.264 encoder is added here.
+/// Frame rate limit of the JPEG fallback.
+pub const JPEG_MAX_FPS: u32 = 30;
+
 pub fn default_source(codecs: &[Codec], s: &VideoSettings) -> Box<dyn VideoSource> {
     if codecs.contains(&Codec::H264) && std::env::var_os("KEYMATE_REMOTE_NO_H264").is_none() {
         match H264Source::new(s) {
@@ -242,7 +245,7 @@ impl JpegSource {
             capturer: Capturer::new(),
             max_width: s.max_width,
             cfg_max_width: s.max_width,
-            fps: s.fps.clamp(1, 120),
+            fps: s.fps.clamp(1, JPEG_MAX_FPS),
             quality: s.jpeg_quality.clamp(20, 90),
             bitrate_kbps: s.bitrate_kbps,
             last_fp: 0,
@@ -320,7 +323,8 @@ impl VideoSource for JpegSource {
     }
 
     fn set_fps(&mut self, fps: u32) {
-        self.fps = fps.clamp(1, 120);
+        // every JPEG frame is a full CPU encode: more than 30 fps costs a core and the link
+        self.fps = fps.clamp(1, JPEG_MAX_FPS);
     }
 
     fn request_keyframe(&mut self) {

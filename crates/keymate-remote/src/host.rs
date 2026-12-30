@@ -80,7 +80,8 @@ impl Default for HostConfig {
             lan_only: true,
             relay: None,
             max_width: 1600,
-            fps: 30,
+            // H.264 sources pace themselves to this; JPEG caps itself lower (CPU)
+            fps: 60,
             jpeg_quality: 70,
             start_bitrate_kbps: 6000,
             max_bitrate_kbps: 25_000,
