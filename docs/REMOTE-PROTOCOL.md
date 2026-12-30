@@ -103,3 +103,23 @@ a protocol 2 viewer gets `KIND_FRAME` JPEG with a per-frame `Ack` and a host win
 computer behind a delay and bandwidth proxy and prints fps, bitrate, glass-to-glass latency (capture -> decoded)
 and frame-interval jitter for jpeg and h264,jpeg at 0 ms / 40 ms RTT, free and 20 Mbit/s links. The host sends
 every capture (`KEYMATE_REMOTE_FORCE_FRAMES=1`), as a screen with moving content would.
+
+## Host H.264 encoder (`h264` module)
+
+No wire changes. `video::H264Source` (picked by `default_source` when the viewer lists `h264`; `KEYMATE_REMOTE_NO_H264=1`
+forces JPEG) wraps `h264::H264Stream`, a worker thread that captures and encodes and hands finished access units over a
+bounded channel.
+
+* Windows: DXGI Desktop Duplication (GPU texture, no cursor in the picture) -> D3D11 VideoProcessor (BGRA -> NV12,
+  scaling to the viewer's size, on the GPU) -> Media Foundation H.264 MFT (hardware AMF/NVENC/QSV first, software MFT
+  next; low latency, CBR, no B-frames). If neither starts, the host streams JPEG.
+* macOS: ScreenCaptureKit (420v IOSurface scaled by the capture engine, `showsCursor = false`, queue depth 3) ->
+  VideoToolbox hardware session (real time, no reordering, Main profile, average bit rate + 1.5x/s data-rate cap).
+* Stream properties: Main profile, no B-frames, Annex-B with SPS/PPS in front of every IDR, BT.709 limited range
+  (`yuv420p`, `tv`), IDR only on `request_keyframe()` (plus a safety IDR every 20 s and a repeat IDR after 2 s of
+  stillness so a late joiner is never blank).
+* Runtime controls: `set_bitrate_kbps`, `set_fps` (1..120, default 60), `set_view_size` (encode size = view size
+  fitted into the screen's aspect, never above native; a size change restarts the encoder and sends an IDR).
+* A still screen produces no frames (Desktop Duplication / ScreenCaptureKit only deliver changes).
+* Local benchmark: `cargo run --release -p keymate-remote --example rdbench -- [secs] [width] [fps] [kbps] [out.h264]`
+  prints capture+convert and encode ms per frame next to the old JPEG path.

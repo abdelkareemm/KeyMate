@@ -113,7 +113,7 @@ fn pick_output() -> Result<(IDXGIAdapter1, IDXGIOutput)> {
 }
 
 impl WinBackend {
-    pub(crate) fn new(cfg: &super::VideoConfig) -> Result<WinBackend> {
+    pub(crate) fn new(cfg: &super::H264Config) -> Result<WinBackend> {
         unsafe {
             timeBeginPeriod(1);
             let r = Self::create(cfg);
@@ -124,7 +124,7 @@ impl WinBackend {
         }
     }
 
-    unsafe fn create(cfg: &super::VideoConfig) -> Result<WinBackend> {
+    unsafe fn create(cfg: &super::H264Config) -> Result<WinBackend> {
         unsafe {
             let (adapter, output) = pick_output()?;
             let desc = output.GetDesc().map_err(err("GetDesc"))?;
@@ -453,7 +453,7 @@ impl Converter {
             };
             let r = self
                 .vctx
-                .VideoProcessorBlt(&self.vp, &self.out_view, 0, &[stream.clone()]);
+                .VideoProcessorBlt(&self.vp, &self.out_view, 0, std::slice::from_ref(&stream));
             drop(ManuallyDrop::into_inner(stream.pInputSurface));
             r.map_err(err("VideoProcessorBlt"))
         }

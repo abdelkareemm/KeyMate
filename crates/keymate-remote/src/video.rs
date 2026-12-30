@@ -82,7 +82,13 @@ pub struct VideoSettings {
 
 /// Picks the source for a viewer that can decode `codecs`. The H.264 encoder is added here.
 pub fn default_source(codecs: &[Codec], s: &VideoSettings) -> Box<dyn VideoSource> {
-    let _ = codecs;
+    if codecs.contains(&Codec::H264) && std::env::var_os("KEYMATE_REMOTE_NO_H264").is_none() {
+        match H264Source::new(s) {
+            Ok(src) => return Box::new(src),
+            // no hardware or software encoder, no capture permission: the viewer gets JPEG instead
+            Err(e) => eprintln!("KeyMate remote: H.264 unavailable ({e}), streaming JPEG"),
+        }
+    }
     Box::new(JpegSource::new(s))
 }
 
@@ -98,7 +104,92 @@ pub fn choose_codec(offered: &[String], host_can: &[Codec]) -> Codec {
 
 /// Codecs [`default_source`] can produce on this host, best first.
 pub fn host_codecs() -> Vec<Codec> {
-    vec![Codec::Jpeg]
+    if cfg!(any(windows, target_os = "macos")) {
+        vec![Codec::H264, Codec::Jpeg]
+    } else {
+        vec![Codec::Jpeg]
+    }
+}
+
+/// Hardware H.264: GPU screen capture straight into the platform encoder ([`crate::h264`]).
+pub struct H264Source {
+    stream: crate::h264::H264Stream,
+    last_emit: Instant,
+    screen: ScreenRect,
+}
+
+impl H264Source {
+    pub fn new(s: &VideoSettings) -> Result<H264Source> {
+        let stream = crate::h264::H264Stream::start(crate::h264::H264Config {
+            source: capture::virtual_screen(),
+            width: 0,
+            height: 0,
+            fps: s.fps.clamp(1, 120),
+            bitrate_kbps: s.bitrate_kbps.max(500),
+        })?;
+        let screen = stream.source();
+        Ok(H264Source {
+            stream,
+            last_emit: Instant::now(),
+            screen,
+        })
+    }
+
+    /// The encoder behind this source, for logs.
+    pub fn backend_name(&self) -> String {
+        self.stream.backend_name()
+    }
+}
+
+impl VideoSource for H264Source {
+    fn codec(&self) -> Codec {
+        Codec::H264
+    }
+
+    fn next_frame(&mut self, max_wait: Duration) -> Result<Option<EncodedFrame>> {
+        match self.stream.recv_timeout(max_wait) {
+            Some(f) => {
+                self.last_emit = Instant::now();
+                Ok(Some(EncodedFrame {
+                    codec: Codec::H264,
+                    keyframe: f.keyframe,
+                    width: f.width as u16,
+                    height: f.height as u16,
+                    capture_ms: now_ms().saturating_sub(f.encode_ms as u64),
+                    data: f.data,
+                }))
+            }
+            None => {
+                // a still screen produces no frames: repeat the picture every ~2 s as a keyframe, so a
+                // viewer that joined late (or lost one) is never left blank
+                if self.last_emit.elapsed() >= Duration::from_secs(2) {
+                    self.last_emit = Instant::now();
+                    self.stream.request_keyframe();
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    fn set_bitrate_kbps(&mut self, kbps: u32) {
+        self.stream.set_bitrate_kbps(kbps.max(300));
+    }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.stream.set_fps(fps);
+    }
+
+    fn request_keyframe(&mut self) {
+        self.stream.request_keyframe();
+    }
+
+    fn set_view_size(&mut self, width: u32, height: u32) {
+        self.stream.set_size(width, height);
+    }
+
+    fn screen(&self) -> ScreenRect {
+        self.screen
+    }
 }
 
 pub fn now_ms() -> u64 {

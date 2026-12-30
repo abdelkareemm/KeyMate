@@ -656,7 +656,7 @@ pub(crate) struct MacBackend {
 }
 
 impl MacBackend {
-    pub(crate) fn new(cfg: &super::VideoConfig) -> Result<MacBackend> {
+    pub(crate) fn new(cfg: &super::H264Config) -> Result<MacBackend> {
         let display = pick_display()?;
         let (native, source) = unsafe {
             let id = display.displayID();
