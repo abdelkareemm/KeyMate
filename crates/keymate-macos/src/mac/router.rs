@@ -241,7 +241,7 @@ impl SharedDesktopRouter {
             // A compatibility focus lease is only considered for keyboard events. Mouse
             // routing always stays semantic/PID-targeted and never moves the OS pointer.
             if matches!(packet.payload, RawPayload::Keyboard { .. }) {
-                let pid = s.users.get(&user).map(|u| key_pid(u)).unwrap_or(0);
+                let pid = s.users.get(&user).map(key_pid).unwrap_or(0);
                 s.begin_focus_fallback(&user, pid);
             }
             let clip = s.clipboard.clone();
